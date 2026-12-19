@@ -1,0 +1,34 @@
+{
+  "base.company": {
+    "version": 2,
+    "validatorSha256": "605cd60be7f48c8dc0e2d08f3a3919225f1d815410a65c3f426e223124145a3f"
+  },
+  "base.config": {
+    "version": 2,
+    "validatorSha256": "9b8ff776b170508fdb38f998322499066151503e70781d521e5259d5d6fdb89d"
+  },
+  "base.device": {
+    "version": 2,
+    "validatorSha256": "4997dc36545799ef976e1ad752c5a794156681d95e36452ee5728f073cc27ad1"
+  },
+  "base.devicetype": {
+    "version": 3,
+    "validatorSha256": "658a81821c6ae6d991c3bb322647edcc6d82a6c55a846eadab103e1b6fdb0855"
+  },
+  "base.role": {
+    "version": 2,
+    "validatorSha256": "2550f90c9bd5cede11a7c034557127189220cfdb6f195d8a70ccbe001cfc30e9"
+  },
+  "base.schema": {
+    "version": 2,
+    "validatorSha256": "0293fa6315faf257ca399de0d3351bbef3245f2f418b603f3bff96bd42ef75d8"
+  },
+  "base.user": {
+    "version": 4,
+    "validatorSha256": "3cf77e2bb8bed7086a2941cbbb4d09e7dbd64fa1679ec0453e16649f4cc5bc5c"
+  },
+  "base.warehouse": {
+    "version": 2,
+    "validatorSha256": "a184c1826b58513be30a8d7e05655651b9f4da8811d2655c0ec4555b2fa2d589"
+  }
+}

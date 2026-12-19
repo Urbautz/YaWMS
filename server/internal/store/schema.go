@@ -22,6 +22,8 @@ import (
 //  1. Edit the JSON file, increase "version" and add a "changelog" line.
 //  2. If existing documents must change (a new required field, a renamed
 //     field, a removed index …), add an UpgradeFunc in upgrades.go.
+//  3. Record the new validator in schema.lock.json:
+//     go test ./internal/store -run TestSchemaLock -update-lock
 //
 // Index changes: creating indexes is idempotent for unchanged indexes.
 // Changing an existing index (same name, different keys or options) fails,
@@ -29,16 +31,24 @@ import (
 type Collection struct {
 	Name    string
 	Version int
-	Schema  bson.D // the $jsonSchema document
+	Schema  bson.D // the $jsonSchema document; empty = no validator (history collections)
 	Indexes []mongo.IndexModel
 	Upgrade UpgradeFunc // optional, see upgrades.go
+
+	Types []string // shared types (server/schema/types) used in Schema, already expanded
 
 	History        bool     // changes are recorded in <Name>.history (versioned.go)
 	HistoryExclude []string // fields never copied into the history, e.g. passwordHash
 	HistoryOf      string   // set on a history collection: the name of its main collection
 }
 
-func (c Collection) validator() bson.D { return bson.D{e("$jsonSchema", c.Schema)} }
+// validator returns the collection's validator, or nil if it must have none.
+func (c Collection) validator() bson.D {
+	if len(c.Schema) == 0 {
+		return nil
+	}
+	return bson.D{e("$jsonSchema", c.Schema)}
+}
 
 // ErrSchemaTooNew means the database was migrated by a newer YaWMS binary.
 var ErrSchemaTooNew = errors.New("database schema is newer than this YaWMS binary")
@@ -171,21 +181,38 @@ func EnsureSchema(ctx context.Context, db *mongo.Database, defs []Collection, ap
 		return fmt.Errorf("%w (%s); update YaWMS", ErrSchemaTooNew, strings.Join(parts, "; "))
 	}
 
+	// Pass 1: structure (collections, validators, indexes) of all collections,
+	// so that every collection exists before any data upgrade writes to it.
 	for i, d := range defs {
-		if err := ensureCollection(ctx, db, d, rep.Collections[i], appliedBy, log.With("collection", d.Name)); err != nil {
+		if err := ensureStructure(ctx, db, d, rep.Collections[i], log.With("collection", d.Name)); err != nil {
 			return fmt.Errorf("%s: %w", d.Name, err)
+		}
+	}
+
+	// Pass 2: data upgrades and version records. History collections come
+	// first: a new history collection gets its baseline entries before an
+	// upgrade of its main collection adds "update" entries on top.
+	s := New(db, defs)
+	for _, history := range []bool{true, false} {
+		for i, d := range defs {
+			if (d.HistoryOf != "") != history {
+				continue
+			}
+			if err := upgradeCollection(ctx, s, d, rep.Collections[i], appliedBy, log.With("collection", d.Name)); err != nil {
+				return fmt.Errorf("%s: %w", d.Name, err)
+			}
 		}
 	}
 	return nil
 }
 
-func ensureCollection(ctx context.Context, db *mongo.Database, d Collection, st CollectionStatus, appliedBy string, log *slog.Logger) error {
+func ensureStructure(ctx context.Context, db *mongo.Database, d Collection, st CollectionStatus, log *slog.Logger) error {
 	switch {
 	case !st.Exists:
-		opts := options.CreateCollection().
-			SetValidator(d.validator()).
-			SetValidationLevel("strict").
-			SetValidationAction("error")
+		opts := options.CreateCollection()
+		if v := d.validator(); v != nil {
+			opts.SetValidator(v).SetValidationLevel("strict").SetValidationAction("error")
+		}
 		if err := db.CreateCollection(ctx, d.Name, opts); err != nil {
 			return fmt.Errorf("create: %w", err)
 		}
@@ -196,16 +223,18 @@ func ensureCollection(ctx context.Context, db *mongo.Database, d Collection, st 
 			log.Warn("validator differs from its definition at the same version: changed outside YaWMS, "+
 				"or the schema file was edited without raising its version; applying the definition", "version", d.Version)
 		}
-		cmd := bson.D{
-			e("collMod", d.Name),
-			e("validator", d.validator()),
-			e("validationLevel", "strict"),
-			e("validationAction", "error"),
+		cmd := bson.D{e("collMod", d.Name)}
+		msg := "validator updated"
+		if v := d.validator(); v != nil {
+			cmd = append(cmd, e("validator", v), e("validationLevel", "strict"), e("validationAction", "error"))
+		} else {
+			cmd = append(cmd, e("validator", bson.D{})) // an empty validator removes validation
+			msg = "validator removed"
 		}
 		if err := db.RunCommand(ctx, cmd).Err(); err != nil {
 			return fmt.Errorf("collMod: %w", err)
 		}
-		log.Info("validator updated", "version", d.Version)
+		log.Info(msg, "version", d.Version)
 	}
 
 	if len(d.Indexes) > 0 {
@@ -213,14 +242,17 @@ func ensureCollection(ctx context.Context, db *mongo.Database, d Collection, st 
 			return fmt.Errorf("indexes: %w", err)
 		}
 	}
+	return nil
+}
 
+func upgradeCollection(ctx context.Context, s *Store, d Collection, st CollectionStatus, appliedBy string, log *slog.Logger) error {
 	if st.DBVersion < d.Version {
 		if d.Upgrade != nil {
-			if err := d.Upgrade(ctx, db, st.DBVersion); err != nil {
+			if err := d.Upgrade(ctx, s, st.DBVersion); err != nil {
 				return fmt.Errorf("upgrade from v%d: %w", st.DBVersion, err)
 			}
 		}
-		if err := recordVersion(ctx, db, d.Name, d.Version, appliedBy); err != nil {
+		if err := recordVersion(ctx, s.db, d.Name, d.Version, appliedBy); err != nil {
 			return err
 		}
 		log.Info("schema version recorded", "from", st.DBVersion, "to", d.Version)
@@ -233,7 +265,19 @@ func ensureCollection(ctx context.Context, db *mongo.Database, d Collection, st 
 // validatorMatches compares the stored collection options with the wanted
 // validator. MongoDB stores validators verbatim, so a byte comparison is
 // exact. A missing level or action means MongoDB's defaults, strict and error.
+// want == nil means the collection must have no validator (missing or empty).
 func validatorMatches(opts bson.Raw, want bson.D) (bool, error) {
+	if want == nil {
+		got, ok := opts.Lookup("validator").DocumentOK()
+		if !ok {
+			return true, nil
+		}
+		elems, err := got.Elements()
+		if err != nil {
+			return false, fmt.Errorf("read validator: %w", err)
+		}
+		return len(elems) == 0, nil
+	}
 	wantRaw, err := bson.Marshal(want)
 	if err != nil {
 		return false, fmt.Errorf("marshal validator: %w", err)

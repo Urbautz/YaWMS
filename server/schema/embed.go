@@ -6,8 +6,9 @@ package schema
 
 import "embed"
 
-// FS contains collections/*.json (one file per collection) and history.json
-// (the template for every <collection>.history collection).
+// FS contains collections/*.json (one file per collection), types/*.json
+// (shared field types such as address, referenced from collection files) and
+// history.json (the template for every <collection>.history collection).
 //
-//go:embed collections/*.json history.json
+//go:embed collections/*.json types/*.json history.json
 var FS embed.FS

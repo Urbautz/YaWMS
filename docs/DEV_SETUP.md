@@ -26,6 +26,7 @@ Copy-Item .env.example .env   # in the repository root, then edit .env
 cd server
 go run ./cmd/yawms dad -check     # report connection and schema status, change nothing
 go run ./cmd/yawms dad            # update schema + initial data, then run until Ctrl+C
+go run ./cmd/testreset            # purge the database, then run Dad (fresh start; see "Dev settings")
 go test ./...                     # unit tests (no database needed)
 go build -o bin/yawms.exe ./cmd/yawms
 ```
@@ -37,7 +38,7 @@ Exit codes: `0` ok · `1` runtime error (e.g. MongoDB unreachable, or the databa
 On every start, Dad applies the schema files from `server/schema` to the database:
 - it creates collections, validators, indexes and history collections;
 - it runs data upgrades;
-- it creates the initial documents (`base.config`, the `WEB` device type, the `ADMIN` role, the `admin` user with password `wms`).
+- it creates the initial documents (`base.config`, the `WEB` device type, the `ADMIN` role, the own company `OWN`, the warehouse `WH1` "Warehouse 1", and the `admin` user with password `wms` and access to all warehouses and companies). `OWN` and `WH1` get a placeholder address (country `ZZ`); Dad warns until the real one is entered.
 
 The exact sequence is in [DATA_MODEL.md §6](DATA_MODEL.md#6-startup). On an empty database, the first start sets everything up; nothing has to be prepared by hand.
 
@@ -81,6 +82,18 @@ go run ./cmd/yawms config purge-allowed true    # recorded in base.config.histor
 ```
 
 `true` is refused when `YAWMS_ENV=production`.
+
+### Fresh start: `testreset`
+
+```powershell
+go run ./cmd/testreset
+```
+
+`testreset` **drops the whole configured database** (`YAWMS_MONGO_DB`), then runs Dad on it, which creates the schema and the initial data again and keeps running until Ctrl+C.
+
+- It purges only if `base.config` says `purgeAllowed: true`, and never when `YAWMS_ENV=production`. Otherwise it stops with an error and deletes nothing.
+- A database it purged is created purgeable again, so you can run it repeatedly. A database that was already empty is created with `purgeAllowed: false`, as by plain `yawms dad`; allow it once with the command above.
+- To reset a different database for a test, override the name for one run: `$env:YAWMS_MONGO_DB = "yawms_test_x"; go run ./cmd/testreset`.
 
 > **Do not edit YaWMS collections by hand** (mongosh, Compass). Changes made that way bypass the history and version checks. Use the application or the `yawms` CLI.
 

@@ -1,0 +1,54 @@
+{
+  "name": "address",
+  "version": 1,
+  "changelog": [
+    "v1: initial (fields after google.type.PostalAddress; street and house number separate for carriers)"
+  ],
+  "description": "Postal address, embedded in the document that owns it. Country-specific rules (postal code format, required state …) are checked in Go, not here.",
+  "jsonSchema": {
+    "bsonType": "object",
+    "description": "Postal address",
+    "required": ["countryCode", "locality"],
+    "anyOf": [
+      { "required": ["street"] },
+      { "required": ["addressLines"] }
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "countryCode": { "bsonType": "string", "description": "ISO 3166-1 alpha-2 country code, e.g. DE", "pattern": "^[A-Z]{2}$" },
+      "street": { "bsonType": "string", "description": "Street name only, without house number", "minLength": 1, "maxLength": 100 },
+      "houseNumber": { "bsonType": "string", "description": "House number as text, e.g. 6A, 12-14", "minLength": 1, "maxLength": 20 },
+      "addressLines": {
+        "bsonType": "array",
+        "description": "Further lines in envelope order (building, floor, c/o …), or the whole street part where there are no street names",
+        "minItems": 1,
+        "maxItems": 3,
+        "items": { "bsonType": "string", "description": "Address line", "minLength": 1, "maxLength": 100 }
+      },
+      "postalCode": { "bsonType": "string", "description": "Postal code; not every country has one", "minLength": 1, "maxLength": 16, "pattern": "^[A-Za-z0-9][A-Za-z0-9 -]*$" },
+      "locality": { "bsonType": "string", "description": "City or town", "minLength": 1, "maxLength": 100 },
+      "dependentLocality": { "bsonType": "string", "description": "District or neighbourhood within the locality", "minLength": 1, "maxLength": 100 },
+      "administrativeArea": { "bsonType": "string", "description": "State, province, county or region; required in some countries", "minLength": 1, "maxLength": 100 },
+      "sortingCode": { "bsonType": "string", "description": "Additional sorting code, e.g. CEDEX in France", "minLength": 1, "maxLength": 20 },
+      "location": {
+        "bsonType": "object",
+        "description": "Coordinates as a GeoJSON point: [longitude, latitude]",
+        "required": ["type", "coordinates"],
+        "additionalProperties": false,
+        "properties": {
+          "type": { "enum": ["Point"], "description": "Always Point" },
+          "coordinates": {
+            "bsonType": "array",
+            "description": "[longitude, latitude]",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": [
+              { "bsonType": "number", "description": "Longitude", "minimum": -180, "maximum": 180 },
+              { "bsonType": "number", "description": "Latitude", "minimum": -90, "maximum": 90 }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

@@ -41,6 +41,11 @@ type Options struct {
 	CheckOnly bool
 	// Version of the binary; recorded with every schema change.
 	Version string
+	// InitialPurgeAllowed: if Dad creates base.config (empty database), it
+	// sets purgeAllowed to this value. Only cmd/testreset sets it, right after
+	// purging a database that was purgeable, so it stays purgeable. Refused
+	// when YAWMS_ENV=production.
+	InitialPurgeAllowed bool
 }
 
 // Run starts Dad and blocks until ctx is cancelled, or returns at once with CheckOnly.
@@ -49,6 +54,10 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger, opts Options
 		"mongo", store.RedactURI(cfg.MongoURI),
 		"database", cfg.MongoDatabase,
 		"checkOnly", opts.CheckOnly)
+
+	if opts.InitialPurgeAllowed && cfg.Env == config.EnvProduction {
+		return errors.New("refusing to create a purgeable database while YAWMS_ENV=production")
+	}
 
 	// Broken schema files are a build problem: fail before touching the database.
 	defs, err := store.LoadDefinitions(schema.FS)
@@ -90,7 +99,7 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger, opts Options
 		return fmt.Errorf("database schema: %w", err)
 	}
 	log.Info("database schema up to date", "collections", len(defs))
-	if err := bootstrap(sctx, store.New(db, defs), cfg, log); err != nil {
+	if err := bootstrap(sctx, store.New(db, defs), cfg, opts, log); err != nil {
 		return err
 	}
 	if err := logSystemConfig(sctx, db, cfg, log); err != nil {
@@ -127,10 +136,14 @@ func checkSchema(ctx context.Context, db *mongo.Database, defs []store.Collectio
 }
 
 // bootstrap makes sure the initial documents exist (system configuration, WEB
-// device type, ADMIN role, admin user) and warns while admin still has its
-// initial password.
-func bootstrap(ctx context.Context, s *store.Store, cfg *config.Config, log *slog.Logger) error {
-	res, err := store.Bootstrap(ctx, s, cfg.AdminInitialPassword)
+// device type, ADMIN role, own company, first warehouse, admin user). It warns
+// while admin still has its initial password and while active companies or
+// warehouses still have the placeholder address.
+func bootstrap(ctx context.Context, s *store.Store, cfg *config.Config, opts Options, log *slog.Logger) error {
+	res, err := store.Bootstrap(ctx, s, store.BootstrapOptions{
+		AdminPassword: cfg.AdminInitialPassword,
+		PurgeAllowed:  opts.InitialPurgeAllowed,
+	})
 	if err != nil {
 		return err
 	}
@@ -145,6 +158,10 @@ func bootstrap(ctx context.Context, s *store.Store, cfg *config.Config, log *slo
 		} else {
 			log.Warn(msg, attrs...)
 		}
+	}
+	if len(res.PlaceholderAddress) > 0 {
+		log.Warn("placeholder address (country "+store.PlaceholderCountry+") still in use; enter the real address before shipping or invoicing",
+			"documents", res.PlaceholderAddress)
 	}
 	return nil
 }

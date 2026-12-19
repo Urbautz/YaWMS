@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -15,26 +16,97 @@ import (
 // place (so it must leave every document valid), with from = the version
 // recorded before (0 = none). It must be idempotent: if Dad stops halfway,
 // the same upgrade runs again on the next start.
-type UpgradeFunc func(ctx context.Context, db *mongo.Database, from int) error
+//
+// Changes to documents of versioned collections must go through
+// s.UpdateVersioned (actor ActorDad), so they get a new version and a
+// history entry like any other change.
+type UpgradeFunc func(ctx context.Context, s *Store, from int) error
 
 // upgrades holds the data migrations that a schema file change needs.
 // Schema files cannot contain code, so migrations live here, keyed by
 // collection name. Only add one when existing documents must change (a new
 // required field, a rename, a removed field, an index that must be dropped).
 var upgrades = map[string]UpgradeFunc{
-	CollConfig: upgradeConfig,
+	CollConfig:    upgradeConfig,
+	CollUser:      upgradeUser,
+	CollCompany:   requireAddress(CollCompany, 2),
+	CollWarehouse: requireAddress(CollWarehouse, 2),
+}
+
+// requireAddress is the upgrade for the version in which address became
+// required: documents without one get the placeholder address (Dad warns
+// until a real one is entered).
+func requireAddress(coll string, version int) UpgradeFunc {
+	return func(ctx context.Context, s *Store, from int) error {
+		if from >= version {
+			return nil
+		}
+		cur, err := s.db.Collection(coll).Find(ctx, bson.D{e("address", bson.D{e("$exists", false)})},
+			options.Find().SetProjection(bson.D{e("version", 1)}))
+		if err != nil {
+			return err
+		}
+		var docs []bson.D
+		if err := cur.All(ctx, &docs); err != nil {
+			return err
+		}
+		for _, d := range docs {
+			if _, err := s.UpdateVersioned(ctx, coll, lookup(d, "_id"), versionOf(d),
+				bson.D{e("address", PlaceholderAddress())}, ActorDad); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 }
 
 // upgradeConfig v2: add createdAt (taken from updatedAt), remove updatedBy.
-func upgradeConfig(ctx context.Context, db *mongo.Database, from int) error {
+// (Written before history existed for base.config, hence not versioned.)
+func upgradeConfig(ctx context.Context, s *Store, from int) error {
 	if from >= 2 {
 		return nil
 	}
-	_, err := db.Collection(CollConfig).UpdateMany(ctx, bson.D{}, mongo.Pipeline{
+	_, err := s.db.Collection(CollConfig).UpdateMany(ctx, bson.D{}, mongo.Pipeline{
 		{e("$set", bson.D{e("createdAt", bson.D{e("$ifNull", bson.A{"$createdAt", "$updatedAt"})})})},
 		{e("$unset", "updatedBy")},
 	})
 	return err
+}
+
+// upgradeUser v4: add the required warehouses and companies lists. Users with
+// the ADMIN role get ["*"] (all), everybody else [] (none), so the upgrade
+// never grants access that an administrator did not give.
+func upgradeUser(ctx context.Context, s *Store, from int) error {
+	if from >= 4 {
+		return nil
+	}
+	cur, err := s.db.Collection(CollUser).Find(ctx, bson.D{e("$or", bson.A{
+		bson.D{e("warehouses", bson.D{e("$exists", false)})},
+		bson.D{e("companies", bson.D{e("$exists", false)})},
+	})}, options.Find().SetProjection(bson.D{e("roles", 1), e("warehouses", 1), e("companies", 1), e("version", 1)}))
+	if err != nil {
+		return err
+	}
+	var users []bson.D
+	if err := cur.All(ctx, &users); err != nil {
+		return err
+	}
+	for _, u := range users {
+		access := bson.A{}
+		if roles, _ := lookup(u, "roles").(bson.A); slices.Contains(roles, any(AdminRole)) {
+			access = bson.A{AccessAll}
+		}
+		var set bson.D
+		for _, field := range []string{"warehouses", "companies"} {
+			if lookup(u, field) == nil {
+				set = append(set, e(field, access))
+			}
+		}
+		if _, err := s.UpdateVersioned(ctx, CollUser, lookup(u, "_id"), versionOf(u), set, ActorDad); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // backfillHistory returns the upgrade for a <main>.history collection. When
@@ -42,10 +114,11 @@ func upgradeConfig(ctx context.Context, db *mongo.Database, from int) error {
 // existing document as a "baseline" entry. Upserts on (docId, version) make
 // it safe to run again.
 func backfillHistory(main string, exclude []string) UpgradeFunc {
-	return func(ctx context.Context, db *mongo.Database, from int) error {
+	return func(ctx context.Context, s *Store, from int) error {
 		if from > 0 {
 			return nil
 		}
+		db := s.db
 		cur, err := db.Collection(main).Find(ctx, bson.D{})
 		if err != nil {
 			return err

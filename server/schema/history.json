@@ -1,29 +1,10 @@
 {
-  "version": 1,
+  "version": 2,
   "changelog": [
-    "v1: initial"
+    "v1: initial",
+    "v2: no validator: entries keep the shape they were written with, later schema changes never apply to old entries"
   ],
-  "jsonSchema": {
-    "bsonType": "object",
-    "description": "History entry: the state of one document after one change. Append-only; written by the store in the same transaction as the change.",
-    "required": ["_id", "docId", "version", "op", "changedAt", "changedBy", "data"],
-    "additionalProperties": false,
-    "properties": {
-      "_id": { "bsonType": "objectId", "description": "Primary key of the history entry" },
-      "docId": { "bsonType": ["objectId", "string"], "description": "_id of the document in the main collection" },
-      "version": { "bsonType": ["int", "long"], "description": "Document version this entry represents", "minimum": 1, "maximum": 9223372036854775807 },
-      "op": { "enum": ["create", "update", "delete", "baseline"], "description": "create/update/delete: the change; baseline: state found when history recording started" },
-      "changedAt": { "bsonType": "date", "description": "When the change happened (equals updatedAt of the document)" },
-      "changedBy": { "bsonType": "string", "description": "Who made the change, e.g. user:admin, apikey:ERP, system:dad", "minLength": 1, "maxLength": 200 },
-      "data": { "bsonType": "object", "description": "Full state after the change (delete: the last state), without _id and without excluded fields" },
-      "redacted": {
-        "bsonType": "array",
-        "description": "Excluded fields (e.g. passwordHash) that this change set; their values are not recorded",
-        "uniqueItems": true,
-        "items": { "bsonType": "string" }
-      }
-    }
-  },
+  "description": "Template for every <name>.history collection. Deliberately without jsonSchema: a history entry is a snapshot of its time. Entry format: docs/DATA_MODEL.md §3.1.",
   "indexes": [
     { "name": "docId_version_unique", "keys": { "docId": 1, "version": 1 }, "unique": true },
     { "name": "changedAt", "keys": { "changedAt": -1 } },

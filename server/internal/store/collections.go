@@ -9,4 +9,10 @@ const (
 	CollRole       = "base.role"
 	CollDeviceType = "base.devicetype"
 	CollDevice     = "base.device"
+	CollCompany    = "base.company"
+	CollWarehouse  = "base.warehouse"
 )
+
+// AccessAll in a user's warehouses or companies list grants access to all of
+// them, including ones created later. It must be the only entry of the list.
+const AccessAll = "*"

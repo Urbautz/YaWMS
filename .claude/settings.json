@@ -1,0 +1,45 @@
+{
+  "permissions": {
+    "allow": [
+      "PowerShell(Set-Location server; go build -o bin\\\\yawms.exe ./cmd/yawms; $log = \"C:\\\\Users\\\\micha\\\\AppData\\\\Local\\\\Temp\\\\claude\\\\s\\\\451725940539\\\\scratchpad\\\\dad-run2.log\"; $p = Start-Process -FilePath .\\\\bin\\\\yawms.exe -ArgumentList dad -NoNewWindow -PassThru -RedirectStandardError $log -RedirectStandardOutput \"$log.out\"; Start-Sleep -Seconds 8; Stop-Process -Id $p.Id -Force; Get-Content $log | Where-Object { $_ -notmatch 'msg=schema |collection up to date|heartbeat|MongoDB server|configuration loaded|connected to|database found' } | ForEach-Object { \\($_ -replace 'time=\\\\S+ ', '' -replace ' role=dad pid=\\\\d+', ''\\) }; Set-Location ..; git status --short)",
+      "Skill(update-config)",
+      "PowerShell(Set-Location server)",
+      "PowerShell(Set-Location ..)",
+      "PowerShell(go version)",
+      "PowerShell(go env *)",
+      "PowerShell(go mod tidy)",
+      "PowerShell(go mod download)",
+      "PowerShell(go build *)",
+      "PowerShell(go vet *)",
+      "PowerShell(go test *)",
+      "PowerShell(gofmt *)",
+      "PowerShell($env:YAWMS_TEST_MONGO_URI = *)",
+      "PowerShell(go run ./cmd/yawms dad *)",
+      "PowerShell(go run ./cmd/yawms version)",
+      "PowerShell(.\\bin\\yawms.exe dad *)",
+      "PowerShell(.\\bin\\yawms.exe version)",
+      "PowerShell(bin\\yawms.exe dad *)",
+      "PowerShell(.\\server\\bin\\yawms.exe dad *)",
+      "Bash(go version)",
+      "Bash(go env *)",
+      "Bash(go mod tidy)",
+      "Bash(go mod download)",
+      "Bash(go build *)",
+      "Bash(go vet *)",
+      "Bash(go test *)",
+      "Bash(gofmt *)",
+      "Bash(go run ./cmd/yawms dad *)",
+      "Bash(./bin/yawms.exe dad *)",
+      "Bash(./server/bin/yawms.exe dad *)",
+      "PowerShell($env:YAWMS_TEST_MONGO_URI = \"mongodb://127.0.0.1:27017/?replicaSet=rs0\"; go test -count=1 ./...)"
+    ],
+    "ask": [
+      "PowerShell(go run ./cmd/testreset *)",
+      "PowerShell(go run ./cmd/yawms config *)",
+      "PowerShell(.\\bin\\yawms.exe config *)",
+      "Bash(go run ./cmd/testreset *)",
+      "Bash(go run ./cmd/yawms config *)",
+      "Bash(./bin/yawms.exe config *)"
+    ]
+  }
+}

@@ -24,11 +24,27 @@ type fileDef struct {
 	Name           string     `bson:"name"`
 	Version        int        `bson:"version"`
 	Changelog      []string   `bson:"changelog"`
+	Description    string     `bson:"description"` // template only
 	History        bool       `bson:"history"`
 	HistoryExclude []string   `bson:"historyExclude"`
 	JSONSchema     bson.D     `bson:"jsonSchema"`
 	Indexes        []indexDef `bson:"indexes"`
 }
+
+// typeDef mirrors one file in server/schema/types: a reusable piece of
+// jsonSchema, referenced from collection files as {"yawmsType": "<name>"}.
+type typeDef struct {
+	Name        string   `bson:"name"`
+	Version     int      `bson:"version"`
+	Changelog   []string `bson:"changelog"`
+	Description string   `bson:"description"`
+	JSONSchema  bson.D   `bson:"jsonSchema"`
+}
+
+// typeRefKey marks a reference to a type file inside a jsonSchema. It is not
+// a $jsonSchema keyword, so a reference that was not expanded can never reach
+// MongoDB unnoticed (MongoDB rejects unknown keywords).
+const typeRefKey = "yawmsType"
 
 type indexDef struct {
 	Name                    string `bson:"name"`
@@ -40,10 +56,14 @@ type indexDef struct {
 
 var (
 	collectionFileKeys = []string{"name", "version", "changelog", "history", "historyExclude", "jsonSchema", "indexes"}
-	templateFileKeys   = []string{"version", "changelog", "jsonSchema", "indexes"}
-	indexKeys          = []string{"name", "keys", "unique", "sparse", "partialFilterExpression"}
+	// The history template has no jsonSchema on purpose: history collections
+	// get no validator, so a later schema change never applies to old entries.
+	templateFileKeys = []string{"version", "changelog", "description", "indexes"}
+	typeFileKeys     = []string{"name", "version", "changelog", "description", "jsonSchema"}
+	indexKeys        = []string{"name", "keys", "unique", "sparse", "partialFilterExpression"}
 
 	collectionNameRE = regexp.MustCompile(`^[a-z][a-z0-9]*(\.[a-z][a-z0-9]*)+$`)
+	typeNameRE       = regexp.MustCompile(`^[a-z][a-zA-Z0-9]*$`)
 )
 
 const historyTemplateFile = "history.json"
@@ -51,6 +71,8 @@ const historyTemplateFile = "history.json"
 // LoadDefinitions reads all collection definitions from fsys (see
 // server/schema): collections/*.json, plus history.json as the template for
 // the <name>.history collection of every collection with "history": true.
+// References to types/*.json ({"yawmsType": "address"}) are replaced by the
+// type's jsonSchema, so MongoDB receives the full validator.
 //
 // The result is ordered for EnsureSchema: base.schema first, then by name,
 // so each history collection directly follows its main collection.
@@ -68,8 +90,13 @@ func LoadDefinitions(fsys fs.FS) ([]Collection, error) {
 		return nil, err
 	}
 	tmpl.Name = "history template"
-	if err := tmpl.validate(); err != nil {
+	if err := tmpl.validate(false); err != nil {
 		return nil, fmt.Errorf("%s: %w", historyTemplateFile, err)
+	}
+
+	types, err := loadTypes(fsys)
+	if err != nil {
+		return nil, err
 	}
 
 	var defs []Collection
@@ -92,11 +119,22 @@ func LoadDefinitions(fsys fs.FS) ([]Collection, error) {
 			return nil, fmt.Errorf("%s: duplicate collection name", p)
 		}
 		seen[strings.ToLower(f.Name)] = true
-		if err := f.validate(); err != nil {
+
+		used := map[string]bool{}
+		expanded, err := expandTypes(f.JSONSchema, types, used)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", p, err)
+		}
+		f.JSONSchema, _ = expanded.(bson.D)
+		if err := f.validate(true); err != nil {
 			return nil, fmt.Errorf("%s: %w", p, err)
 		}
 
 		c := f.collection()
+		for name := range used {
+			c.Types = append(c.Types, name)
+		}
+		slices.Sort(c.Types)
 		c.Upgrade = upgrades[f.Name]
 		defs = append(defs, c)
 
@@ -122,9 +160,97 @@ func LoadDefinitions(fsys fs.FS) ([]Collection, error) {
 	return defs, nil
 }
 
+// loadTypes reads types/*.json. Types cannot reference other types.
+func loadTypes(fsys fs.FS) (map[string]bson.D, error) {
+	paths, err := fs.Glob(fsys, "types/*.json")
+	if err != nil {
+		return nil, err
+	}
+	types := make(map[string]bson.D, len(paths))
+	for _, p := range paths {
+		var t typeDef
+		if err := parseFile(fsys, p, typeFileKeys, &t); err != nil {
+			return nil, err
+		}
+		switch {
+		case t.Name != strings.TrimSuffix(path.Base(p), ".json"):
+			return nil, fmt.Errorf("%s: name %q must match the file name", p, t.Name)
+		case !typeNameRE.MatchString(t.Name):
+			return nil, fmt.Errorf("%s: type name must be lowerCamelCase", p)
+		case t.Version < 1:
+			return nil, fmt.Errorf("%s: version must be >= 1", p)
+		case len(t.JSONSchema) == 0:
+			return nil, fmt.Errorf("%s: jsonSchema is missing", p)
+		case hasTypeRef(t.JSONSchema):
+			return nil, fmt.Errorf("%s: a type cannot reference another type", p)
+		}
+		types[t.Name] = t.JSONSchema
+	}
+	return types, nil
+}
+
+// expandTypes returns a deep copy of v in which every {"yawmsType": name}
+// is replaced by a copy of that type's jsonSchema. used collects the names.
+func expandTypes(v any, types map[string]bson.D, used map[string]bool) (any, error) {
+	switch x := v.(type) {
+	case bson.D:
+		if ref := lookup(x, typeRefKey); ref != nil {
+			name, _ := ref.(string)
+			if len(x) != 1 {
+				return nil, fmt.Errorf("%q must be the only key of its object (type %q)", typeRefKey, name)
+			}
+			t, ok := types[name]
+			if !ok {
+				return nil, fmt.Errorf("unknown type %q (no types/%s.json)", name, name)
+			}
+			used[name] = true
+			return expandTypes(t, nil, nil) // types contain no references: this copies
+		}
+		out := make(bson.D, len(x))
+		for i, el := range x {
+			val, err := expandTypes(el.Value, types, used)
+			if err != nil {
+				return nil, err
+			}
+			out[i] = e(el.Key, val)
+		}
+		return out, nil
+	case bson.A:
+		out := make(bson.A, len(x))
+		for i, item := range x {
+			val, err := expandTypes(item, types, used)
+			if err != nil {
+				return nil, err
+			}
+			out[i] = val
+		}
+		return out, nil
+	default:
+		return v, nil
+	}
+}
+
+func hasTypeRef(v any) bool {
+	switch x := v.(type) {
+	case bson.D:
+		for _, el := range x {
+			if el.Key == typeRefKey || hasTypeRef(el.Value) {
+				return true
+			}
+		}
+	case bson.A:
+		for _, item := range x {
+			if hasTypeRef(item) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // parseFile decodes one schema file into out, rejecting unknown keys so that
 // a typo (e.g. "histroy") fails loudly instead of being ignored.
-func parseFile(fsys fs.FS, p string, allowed []string, out *fileDef) error {
+func parseFile(fsys fs.FS, p string, allowed []string, out any) error {
 	data, err := fs.ReadFile(fsys, p)
 	if err != nil {
 		return err
@@ -155,15 +281,19 @@ func parseFile(fsys fs.FS, p string, allowed []string, out *fileDef) error {
 	return nil
 }
 
-func (f fileDef) validate() error {
+// validate checks a parsed file. withSchema: a jsonSchema is required
+// (collection files); otherwise none is allowed (the history template).
+func (f fileDef) validate(withSchema bool) error {
 	if f.Version < 1 {
 		return fmt.Errorf("version must be >= 1")
 	}
-	if len(f.JSONSchema) == 0 {
-		return fmt.Errorf("jsonSchema is missing")
-	}
-	if bt, _ := lookup(f.JSONSchema, "bsonType").(string); bt != "object" {
-		return fmt.Errorf(`jsonSchema must have "bsonType": "object"`)
+	if withSchema {
+		if len(f.JSONSchema) == 0 {
+			return fmt.Errorf("jsonSchema is missing")
+		}
+		if bt, _ := lookup(f.JSONSchema, "bsonType").(string); bt != "object" {
+			return fmt.Errorf(`jsonSchema must have "bsonType": "object"`)
+		}
 	}
 	names := map[string]bool{}
 	for i, ix := range f.Indexes {

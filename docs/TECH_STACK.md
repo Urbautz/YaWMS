@@ -1,6 +1,8 @@
 # YaWMS – Tech Stack
 
-> Status: **Draft v0.3** · Last updated: 2026-12-19
+> Status: **Draft v0.4** · Last updated: 2026-12-19
+>
+> v0.4: Tenancy clarified: one operator with many warehouses, serving many 3PL clients (stock-owning companies). Users are scoped to warehouses and companies.
 >
 > v0.3: Process model added: Dad / Mum / Child processes, see [PROCESS_MODEL.md](PROCESS_MODEL.md).
 >
@@ -50,8 +52,8 @@
                                 └──────────────────────┘
 ```
 
-**Tenancy:** one deployment serves **one company**, which can have **many warehouses/sites**.
-Warehouse scoping is part of the data model and of authorization, not a separate tenant layer.
+**Tenancy:** one deployment serves **one operator** with **many warehouses/sites**. The operator stores goods for **many companies**: 3PL clients, plus one "own company" for the operator's own stock (`base.company`, see [DATA_MODEL.md](DATA_MODEL.md)).
+Warehouse and company scoping is part of the data model and of authorization, not a separate tenant layer.
 
 ---
 
@@ -234,14 +236,15 @@ Location: `mobile/android/` and `mobile/ios/` (created when that phase starts).
 |-------|----------|
 | Version | **MongoDB 8.0 or newer** (development uses 9.0) |
 | Topology | **Replica set is required**, even in development (single-node replica set), because transactions and change streams depend on it. |
-| Schema enforcement | Strict `$jsonSchema` validators on every collection (`additionalProperties: false`), defined in versioned JSON files and applied by Dad. See [DATA_MODEL.md](DATA_MODEL.md). |
+| Schema enforcement | Strict `$jsonSchema` validators on every collection (`additionalProperties: false`), defined in versioned JSON files and applied by Dad. Exception: `.history` collections have no validator, so later schema changes never apply to old entries. See [DATA_MODEL.md](DATA_MODEL.md). |
 | Naming | Collections are lowercase `<area>.<entity>` in the singular, e.g. `base.user`. Business keys (`code`) are uppercase; usernames are lowercase. |
 | IDs | `ObjectID` internally; global IDs in the API (see §4). |
 | Quantities | Integer amounts in the **smallest unit of measure** per article, plus a UoM conversion table. This avoids floating-point errors. `Decimal128` only where fractional base units are truly needed (weight, volume). |
 | Multi-document writes | Transactions for stock movements (e.g. a source and a target bin in one booking). |
 | Stock ledger | Stock changes are written as **immutable movement records**. Current stock per bin/handling unit is a maintained projection that can be rebuilt from the movements. |
 | Versioning & audit | Master data keeps only its current state, plus a `version` for optimistic locking. Every change writes a full snapshot (who, when, op, data) to `<collection>.history` in the same transaction. Secrets such as `passwordHash` are excluded. See [DATA_MODEL.md](DATA_MODEL.md) §3. |
-| Warehouse scoping | Every warehouse-bound document carries a `warehouseId`. It is indexed and enforced in the store layer by authorization. |
+| Warehouse & company scoping | Every warehouse-bound document carries the warehouse code, and every stock-owning document the company code. Both are indexed and enforced in the store layer by authorization, against the user's `warehouses` and `companies` lists (`["*"]` = all). |
+| Addresses | Embedded in the owning document using one shared schema type (`server/schema/types/address.json`), not a separate collection. See [DATA_MODEL.md](DATA_MODEL.md) §4.1. |
 | Files | GridFS for attachments (delivery notes, photos) until an external store is needed. |
 
 ---
@@ -281,9 +284,9 @@ Run `go mod why` / `npm ls` before each release to check for creep.
 - **Authentication**
   - *Interactive users:* built-in local accounts (argon2id) with **server-side sessions** (opaque token in an `HttpOnly`, `Secure`, `SameSite=Strict` cookie).
   - *Optional SSO:* OIDC (Keycloak, Entra ID, …).
-  - *API clients:* **API keys** (`Authorization: Bearer …`), stored hashed and scoped to permissions and warehouses.
+  - *API clients:* **API keys** (`Authorization: Bearer …`), stored hashed and scoped to permissions, warehouses and companies.
   - *Mobile shells:* use the same cookie session inside the WebView.
-- **Authorization:** role-based permissions scoped to warehouses. Checked in the domain/service layer, with GraphQL directives (`@hasPermission`) as the declarative layer on top.
+- **Authorization:** role-based permissions, scoped to the warehouses a user may work in and the companies (3PL clients) a user may work for. Checked in the domain/service layer, with GraphQL directives (`@hasPermission`) as the declarative layer on top.
 - **CSRF:** `SameSite=Strict` cookies, plus requiring `Content-Type: application/json` on `/graphql`. Rejecting simple form posts closes CSRF via GraphQL GET/form requests.
 - **Transport:** TLS terminated at the server or at a reverse proxy. HSTS.
 - **Headers:** a strict Content-Security-Policy is possible because there are no third-party CDNs and no inline scripts.

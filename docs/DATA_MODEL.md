@@ -1,6 +1,6 @@
 # YaWMS – Data Model
 
-> Status: **Draft v0.2** · Last updated: 2026-12-19
+> Status: **Draft v0.3** · Last updated: 2026-12-19
 > Source of truth: the JSON schema files in [server/schema/](../server/schema/). This document gives an overview.
 
 ---
@@ -8,10 +8,12 @@
 ## 1. Conventions
 
 - **Collection names:** lowercase `<area>.<entity>` in the singular, e.g. `base.user`. Names must never differ only in case (Dad warns about such collections).
-- **Strict validation:** every collection has a `$jsonSchema` validator with `validationLevel: strict`, `validationAction: error` and `additionalProperties: false`. The database rejects unknown fields and wrong types.
+- **Strict validation:** every collection except the `.history` collections (§2) has a `$jsonSchema` validator with `validationLevel: strict`, `validationAction: error` and `additionalProperties: false`. The database rejects unknown fields and wrong types.
 - **Standard fields on master data:** `_id` (ObjectId), `createdAt`, `updatedAt`, `version`. The store sets these; callers never do.
 - **Business keys:** a unique `code`, uppercase (`^[A-Z0-9][A-Z0-9_.-]{0,31}$`), e.g. `FORKLIFT`, `FL-01`, `ADMIN`. References between collections use these codes.
-- **References are checked in the domain layer.** `$jsonSchema` cannot check that a referenced role or device type exists.
+- **References are checked in the domain layer.** `$jsonSchema` cannot check that a referenced role, warehouse or company exists.
+- **Access lists:** `["*"]` means *all*, including ones created later; `[]` means *none*. `*` must be the only entry.
+- **Addresses are embedded** in the document that owns them, using the shared `address` type (§4.1). They are not a separate collection: a change of address then shows up in the owner's history, and documents such as delivery notes keep a copy of the address as it was.
 - **No floating point** for quantities or weights: only `int`, `long` or `decimal`.
 
 ---
@@ -38,12 +40,16 @@ Every collection is defined by a JSON file in `server/schema/collections/<name>.
 - **Format:** the files are parsed as MongoDB Extended JSON (relaxed). Key order is kept exactly as written, which matters for compound index keys.
 - **Typos fail:** unknown keys in a file or an index (e.g. `"histroy"`, `"uniqe"`) are rejected.
 - **Index options:** `name`, `keys`, `unique`, `sparse`, `partialFilterExpression`.
-- **History collections** are *not* defined one by one. `server/schema/history.json` is the single template for every `<name>.history` collection, which is generated for each file with `"history": true`.
+- **Shared types:** `server/schema/types/<name>.json` holds a reusable piece of `jsonSchema` (`name`, `version`, `changelog`, `description`, `jsonSchema`). A collection uses it with `{ "yawmsType": "address" }` in place of a property schema; the loader replaces it with a copy of the type's schema, because MongoDB's `$jsonSchema` has no `$ref`. A reference must be the only key of its object, and types cannot reference other types.
+- **History collections** are *not* defined one by one. `server/schema/history.json` is the single template for every `<name>.history` collection, which is generated for each file with `"history": true`. The template has only a version, a changelog, a description and indexes. It has **no `jsonSchema`, on purpose**: history collections get no validator, so a later schema change never applies to old entries. Each entry keeps the shape it was written with. A `jsonSchema` in the template is rejected.
+- **Lock file:** `server/schema/schema.lock.json` records each collection's version and a SHA-256 of its full validator, after type expansion. `go test` fails when a validator changed but its version did not, including when a shared type changed: then every collection that uses it needs a new version. After raising versions, record them with `go test ./internal/store -run TestSchemaLock -update-lock`.
 - **Checked by `go test`:**
-  - every required field is declared;
+  - every required field is declared, also inside `anyOf`/`oneOf`/`allOf`;
   - every pattern compiles;
   - every master-data collection is versioned and requires the standard fields;
-  - every excluded field exists.
+  - every excluded field exists;
+  - every type is used, and no reference is left unexpanded;
+  - every validator matches the lock file.
 
 ---
 
@@ -77,7 +83,22 @@ All writes to versioned collections go through the store (`server/internal/store
 - **Excluded fields** (`historyExclude`, e.g. `passwordHash`) are never copied into the history. Instead, `redacted: ["passwordHash"]` records that the change set them.
 - **The history is append-only.** The application never updates or deletes history entries.
 - **Never edit versioned collections by hand** (mongosh, Compass). That bypasses the history, and nobody can detect it afterwards. Use the application or the `yawms` CLI.
+- **Schema upgrades are versioned too:** an `UpgradeFunc` that changes documents of a versioned collection uses `UpdateVersioned` with actor `system:dad`, so the change gets a new version and an `update` entry like any other.
 - **Baseline:** when history recording starts on a collection that already holds documents, Dad writes one `op: "baseline"` entry per document, recording the state found at that moment.
+- **No validator:** the database does not check history entries (see §2). Their correctness rests on the store being their only writer.
+
+**Entry format** (as written by the store; older entries may differ):
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `_id` | objectId | Primary key of the entry |
+| `docId` | objectId or string | `_id` of the document in the main collection |
+| `version` | long | Document version this entry represents; unique per `docId` |
+| `op` | string | `create`, `update`, `delete`, or `baseline` (state found when history recording started) |
+| `changedAt` | date | When the change happened (equals the document's `updatedAt`) |
+| `changedBy` | string | Actor, e.g. `user:admin`, `system:dad` |
+| `data` | object | Full state after the change (for `delete`, the last state), without `_id` and without excluded fields |
+| `redacted` | array of strings | Optional: excluded fields that this change set; their values are not recorded |
 
 ### 3.2 Reading the history
 
@@ -102,12 +123,35 @@ History indexes: `docId_version_unique`, `changedAt`, `changedBy_changedAt`.
 | Collection | Versioned | Schema version |
 |------------|-----------|----------------|
 | `base.schema` | no (managed by Dad) | 2 |
+| `base.company` | yes | 2 |
 | `base.config` | yes | 2 |
 | `base.devicetype` | yes | 3 |
 | `base.device` | yes | 2 |
 | `base.role` | yes | 2 |
-| `base.user` | yes, `passwordHash` excluded | 3 |
-| `<each versioned>.history` | (template `history.json`) | 1 |
+| `base.user` | yes, `passwordHash` excluded | 4 |
+| `base.warehouse` | yes | 2 |
+| `<each versioned>.history` | (template `history.json`, no validator) | 2 |
+
+### 4.1 Type `address`
+
+Embedded wherever a document has an address (`server/schema/types/address.json`). The fields follow Google's `PostalAddress`, which is built on the CLDR region data, with street and house number kept separate because carriers such as DHL Parcel DE require that. For printing, the parts are joined in each country's order.
+
+| Field | Type | Required | Notes |
+|-------|------|----------|-------|
+| `countryCode` | string `^[A-Z]{2}$` | yes | ISO 3166-1 alpha-2 |
+| `street` | string ≤ 100 | `street` or `addressLines` | Street name only |
+| `houseNumber` | string ≤ 20 | no | Text, e.g. `6A`, `12-14` |
+| `addressLines` | 1–3 strings ≤ 100 | `street` or `addressLines` | Further lines in envelope order (building, floor, c/o), or the whole street part where there are no street names (e.g. Japan) |
+| `postalCode` | string ≤ 16 | no | Not every country has one |
+| `locality` | string ≤ 100 | yes | City or town |
+| `dependentLocality` | string ≤ 100 | no | District or neighbourhood |
+| `administrativeArea` | string ≤ 100 | no | State, province, county or region |
+| `sortingCode` | string ≤ 20 | no | E.g. CEDEX in France |
+| `location` | GeoJSON Point | no | `{ type: "Point", coordinates: [longitude, latitude] }`, ranges checked |
+
+Rules that differ by country (postal code format, whether a state is required) will be checked in Go with per-country data; the validator checks only the shape. Recipient, contact person, phone and email are not part of an address.
+
+**Placeholder address:** where an address is required but not yet known (the initial company and warehouse, documents upgraded from before the address became required), the store uses `{ countryCode: "ZZ", street: "Address not set", locality: "Unknown" }`. `ZZ` is the CLDR code for "unknown region" and never a real country. Dad warns at every start while an active company or warehouse still has it.
 
 ### `base.schema`
 The applied schema version of each collection: `_id` (collection name), `version`, `appliedAt`, `appliedBy`.
@@ -121,6 +165,34 @@ A single document, `_id: "system"`.
 | `maxChildren.dad` | int 1–1,000 | 8 | Max Job Children run by Dad at once |
 | `maxChildren.mum` | int 1–100,000 | 500 | Max session/API-key Children run by Mum at once |
 
+### `base.company`
+A company that owns stock: a **3PL client**, or the operator itself.
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `code` | string | Unique, e.g. `OWN`, `ACME` |
+| `name` | string | Display name |
+| `legalName` | string | optional; registered name, if it differs |
+| `description` | string | optional |
+| `own` | bool | `true` for the operator's own company; a unique partial index allows **exactly one** |
+| `address` | address | **required**; the placeholder address (§4.1) until the real one is entered |
+| `vatId` | string | optional, e.g. `DE123456789` |
+| `gln` | string | optional GS1 Global Location Number, 13 digits |
+| `active` | bool | Inactive companies cannot receive new stock or orders |
+
+### `base.warehouse`
+A warehouse run by the operator. Any company can have stock in any warehouse, so a warehouse does not belong to a company.
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `code` | string | Unique, e.g. `WH1` |
+| `name` | string | Display name |
+| `description` | string | optional |
+| `address` | address | **required**; the placeholder address (§4.1) until the real one is entered |
+| `timeZone` | string | optional IANA name, e.g. `Europe/Berlin` (format checked here, existence in Go) |
+| `gln` | string | optional GS1 Global Location Number, 13 digits |
+| `active` | bool | Inactive warehouses cannot be worked in |
+
 ### `base.user`
 | Field | Type | Notes |
 |-------|------|-------|
@@ -129,7 +201,11 @@ A single document, `_id: "system"`.
 | `passwordHash` | string | **argon2id hash in PHC format only** (RFC 9106 parameters); a plaintext password cannot be stored. Never copied into the history |
 | `mustChangePassword` | bool | optional; the user must set a new password at the next login |
 | `roles` | string[] | Role codes (`base.role`), no duplicates |
+| `warehouses` | string[] | Warehouse codes the user may work in; `["*"]` = all, `[]` = none |
+| `companies` | string[] | Company codes the user may work for; `["*"]` = all, `[]` = none |
 | `active` | bool | Inactive users cannot log in |
+
+The database enforces the shape of `warehouses` and `companies`: either exactly `["*"]`, or a list of distinct codes. The application has to check that the codes exist and that the access is honoured.
 
 ### `base.role`
 | Field | Type | Notes |
@@ -162,16 +238,24 @@ A single document, `_id: "system"`.
 
 After the schema step, Dad creates these documents if they are missing (`store.Bootstrap`). It uses versioned inserts, so each new document gets a `create` history entry from `system:dad`. Existing documents are never changed.
 
-| Collection | Document | Content |
-|------------|----------|---------|
-| `base.config` | `system` | `purgeAllowed: false`, `maxChildren: { dad: 8, mum: 500 }` |
-| `base.devicetype` | `WEB` | Web client (browser on desktop, tablet or handheld), no `maxWeightKg` |
-| `base.role` | `ADMIN` | permissions `["*"]`, allowedDeviceTypes `["WEB"]` |
-| `base.user` | `admin` | role `ADMIN`, password **`wms`** (or `YAWMS_ADMIN_INITIAL_PASSWORD`), `mustChangePassword: true` |
+| Collection | Document | Created when | Content |
+|------------|----------|--------------|---------|
+| `base.config` | `system` | missing | `purgeAllowed: false` (`true` only when `testreset` has just purged a purgeable database), `maxChildren: { dad: 8, mum: 500 }` |
+| `base.devicetype` | `WEB` | missing | Web client (browser on desktop, tablet or handheld), no `maxWeightKg` |
+| `base.role` | `ADMIN` | missing | permissions `["*"]`, allowedDeviceTypes `["WEB"]` |
+| `base.company` | `OWN` "Own Company" | no company has `own: true` | `own: true`, placeholder address |
+| `base.warehouse` | `WH1` "Warehouse 1" | no warehouse exists | placeholder address, no time zone yet |
+| `base.user` | `admin` | missing | role `ADMIN`, warehouses and companies `["*"]`, password **`wms`** (or `YAWMS_ADMIN_INITIAL_PASSWORD`), `mustChangePassword: true` |
 
-**Security:**
-- While `admin` still has its initial password, Dad logs a warning at every start, and an **error** in production.
-- **Deactivate** `admin` instead of deleting it: a deleted `admin` is recreated with the initial password.
+The own company and the first warehouse may be renamed and recoded; they are not recreated as long as an own company or any warehouse exists.
+
+**Warnings at every start:**
+- While `admin` still has its initial password: a warning, and an **error** in production.
+- While an active company or warehouse still has the placeholder address.
+
+**Purging** (test tooling only): `store.PurgeDatabase` drops a database only if its `base.config` says `purgeAllowed: true`; callers also refuse when `YAWMS_ENV=production`. A database with collections but no readable `base.config` is refused. `cmd/testreset` uses it, then starts Dad (DEV_SETUP.md).
+
+**Deactivate** `admin` instead of deleting it: a deleted `admin` is recreated with the initial password.
 
 ---
 
@@ -179,18 +263,16 @@ After the schema step, Dad creates these documents if they are missing (`store.B
 
 Dad runs these steps in order (`server/internal/dad`):
 
-1. **Load the definitions** embedded from `server/schema`. A broken file stops Dad before it touches the database.
+1. **Load the definitions** embedded from `server/schema`, expanding shared types. A broken file stops Dad before it touches the database.
 2. **Connect to MongoDB**, retrying with backoff while it is unreachable.
 3. **Check the schema** (`store.CheckSchema`): does each collection exist, does its validator match the definition byte for byte, and which version is recorded in `base.schema`?
    - If any collection is **newer** than the binary, Dad **refuses to start** and changes nothing. An old binary can never downgrade a database.
-4. **Update the schema** (`store.EnsureSchema`), in order: `base.schema` first, then by name, so each `.history` follows its main collection. For each collection:
-   1. create it if missing, or update its validator (`collMod`);
-   2. create its indexes;
-   3. if its version increased, run its `UpgradeFunc` (§7) and record the new version.
-   - A new history collection is backfilled with baseline entries.
+4. **Update the schema** (`store.EnsureSchema`) in two passes:
+   1. **Structure**, for every collection (`base.schema` first, then by name): create it if missing, or update its validator (`collMod`; history collections: remove any validator); create its indexes.
+   2. **Data**, for every collection whose version increased: run its `UpgradeFunc` (§7) and record the new version. History collections go first, so a new history collection gets its baseline entries before an upgrade of the main collection adds `update` entries.
    - A validator that differs at the *same* version (edited by hand, or a file edited without raising its version) is replaced, with a warning.
 5. **Initial data** (§5).
-6. **Load the system configuration** and log it, with warnings for `purgeAllowed` in production and for the default admin password.
+6. **Load the system configuration** and log it, with warnings for `purgeAllowed` in production, the default admin password and placeholder addresses.
 7. **Run:** watch the connection. Later this is where Mum is supervised and jobs are scheduled.
 
 `yawms dad -check` runs steps 1–3 and the configuration log, **without changing anything**. It exits with code `1` if the database is newer than the binary.
@@ -201,13 +283,15 @@ Only Dad changes the schema. Other commands, such as `yawms config`, and later M
 
 ## 7. Changing a collection
 
-1. Edit `server/schema/collections/<name>.json`, **raise `version`**, and add a `changelog` line.
+1. Edit `server/schema/collections/<name>.json`, **raise `version`**, and add a `changelog` line. For a change to a shared type (`types/*.json`), do this in **every** collection that uses it.
 2. If existing documents no longer fit (a new required field, a rename, a removed field, a changed index), add an `UpgradeFunc` for the collection in `server/internal/store/upgrades.go`:
    - it runs after the new validator is in place, with `from` = the old version;
    - it must leave every document valid;
-   - it must be safe to run twice.
-   Example: `upgradeConfig` (v2: adds `createdAt`, removes `updatedBy`).
-3. Run `go test ./...` (and the integration tests, see DEV_SETUP.md).
-4. Start Dad, or run `yawms dad -check` first to see what will change.
+   - it must be safe to run twice;
+   - it changes documents of versioned collections only through `UpdateVersioned` (actor `system:dad`).
+   Example: `upgradeUser` (v4: adds `warehouses` and `companies`; `["*"]` for ADMIN users, `[]` for everyone else, so an upgrade never grants access nobody gave).
+3. Record the new validators: `go test ./internal/store -run TestSchemaLock -update-lock`.
+4. Run `go test ./...` (and the integration tests, see DEV_SETUP.md).
+5. Start Dad, or run `yawms dad -check` first to see what will change.
 
 A **new collection** is a new file, normally with `"history": true`. A **new history format** is a change to `history.json`, which applies to all history collections.

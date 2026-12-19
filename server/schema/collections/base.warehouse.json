@@ -1,0 +1,31 @@
+{
+  "name": "base.warehouse",
+  "version": 2,
+  "changelog": [
+    "v1: initial",
+    "v2: address required (existing warehouses get the placeholder address, country ZZ)"
+  ],
+  "history": true,
+  "jsonSchema": {
+    "bsonType": "object",
+    "description": "Warehouse run by the operator; it can hold stock of any company",
+    "required": ["_id", "code", "name", "address", "active", "createdAt", "updatedAt", "version"],
+    "additionalProperties": false,
+    "properties": {
+      "_id": { "bsonType": "objectId", "description": "Primary key" },
+      "code": { "bsonType": "string", "description": "Unique warehouse code, e.g. WH1", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
+      "name": { "bsonType": "string", "description": "Display name", "minLength": 1, "maxLength": 100 },
+      "description": { "bsonType": "string", "description": "Optional description", "minLength": 0, "maxLength": 1000 },
+      "address": { "yawmsType": "address" },
+      "timeZone": { "bsonType": "string", "description": "IANA time zone, e.g. Europe/Berlin", "pattern": "^[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9_+-]+)*$", "maxLength": 64 },
+      "gln": { "bsonType": "string", "description": "GS1 Global Location Number (13 digits)", "pattern": "^[0-9]{13}$" },
+      "active": { "bsonType": "bool", "description": "Inactive warehouses cannot be worked in" },
+      "createdAt": { "bsonType": "date", "description": "When the document was created" },
+      "updatedAt": { "bsonType": "date", "description": "When the document was last changed" },
+      "version": { "bsonType": ["int", "long"], "description": "Document version: 1 on creation, +1 on every change", "minimum": 1, "maximum": 9223372036854775807 }
+    }
+  },
+  "indexes": [
+    { "name": "code_unique", "keys": { "code": 1 }, "unique": true }
+  ]
+}

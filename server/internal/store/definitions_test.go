@@ -1,6 +1,12 @@
 package store
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -41,13 +47,21 @@ func TestSchemaFiles(t *testing.T) {
 
 	for _, d := range defs {
 		t.Run(d.Name, func(t *testing.T) {
-			if _, err := bson.Marshal(d.validator()); err != nil {
-				t.Fatalf("validator does not marshal: %v", err)
+			if d.HistoryOf == "" {
+				if d.validator() == nil {
+					t.Fatal("collection has no validator")
+				}
+				if _, err := bson.Marshal(d.validator()); err != nil {
+					t.Fatalf("validator does not marshal: %v", err)
+				}
+				checkSchemaNode(t, d.Name, d.Schema)
 			}
-			checkSchemaNode(t, d.Name, d.Schema)
 
 			switch {
 			case d.HistoryOf != "":
+				if d.validator() != nil {
+					t.Errorf("history collections must have no validator, so later changes never apply to old entries")
+				}
 				if !byName[d.HistoryOf].History {
 					t.Errorf("history collection without versioned main collection")
 				}
@@ -71,22 +85,33 @@ func TestSchemaFiles(t *testing.T) {
 }
 
 // checkSchemaNode verifies, recursively, that every required field is declared
-// in properties and that every pattern compiles.
-func checkSchemaNode(t *testing.T, path string, node bson.D) {
+// in properties and that every pattern compiles. Subschemas of anyOf, oneOf
+// and allOf may require fields declared by the enclosing node (inherited).
+func checkSchemaNode(t *testing.T, path string, node bson.D, inherited ...map[string]bool) {
 	t.Helper()
 	if p, ok := lookup(node, "pattern").(string); ok {
 		if _, err := regexp.Compile(p); err != nil {
 			t.Errorf("%s: pattern does not compile: %v", path, err)
 		}
 	}
-	if items, ok := lookup(node, "items").(bson.D); ok {
+	switch items := lookup(node, "items").(type) {
+	case bson.D:
 		checkSchemaNode(t, path+"[]", items)
+	case bson.A:
+		for i, it := range items {
+			if sub, ok := it.(bson.D); ok {
+				checkSchemaNode(t, fmt.Sprintf("%s[%d]", path, i), sub)
+			}
+		}
 	}
-	props, ok := lookup(node, "properties").(bson.D)
-	if !ok {
-		return
-	}
+
 	declared := map[string]bool{}
+	for _, m := range inherited {
+		for k := range m {
+			declared[k] = true
+		}
+	}
+	props, _ := lookup(node, "properties").(bson.D)
 	for _, p := range props {
 		declared[p.Key] = true
 		sub, ok := p.Value.(bson.D)
@@ -96,10 +121,112 @@ func checkSchemaNode(t *testing.T, path string, node bson.D) {
 		}
 		checkSchemaNode(t, path+"."+p.Key, sub)
 	}
+	for _, kw := range []string{"anyOf", "oneOf", "allOf"} {
+		arr, _ := lookup(node, kw).(bson.A)
+		for i, it := range arr {
+			sub, ok := it.(bson.D)
+			if !ok {
+				t.Errorf("%s.%s[%d]: must be an object", path, kw, i)
+				continue
+			}
+			checkSchemaNode(t, fmt.Sprintf("%s.%s[%d]", path, kw, i), sub, declared)
+		}
+	}
 	for r := range requiredOf(node) {
 		if !declared[r] {
 			t.Errorf("%s: required field %q is not declared in properties", path, r)
 		}
+	}
+}
+
+// TestTypesUsed: every type file is used by at least one collection, and no
+// reference survives expansion.
+func TestTypesUsed(t *testing.T) {
+	types, err := loadTypes(schema.FS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	used := map[string]bool{}
+	for _, d := range loadDefs(t) {
+		for _, name := range d.Types {
+			used[name] = true
+		}
+		if hasTypeRef(d.Schema) {
+			t.Errorf("%s: unexpanded %q", d.Name, typeRefKey)
+		}
+	}
+	for name := range types {
+		if !used[name] {
+			t.Errorf("type %q is not used by any collection", name)
+		}
+	}
+}
+
+// The lock file records the version and a hash of the full (expanded)
+// validator of each collection. It catches a validator change without a
+// version bump, which Dad would otherwise only report as drift at runtime;
+// that includes a change to a shared type, which alters every collection
+// using it.
+const lockFile = "../../schema/schema.lock.json"
+
+var updateLock = flag.Bool("update-lock", false, "record the current validators in server/schema/schema.lock.json")
+
+type lockEntry struct {
+	Version         int    `json:"version"`
+	ValidatorSHA256 string `json:"validatorSha256"`
+}
+
+func TestSchemaLock(t *testing.T) {
+	current := map[string]lockEntry{}
+	for _, d := range loadDefs(t) {
+		if d.HistoryOf != "" {
+			continue // no validator
+		}
+		raw, err := bson.Marshal(d.validator())
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256(raw)
+		current[d.Name] = lockEntry{Version: d.Version, ValidatorSHA256: hex.EncodeToString(sum[:])}
+	}
+
+	locked := map[string]lockEntry{}
+	if data, err := os.ReadFile(lockFile); err == nil {
+		if err := json.Unmarshal(data, &locked); err != nil {
+			t.Fatalf("%s: %v", lockFile, err)
+		}
+	} else if !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+
+	const how = "go test ./internal/store -run TestSchemaLock -update-lock"
+	for name, cur := range current {
+		old, ok := locked[name]
+		if ok && old.Version == cur.Version && old.ValidatorSHA256 != cur.ValidatorSHA256 {
+			// Never recorded, not even with -update-lock: the version must go up.
+			t.Errorf("%s: validator changed but version is still %d; raise the version in its schema file "+
+				"(for a change to a shared type: in every collection that uses it)", name, cur.Version)
+			continue
+		}
+		if !*updateLock && (!ok || old != cur) {
+			t.Errorf("%s: v%d is not recorded in schema.lock.json; run: %s", name, cur.Version, how)
+		}
+	}
+	for name := range locked {
+		if _, ok := current[name]; !ok && !*updateLock {
+			t.Errorf("%s: in schema.lock.json but no longer defined; run: %s", name, how)
+		}
+	}
+
+	if *updateLock && !t.Failed() {
+		data, err := json.MarshalIndent(current, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(lockFile, append(data, '\n'), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("wrote %s", lockFile)
 	}
 }
 
@@ -141,7 +268,7 @@ func TestPasswordHashPattern(t *testing.T) {
 
 // minimal valid schema files for loader error tests
 const (
-	testTemplate = `{"version": 1, "jsonSchema": {"bsonType": "object"}, "indexes": []}`
+	testTemplate = `{"version": 1, "description": "test", "indexes": []}`
 	testSchema   = `{"name": "base.schema", "version": 1, "jsonSchema": {"bsonType": "object"}}`
 )
 
@@ -177,10 +304,36 @@ func TestLoadDefinitionsErrors(t *testing.T) {
 			"collections/base.x.json": {Data: []byte(`{"name": "base.x", "version": 1, "jsonSchema": {"bsonType": "object"},
 				"indexes": [{"name": "a", "keys": {"a": 1}, "uniqe": true}]}`)},
 		},
+		"history template with a validator": {
+			"history.json": {Data: []byte(`{"version": 1, "jsonSchema": {"bsonType": "object"}, "indexes": []}`)},
+		},
+		"description in a collection file": {
+			"collections/base.x.json": {Data: []byte(`{"name": "base.x", "version": 1, "description": "x", "jsonSchema": {"bsonType": "object"}}`)},
+		},
+		"unknown type": {
+			"collections/base.x.json": {Data: []byte(`{"name": "base.x", "version": 1,
+				"jsonSchema": {"bsonType": "object", "properties": {"a": {"yawmsType": "nope"}}}}`)},
+		},
+		"type reference with other keys": {
+			"types/t.json": {Data: []byte(`{"name": "t", "version": 1, "jsonSchema": {"bsonType": "string"}}`)},
+			"collections/base.x.json": {Data: []byte(`{"name": "base.x", "version": 1,
+				"jsonSchema": {"bsonType": "object", "properties": {"a": {"yawmsType": "t", "description": "x"}}}}`)},
+		},
+		"type referencing a type": {
+			"types/t.json": {Data: []byte(`{"name": "t", "version": 1, "jsonSchema": {"bsonType": "object", "properties": {"u": {"yawmsType": "t"}}}}`)},
+		},
+		"type name differs from file name": {
+			"types/t.json": {Data: []byte(`{"name": "u", "version": 1, "jsonSchema": {"bsonType": "string"}}`)},
+		},
+		"unknown key in type": {
+			"types/t.json": {Data: []byte(`{"name": "t", "version": 1, "history": true, "jsonSchema": {"bsonType": "string"}}`)},
+		},
 	}
 	for name, fsys := range cases {
 		t.Run(name, func(t *testing.T) {
-			fsys["history.json"] = &fstest.MapFile{Data: []byte(testTemplate)}
+			if _, ok := fsys["history.json"]; !ok {
+				fsys["history.json"] = &fstest.MapFile{Data: []byte(testTemplate)}
+			}
 			fsys["collections/base.schema.json"] = &fstest.MapFile{Data: []byte(testSchema)}
 			if _, err := LoadDefinitions(fsys); err == nil {
 				t.Error("expected an error")
@@ -212,6 +365,59 @@ func TestLoadDefinitionsErrors(t *testing.T) {
 			t.Errorf("index key order not preserved: %v", keys)
 		}
 	})
+
+	t.Run("type expansion", func(t *testing.T) {
+		fsys := fstest.MapFS{
+			"history.json":                 {Data: []byte(testTemplate)},
+			"collections/base.schema.json": {Data: []byte(testSchema)},
+			"types/pair.json":              {Data: []byte(`{"name": "pair", "version": 1, "jsonSchema": {"bsonType": "array", "items": [{"bsonType": "int"}]}}`)},
+			"collections/base.x.json": {Data: []byte(`{"name": "base.x", "version": 1, "jsonSchema": {"bsonType": "object",
+				"properties": {"a": {"yawmsType": "pair"}, "b": {"yawmsType": "pair"}}}}`)},
+		}
+		defs, err := LoadDefinitions(fsys)
+		if err != nil {
+			t.Fatal(err)
+		}
+		x := defs[1]
+		if len(x.Types) != 1 || x.Types[0] != "pair" {
+			t.Errorf("Types = %v", x.Types)
+		}
+		props := lookup(x.Schema, "properties").(bson.D)
+		a, b := lookup(props, "a").(bson.D), lookup(props, "b").(bson.D)
+		if lookup(a, "bsonType") != "array" || lookup(b, "bsonType") != "array" {
+			t.Fatalf("not expanded: %v", props)
+		}
+		// each use is an independent copy
+		a[0] = e("bsonType", "changed")
+		if lookup(b, "bsonType") != "array" {
+			t.Error("expanded types share memory")
+		}
+	})
+}
+
+func TestValidatorMatchesNone(t *testing.T) {
+	raw := func(d bson.D) bson.Raw {
+		b, err := bson.Marshal(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	cases := []struct {
+		name string
+		opts bson.D
+		want bool
+	}{
+		{"no options", bson.D{}, true},
+		{"empty validator", bson.D{e("validator", bson.D{}), e("validationLevel", "strict")}, true},
+		{"has validator", bson.D{e("validator", bson.D{e("$jsonSchema", bson.D{e("bsonType", "object")})})}, false},
+	}
+	for _, c := range cases {
+		got, err := validatorMatches(raw(c.opts), nil)
+		if err != nil || got != c.want {
+			t.Errorf("%s: got %v, %v; want %v", c.name, got, err, c.want)
+		}
+	}
 }
 
 func TestHistoryEntryRedaction(t *testing.T) {
