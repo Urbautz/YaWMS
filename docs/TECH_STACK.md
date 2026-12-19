@@ -71,7 +71,7 @@ Warehouse scoping is part of the data model and of authorization, not a separate
 | Process model | **Dad / Mum / Child** OS processes from one binary | Mum is the HTTP front door and runs one Child per session or API key. Dad schedules recurring jobs and runs Job Children for the queue. Children do the actual processing. See [PROCESS_MODEL.md](PROCESS_MODEL.md). |
 | Background jobs | MongoDB-backed `jobs` and `schedules` collections, processed by Dad's Job Children | Leases and at-least-once execution. No external queue. |
 | IPC | stdin/stdout JSON control channel; HTTP over Unix domain sockets (`httputil.ReverseProxy`) | All stdlib, and works on Windows too. |
-| Schema management | In-house, declarative and versioned (`store.EnsureSchema`) | Dad brings collections, `$jsonSchema` validators and indexes up to date at startup, runs data upgrades, and records versions in `base.schema`. See [DATA_MODEL.md](DATA_MODEL.md). |
+| Schema management | JSON schema files (`server/schema`, embedded), applied by Dad at startup (`store.EnsureSchema`) | Dad brings collections, `$jsonSchema` validators and indexes up to date, runs data upgrades (Go), and records versions in `base.schema`. See [DATA_MODEL.md](DATA_MODEL.md). |
 | Testing | `testing` (stdlib) | Integration tests run against a real MongoDB (docker compose in CI). No mocking framework. |
 | Lint | `go vet` + `golangci-lint` (dev tool only) | |
 
@@ -87,8 +87,10 @@ server/
   internal/child/       Child runtime: serves GraphQL for its principal, runs jobs
   internal/auth/        sessions, API keys, OIDC, permission checks
   internal/domain/      domain types and business rules (no DB/GraphQL imports)
-  internal/store/       MongoDB repositories, migrations
+  internal/store/       MongoDB access: schema engine, versioned writes + history, upgrades, bootstrap
+  internal/password/    argon2id password hashing
   internal/jobs/        job type registry and job handlers
+  schema/               JSON collection schemas (embedded; applied by Dad at startup)
   internal/scan/        barcode parsing (GS1-128, SSCC, GTIN, custom labels)
   web/                  go:embed target for the built frontend (filled at build time)
 ```
@@ -232,13 +234,13 @@ Location: `mobile/android/` and `mobile/ios/` (created when that phase starts).
 |-------|----------|
 | Version | **MongoDB 8.0 or newer** (development uses 9.0) |
 | Topology | **Replica set is required**, even in development (single-node replica set), because transactions and change streams depend on it. |
-| Schema enforcement | Strict `$jsonSchema` validators on every collection (`additionalProperties: false`), versioned in code and applied by Dad. See [DATA_MODEL.md](DATA_MODEL.md). |
+| Schema enforcement | Strict `$jsonSchema` validators on every collection (`additionalProperties: false`), defined in versioned JSON files and applied by Dad. See [DATA_MODEL.md](DATA_MODEL.md). |
 | Naming | Collections are lowercase `<area>.<entity>` in the singular, e.g. `base.user`. Business keys (`code`) are uppercase; usernames are lowercase. |
 | IDs | `ObjectID` internally; global IDs in the API (see §4). |
 | Quantities | Integer amounts in the **smallest unit of measure** per article, plus a UoM conversion table. This avoids floating-point errors. `Decimal128` only where fractional base units are truly needed (weight, volume). |
 | Multi-document writes | Transactions for stock movements (e.g. a source and a target bin in one booking). |
 | Stock ledger | Stock changes are written as **immutable movement records**. Current stock per bin/handling unit is a maintained projection that can be rebuilt from the movements. |
-| Audit | Every mutation writes an audit entry (who, when, what, before/after version) to an `audit` collection. |
+| Versioning & audit | Master data keeps only its current state, plus a `version` for optimistic locking. Every change writes a full snapshot (who, when, op, data) to `<collection>.history` in the same transaction. Secrets such as `passwordHash` are excluded. See [DATA_MODEL.md](DATA_MODEL.md) §3. |
 | Warehouse scoping | Every warehouse-bound document carries a `warehouseId`. It is indexed and enforced in the store layer by authorization. |
 | Files | GridFS for attachments (delivery notes, photos) until an external store is needed. |
 

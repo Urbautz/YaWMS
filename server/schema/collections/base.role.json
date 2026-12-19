@@ -1,0 +1,39 @@
+{
+  "name": "base.role",
+  "version": 2,
+  "changelog": [
+    "v1: initial",
+    "v2: JSON schema file; history enabled"
+  ],
+  "history": true,
+  "jsonSchema": {
+    "bsonType": "object",
+    "description": "Role: a set of access rights and the device types its users may operate",
+    "required": ["_id", "code", "name", "permissions", "allowedDeviceTypes", "createdAt", "updatedAt", "version"],
+    "additionalProperties": false,
+    "properties": {
+      "_id": { "bsonType": "objectId", "description": "Primary key" },
+      "code": { "bsonType": "string", "description": "Unique role code, e.g. ADMIN", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
+      "name": { "bsonType": "string", "description": "Display name", "minLength": 1, "maxLength": 100 },
+      "description": { "bsonType": "string", "description": "Optional description", "minLength": 0, "maxLength": 1000 },
+      "permissions": {
+        "bsonType": "array",
+        "description": "Access rights (model to be defined), e.g. inventory.read, inventory.*, *",
+        "uniqueItems": true,
+        "items": { "bsonType": "string", "description": "Permission", "pattern": "^[a-z*][a-zA-Z0-9.*:_-]{0,99}$" }
+      },
+      "allowedDeviceTypes": {
+        "bsonType": "array",
+        "description": "Codes of device types (base.devicetype) users with this role may operate",
+        "uniqueItems": true,
+        "items": { "bsonType": "string", "description": "Device type code", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" }
+      },
+      "createdAt": { "bsonType": "date", "description": "When the document was created" },
+      "updatedAt": { "bsonType": "date", "description": "When the document was last changed" },
+      "version": { "bsonType": ["int", "long"], "description": "Document version: 1 on creation, +1 on every change", "minimum": 1, "maximum": 9223372036854775807 }
+    }
+  },
+  "indexes": [
+    { "name": "code_unique", "keys": { "code": 1 }, "unique": true }
+  ]
+}

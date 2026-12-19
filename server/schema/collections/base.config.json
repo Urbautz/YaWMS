@@ -1,0 +1,33 @@
+{
+  "name": "base.config",
+  "version": 2,
+  "changelog": [
+    "v1: initial",
+    "v2: JSON schema file; history enabled; createdAt added; updatedBy removed (who changed what is in base.config.history)"
+  ],
+  "history": true,
+  "jsonSchema": {
+    "bsonType": "object",
+    "description": "System-wide configuration: a single document with _id \"system\"",
+    "required": ["_id", "purgeAllowed", "maxChildren", "createdAt", "updatedAt", "version"],
+    "additionalProperties": false,
+    "properties": {
+      "_id": { "enum": ["system"], "description": "Always \"system\"" },
+      "purgeAllowed": { "bsonType": "bool", "description": "Whether test tooling may purge this database. Must be false in production." },
+      "maxChildren": {
+        "bsonType": "object",
+        "description": "Upper limits for Child processes (docs/PROCESS_MODEL.md)",
+        "required": ["dad", "mum"],
+        "additionalProperties": false,
+        "properties": {
+          "dad": { "bsonType": ["int", "long"], "description": "Max Job Children run by Dad at once", "minimum": 1, "maximum": 1000 },
+          "mum": { "bsonType": ["int", "long"], "description": "Max session/API-key Children run by Mum at once", "minimum": 1, "maximum": 100000 }
+        }
+      },
+      "createdAt": { "bsonType": "date", "description": "When the document was created" },
+      "updatedAt": { "bsonType": "date", "description": "When the document was last changed" },
+      "version": { "bsonType": ["int", "long"], "description": "Document version: 1 on creation, +1 on every change", "minimum": 1, "maximum": 9223372036854775807 }
+    }
+  },
+  "indexes": []
+}

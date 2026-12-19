@@ -1,0 +1,22 @@
+{
+  "name": "base.schema",
+  "version": 2,
+  "changelog": [
+    "v1: initial",
+    "v2: definition moved to a JSON schema file"
+  ],
+  "history": false,
+  "jsonSchema": {
+    "bsonType": "object",
+    "description": "Applied schema version of each YaWMS collection. Written by Dad only.",
+    "required": ["_id", "version", "appliedAt", "appliedBy"],
+    "additionalProperties": false,
+    "properties": {
+      "_id": { "bsonType": "string", "description": "Collection name", "minLength": 1, "maxLength": 120 },
+      "version": { "bsonType": ["int", "long"], "description": "Applied schema version", "minimum": 1, "maximum": 1000000 },
+      "appliedAt": { "bsonType": "date", "description": "When this version was applied" },
+      "appliedBy": { "bsonType": "string", "description": "Process and binary version that applied it", "minLength": 1, "maxLength": 200 }
+    }
+  },
+  "indexes": []
+}

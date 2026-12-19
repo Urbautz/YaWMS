@@ -24,13 +24,31 @@ Copy-Item .env.example .env   # in the repository root, then edit .env
 
 ```powershell
 cd server
-go run ./cmd/yawms dad -check     # test the MongoDB connection, report, exit
-go run ./cmd/yawms dad            # run Dad until Ctrl+C
-go test ./...
+go run ./cmd/yawms dad -check     # report connection and schema status, change nothing
+go run ./cmd/yawms dad            # update schema + initial data, then run until Ctrl+C
+go test ./...                     # unit tests (no database needed)
 go build -o bin/yawms.exe ./cmd/yawms
 ```
 
-Exit codes: `0` ok · `1` runtime error (e.g. MongoDB unreachable with `-check`) · `2` usage or configuration error.
+Exit codes: `0` ok · `1` runtime error (e.g. MongoDB unreachable, or the database is newer than the binary) · `2` usage or configuration error.
+
+### What happens at startup
+
+On every start, Dad applies the schema files from `server/schema` to the database:
+- it creates collections, validators, indexes and history collections;
+- it runs data upgrades;
+- it creates the initial documents (`base.config`, the `WEB` device type, the `ADMIN` role, the `admin` user with password `wms`).
+
+The exact sequence is in [DATA_MODEL.md §6](DATA_MODEL.md#6-startup). On an empty database, the first start sets everything up; nothing has to be prepared by hand.
+
+### Integration tests
+
+The tests for versioned writes and history need a real MongoDB replica set. They run only when `YAWMS_TEST_MONGO_URI` is set. Each test creates its own throwaway database (`yawms_test_<n>`) and drops it afterwards, so the `YaWMS` database is never touched.
+
+```powershell
+$env:YAWMS_TEST_MONGO_URI = "mongodb://127.0.0.1:27017/?replicaSet=rs0"
+go test ./...
+```
 
 ## Convert the local MongoDB to a single-node replica set
 
@@ -54,18 +72,17 @@ Transactions and change streams only work on a replica set. A single node is eno
 
 Existing data (e.g. the `YaWMS` database) is kept.
 
-## Database schema and dev settings
+## Dev settings
 
-On first start, Dad creates all collections, their validators and indexes, plus the default `base.config` document (see [DATA_MODEL.md](DATA_MODEL.md)).
+A new database always starts with `purgeAllowed: false`. On a **local development database only**, allow the test tooling to purge it:
 
-A new database always starts with `purgeAllowed: false`. On a **local development database only**, enable purging for the test tooling with:
-
-```javascript
-// mongosh "mongodb://127.0.0.1:27017/YaWMS?replicaSet=rs0"
-db.getCollection("base.config").updateOne(
-  { _id: "system" },
-  { $set: { purgeAllowed: true, updatedAt: new Date(), updatedBy: "dev setup" }, $inc: { version: 1 } })
+```powershell
+go run ./cmd/yawms config purge-allowed true    # recorded in base.config.history as cli:<your user>
 ```
+
+`true` is refused when `YAWMS_ENV=production`.
+
+> **Do not edit YaWMS collections by hand** (mongosh, Compass). Changes made that way bypass the history and version checks. Use the application or the `yawms` CLI.
 
 ## Optional: enable authentication locally
 

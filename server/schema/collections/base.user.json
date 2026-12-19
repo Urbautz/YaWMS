@@ -1,0 +1,42 @@
+{
+  "name": "base.user",
+  "version": 3,
+  "changelog": [
+    "v1: initial",
+    "v2: optional mustChangePassword (set for the bootstrapped admin user)",
+    "v3: JSON schema file; history enabled, passwordHash excluded from history"
+  ],
+  "history": true,
+  "historyExclude": ["passwordHash"],
+  "jsonSchema": {
+    "bsonType": "object",
+    "description": "User account for local login",
+    "required": ["_id", "username", "passwordHash", "roles", "active", "createdAt", "updatedAt", "version"],
+    "additionalProperties": false,
+    "properties": {
+      "_id": { "bsonType": "objectId", "description": "Primary key" },
+      "username": { "bsonType": "string", "description": "Unique login name, lowercase", "pattern": "^[a-z0-9][a-z0-9._@-]{0,63}$" },
+      "displayName": { "bsonType": "string", "description": "Optional display name", "minLength": 1, "maxLength": 100 },
+      "passwordHash": {
+        "bsonType": "string",
+        "description": "argon2id hash in PHC format; never plaintext",
+        "pattern": "^\\$argon2id\\$v=19\\$m=[0-9]+,t=[0-9]+,p=[0-9]+\\$[A-Za-z0-9+/]+={0,2}\\$[A-Za-z0-9+/]+={0,2}$"
+      },
+      "mustChangePassword": { "bsonType": "bool", "description": "The user must set a new password at the next login" },
+      "roles": {
+        "bsonType": "array",
+        "description": "Codes of the user's roles (base.role)",
+        "uniqueItems": true,
+        "items": { "bsonType": "string", "description": "Role code", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" }
+      },
+      "active": { "bsonType": "bool", "description": "Inactive users cannot log in" },
+      "createdAt": { "bsonType": "date", "description": "When the document was created" },
+      "updatedAt": { "bsonType": "date", "description": "When the document was last changed" },
+      "version": { "bsonType": ["int", "long"], "description": "Document version: 1 on creation, +1 on every change", "minimum": 1, "maximum": 9223372036854775807 }
+    }
+  },
+  "indexes": [
+    { "name": "username_unique", "keys": { "username": 1 }, "unique": true },
+    { "name": "roles", "keys": { "roles": 1 } }
+  ]
+}

@@ -40,6 +40,8 @@ func run(args []string) int {
 	switch cmd, rest := args[0], args[1:]; cmd {
 	case "dad":
 		return runDad(rest)
+	case "config":
+		return runConfig(rest)
 	case "start", "stop", "mum", "child":
 		fmt.Fprintf(os.Stderr, "yawms %s: not implemented yet\n", cmd)
 		return exitUsage
@@ -62,6 +64,9 @@ func usage(w io.Writer) {
 Commands:
   dad [-check]   run the Dad process: update the database schema, then watch.
                  -check: report connection and schema status, change nothing, exit
+  config purge-allowed true|false
+                 allow or forbid test tooling to purge this database
+                 (versioned change; "true" is refused when YAWMS_ENV=production)
   version        print the version
   help           show this help
 

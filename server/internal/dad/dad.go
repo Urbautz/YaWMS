@@ -1,12 +1,13 @@
 // Package dad implements the Dad process (docs/PROCESS_MODEL.md §3).
 //
-// Current scope:
-//   - connect to MongoDB, retrying while it is unreachable
-//   - report on the deployment
-//   - bring the database schema up to date (store.EnsureSchema)
-//   - create the initial master data if missing (store.Bootstrap)
-//   - load the system configuration
-//   - watch the connection until shutdown
+// Startup sequence (docs/DATA_MODEL.md, "Startup"):
+//  1. load the collection definitions embedded from server/schema
+//  2. connect to MongoDB, retrying while it is unreachable
+//  3. report on the deployment
+//  4. bring the database schema up to date (store.EnsureSchema)
+//  5. create the initial documents if missing (store.Bootstrap, versioned)
+//  6. load and log the system configuration
+//  7. watch the connection until shutdown
 //
 // Still to come: heartbeat and lease in MongoDB, Mum supervision, the scheduler
 // for recurring jobs, and the Job Child pools.
@@ -24,6 +25,7 @@ import (
 
 	"github.com/Urbautz/YaWMS/server/internal/config"
 	"github.com/Urbautz/YaWMS/server/internal/store"
+	"github.com/Urbautz/YaWMS/server/schema"
 )
 
 const (
@@ -48,6 +50,12 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger, opts Options
 		"database", cfg.MongoDatabase,
 		"checkOnly", opts.CheckOnly)
 
+	// Broken schema files are a build problem: fail before touching the database.
+	defs, err := store.LoadDefinitions(schema.FS)
+	if err != nil {
+		return fmt.Errorf("schema definitions: %w", err)
+	}
+
 	client, err := connect(ctx, cfg, log, !opts.CheckOnly)
 	if err != nil {
 		return err
@@ -69,7 +77,7 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger, opts Options
 	defer cancel()
 
 	if opts.CheckOnly {
-		if err := checkSchema(sctx, db, log); err != nil {
+		if err := checkSchema(sctx, db, defs, log); err != nil {
 			return err
 		}
 		if err := logSystemConfig(sctx, db, cfg, log); err != nil && !errors.Is(err, mongo.ErrNoDocuments) {
@@ -78,11 +86,11 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger, opts Options
 		return nil
 	}
 
-	if err := store.EnsureSchema(sctx, db, store.Collections(), "yawms dad "+opts.Version, log); err != nil {
+	if err := store.EnsureSchema(sctx, db, defs, "yawms dad "+opts.Version, log); err != nil {
 		return fmt.Errorf("database schema: %w", err)
 	}
-	log.Info("database schema up to date", "collections", len(store.Collections()))
-	if err := bootstrap(sctx, db, cfg, log); err != nil {
+	log.Info("database schema up to date", "collections", len(defs))
+	if err := bootstrap(sctx, store.New(db, defs), cfg, log); err != nil {
 		return err
 	}
 	if err := logSystemConfig(sctx, db, cfg, log); err != nil {
@@ -94,8 +102,8 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger, opts Options
 
 // checkSchema logs the schema status without changing anything. It fails only
 // if the database is newer than this binary, because then Dad would refuse to start.
-func checkSchema(ctx context.Context, db *mongo.Database, log *slog.Logger) error {
-	rep, err := store.CheckSchema(ctx, db, store.Collections())
+func checkSchema(ctx context.Context, db *mongo.Database, defs []store.Collection, log *slog.Logger) error {
+	rep, err := store.CheckSchema(ctx, db, defs)
 	if err != nil {
 		return fmt.Errorf("check schema: %w", err)
 	}
@@ -118,10 +126,11 @@ func checkSchema(ctx context.Context, db *mongo.Database, log *slog.Logger) erro
 	return nil
 }
 
-// bootstrap makes sure the initial master data exists (WEB device type, ADMIN
-// role, admin user) and warns while admin still has its initial password.
-func bootstrap(ctx context.Context, db *mongo.Database, cfg *config.Config, log *slog.Logger) error {
-	res, err := store.Bootstrap(ctx, db, cfg.AdminInitialPassword)
+// bootstrap makes sure the initial documents exist (system configuration, WEB
+// device type, ADMIN role, admin user) and warns while admin still has its
+// initial password.
+func bootstrap(ctx context.Context, s *store.Store, cfg *config.Config, log *slog.Logger) error {
+	res, err := store.Bootstrap(ctx, s, cfg.AdminInitialPassword)
 	if err != nil {
 		return err
 	}
@@ -149,7 +158,7 @@ func logSystemConfig(ctx context.Context, db *mongo.Database, cfg *config.Config
 		"purgeAllowed", sc.PurgeAllowed,
 		"maxChildren.dad", sc.MaxChildren.Dad,
 		"maxChildren.mum", sc.MaxChildren.Mum,
-		"updatedBy", sc.UpdatedBy,
+		"version", sc.Version,
 		"updatedAt", sc.UpdatedAt.Format(time.RFC3339))
 	if sc.PurgeAllowed && cfg.Env == config.EnvProduction {
 		log.Warn("purgeAllowed is TRUE on a database used with YAWMS_ENV=production; test tooling could wipe it. Set it to false.")

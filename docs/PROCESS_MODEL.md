@@ -57,7 +57,14 @@ At startup the Launcher starts **Dad**. Dad finds no Mum and starts one. From th
 
 ## 3. Dad
 
-**Responsibilities**
+**At startup** (implemented; details in [DATA_MODEL.md §6](DATA_MODEL.md#6-startup)):
+1. Load the embedded schema files.
+2. Connect to MongoDB.
+3. Bring the database schema up to date. Dad refuses to start if the database is newer than the binary.
+4. Create the initial documents (configuration, `WEB`, `ADMIN`, `admin`).
+5. Load the system configuration. Dad is the **only** process that changes the schema.
+
+**Responsibilities while running**
 
 1. **Watch Mum.** If Mum's heartbeat is stale, kill the hung process if it still exists and start a new Mum (§6).
 2. **Recurring jobs.** Turn due entries in `schedules` into job documents in `jobs` (§7.2).

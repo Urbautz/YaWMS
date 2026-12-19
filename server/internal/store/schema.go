@@ -14,29 +14,28 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
-// Collection describes a collection whose structure YaWMS owns. Dad keeps the
-// database in line with these definitions (see EnsureSchema).
+// Collection describes a collection whose structure YaWMS owns. Definitions
+// come from the JSON files in server/schema (LoadDefinitions). Dad keeps the
+// database in line with them (EnsureSchema).
 //
 // Changing a definition:
-//  1. Change Schema and/or Indexes and increase Version by one.
-//  2. If existing documents must change (new required field, renamed field,
-//     removed index …), implement that in Upgrade.
+//  1. Edit the JSON file, increase "version" and add a "changelog" line.
+//  2. If existing documents must change (a new required field, a renamed
+//     field, a removed index …), add an UpgradeFunc in upgrades.go.
 //
-// Index changes: CreateMany is idempotent for unchanged indexes. Changing an
-// existing index (same name, different keys or options) fails, so drop the
-// old index in Upgrade first.
+// Index changes: creating indexes is idempotent for unchanged indexes.
+// Changing an existing index (same name, different keys or options) fails,
+// so drop the old index in an UpgradeFunc first.
 type Collection struct {
 	Name    string
 	Version int
 	Schema  bson.D // the $jsonSchema document
 	Indexes []mongo.IndexModel
-	// Upgrade migrates existing data from version `from` (0 = never recorded)
-	// to Version. It runs after the new validator is in place and must leave
-	// all documents valid. Optional.
-	Upgrade func(ctx context.Context, db *mongo.Database, from int) error
-	// Seed inserts required default documents. It runs on every start and
-	// must be idempotent; it must never overwrite existing values. Optional.
-	Seed func(ctx context.Context, db *mongo.Database) error
+	Upgrade UpgradeFunc // optional, see upgrades.go
+
+	History        bool     // changes are recorded in <Name>.history (versioned.go)
+	HistoryExclude []string // fields never copied into the history, e.g. passwordHash
+	HistoryOf      string   // set on a history collection: the name of its main collection
 }
 
 func (c Collection) validator() bson.D { return bson.D{e("$jsonSchema", c.Schema)} }
@@ -71,7 +70,7 @@ func (s CollectionStatus) String() string {
 	case !s.Exists:
 		return "missing, will be created"
 	case s.Drift():
-		return "validator changed outside YaWMS, will be restored"
+		return "validator differs from its definition at the same version, will be replaced"
 	case !s.ValidatorCurrent || s.DBVersion < s.Version:
 		return fmt.Sprintf("outdated (v%d), will be upgraded to v%d", s.DBVersion, s.Version)
 	default:
@@ -153,9 +152,9 @@ func CheckSchema(ctx context.Context, db *mongo.Database, defs []Collection) (Sc
 }
 
 // EnsureSchema brings the database in line with the definitions: it creates
-// missing collections, updates validators and indexes, runs upgrades,
-// records versions, and seeds default documents. It changes nothing if any
-// collection is newer than the binary.
+// missing collections, updates validators and indexes, runs upgrades and
+// records versions. It changes nothing if any collection is newer than the
+// binary. Initial documents are created separately (Bootstrap).
 func EnsureSchema(ctx context.Context, db *mongo.Database, defs []Collection, appliedBy string, log *slog.Logger) error {
 	rep, err := CheckSchema(ctx, db, defs)
 	if err != nil {
@@ -194,7 +193,8 @@ func ensureCollection(ctx context.Context, db *mongo.Database, d Collection, st 
 
 	case !st.ValidatorCurrent:
 		if st.Drift() {
-			log.Warn("validator was changed outside YaWMS; restoring it", "version", d.Version)
+			log.Warn("validator differs from its definition at the same version: changed outside YaWMS, "+
+				"or the schema file was edited without raising its version; applying the definition", "version", d.Version)
 		}
 		cmd := bson.D{
 			e("collMod", d.Name),
@@ -226,12 +226,6 @@ func ensureCollection(ctx context.Context, db *mongo.Database, d Collection, st 
 		log.Info("schema version recorded", "from", st.DBVersion, "to", d.Version)
 	} else if st.UpToDate() {
 		log.Debug("collection up to date", "version", d.Version)
-	}
-
-	if d.Seed != nil {
-		if err := d.Seed(ctx, db); err != nil {
-			return fmt.Errorf("seed: %w", err)
-		}
 	}
 	return nil
 }

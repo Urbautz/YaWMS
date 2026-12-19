@@ -1,0 +1,237 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
+)
+
+// Versioned writes (docs/DATA_MODEL.md, "Versioning and history").
+//
+// A versioned collection holds only the current state of each document. Its
+// "version" field starts at 1 and increases by one with every change. Every
+// change also writes a snapshot of the new state to <collection>.history, in
+// the same transaction: there is never a change without a history entry, or
+// the other way round.
+//
+// These methods are the ONLY way to write to versioned collections.
+
+// ActorDad identifies changes made by Dad itself (initial data, migrations).
+const ActorDad = "system:dad"
+
+const historySuffix = ".history"
+
+var (
+	ErrNotFound        = errors.New("document not found")
+	ErrVersionConflict = errors.New("document was changed by someone else in the meantime (version conflict)")
+	ErrNotVersioned    = errors.New("collection is not versioned")
+)
+
+// managedFields are set by the store and must not be written by callers.
+var managedFields = map[string]bool{"_id": true, "createdAt": true, "updatedAt": true, "version": true}
+
+// InsertVersioned creates a document with version 1 and writes its "create"
+// history entry. doc must not contain createdAt, updatedAt or version. If it
+// contains _id, that is used; otherwise a new ObjectID is generated. Returns
+// the _id.
+func (s *Store) InsertVersioned(ctx context.Context, coll string, doc bson.D, actor string) (any, error) {
+	d, err := s.versioned(coll, actor)
+	if err != nil {
+		return nil, err
+	}
+
+	var id any = bson.NewObjectID()
+	var fields bson.D
+	for _, f := range doc {
+		switch {
+		case f.Key == "_id":
+			id = f.Value
+		case managedFields[f.Key]:
+			return nil, fmt.Errorf("%s: field %q is managed by the store", coll, f.Key)
+		default:
+			fields = append(fields, f)
+		}
+	}
+	now := nowMillis()
+	full := append(append(bson.D{e("_id", id)}, fields...),
+		e("createdAt", now), e("updatedAt", now), e("version", int64(1)))
+
+	err = s.inTransaction(ctx, func(ctx context.Context) error {
+		if _, err := s.db.Collection(coll).InsertOne(ctx, full); err != nil {
+			return err
+		}
+		return s.insertHistory(ctx, d, id, 1, "create", now, actor, full, topLevelKeys(fields))
+	})
+	if err != nil {
+		return nil, fmt.Errorf("insert into %s: %w", coll, err)
+	}
+	return id, nil
+}
+
+// UpdateVersioned applies set ($set semantics; dotted paths are allowed) to
+// the document with the given _id, but only if its version is still
+// expectedVersion. It writes an "update" history entry and returns the new
+// version.
+//
+// Errors: ErrVersionConflict if someone else changed the document since the
+// caller read it (reload and retry), ErrNotFound if it does not exist.
+func (s *Store) UpdateVersioned(ctx context.Context, coll string, id any, expectedVersion int64, set bson.D, actor string) (int64, error) {
+	d, err := s.versioned(coll, actor)
+	if err != nil {
+		return 0, err
+	}
+	if len(set) == 0 {
+		return 0, fmt.Errorf("%s: nothing to update", coll)
+	}
+	for _, f := range set {
+		top, _, _ := strings.Cut(f.Key, ".")
+		if managedFields[top] || strings.HasPrefix(f.Key, "$") {
+			return 0, fmt.Errorf("%s: field %q cannot be updated", coll, f.Key)
+		}
+	}
+
+	now := nowMillis()
+	var newVersion int64
+	err = s.inTransaction(ctx, func(ctx context.Context) error {
+		c := s.db.Collection(coll)
+		var after bson.D
+		err := c.FindOneAndUpdate(ctx,
+			bson.D{e("_id", id), e("version", expectedVersion)},
+			bson.D{
+				e("$set", append(append(bson.D{}, set...), e("updatedAt", now))),
+				e("$inc", bson.D{e("version", 1)}),
+			},
+			options.FindOneAndUpdate().SetReturnDocument(options.After),
+		).Decode(&after)
+		if errors.Is(err, mongo.ErrNoDocuments) {
+			return notFoundOrConflict(ctx, c, id)
+		}
+		if err != nil {
+			return err
+		}
+		newVersion = versionOf(after)
+		return s.insertHistory(ctx, d, id, newVersion, "update", now, actor, after, topLevelKeys(set))
+	})
+	if err != nil {
+		return 0, fmt.Errorf("update %s %v: %w", coll, id, err)
+	}
+	return newVersion, nil
+}
+
+// DeleteVersioned removes the document if its version is still
+// expectedVersion, and writes a "delete" history entry with its last state.
+// For master data, prefer deactivating (active: false) over deleting.
+func (s *Store) DeleteVersioned(ctx context.Context, coll string, id any, expectedVersion int64, actor string) error {
+	d, err := s.versioned(coll, actor)
+	if err != nil {
+		return err
+	}
+	now := nowMillis()
+	err = s.inTransaction(ctx, func(ctx context.Context) error {
+		c := s.db.Collection(coll)
+		var before bson.D
+		err := c.FindOneAndDelete(ctx, bson.D{e("_id", id), e("version", expectedVersion)}).Decode(&before)
+		if errors.Is(err, mongo.ErrNoDocuments) {
+			return notFoundOrConflict(ctx, c, id)
+		}
+		if err != nil {
+			return err
+		}
+		return s.insertHistory(ctx, d, id, versionOf(before)+1, "delete", now, actor, before, nil)
+	})
+	if err != nil {
+		return fmt.Errorf("delete %s %v: %w", coll, id, err)
+	}
+	return nil
+}
+
+func (s *Store) versioned(coll, actor string) (Collection, error) {
+	d, ok := s.defs[coll]
+	if !ok || !d.History {
+		return d, fmt.Errorf("%w: %s", ErrNotVersioned, coll)
+	}
+	if actor == "" {
+		return d, fmt.Errorf("%s: actor is required", coll)
+	}
+	return d, nil
+}
+
+func (s *Store) inTransaction(ctx context.Context, fn func(ctx context.Context) error) error {
+	sess, err := s.db.Client().StartSession()
+	if err != nil {
+		return err
+	}
+	defer sess.EndSession(context.WithoutCancel(ctx))
+	// WithTransaction retries the whole function on transient errors, so fn
+	// must not have side effects outside the database.
+	_, err = sess.WithTransaction(ctx, func(ctx context.Context) (any, error) {
+		return nil, fn(ctx)
+	})
+	return err
+}
+
+func notFoundOrConflict(ctx context.Context, c *mongo.Collection, id any) error {
+	n, err := c.CountDocuments(ctx, bson.D{e("_id", id)}, options.Count().SetLimit(1))
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		return ErrVersionConflict
+	}
+	return ErrNotFound
+}
+
+func (s *Store) insertHistory(ctx context.Context, d Collection, id any, version int64, op string, at time.Time, actor string, state bson.D, changed []string) error {
+	entry := historyEntry(id, version, op, at, actor, state, d.HistoryExclude, changed)
+	if _, err := s.db.Collection(d.Name+historySuffix).InsertOne(ctx, entry); err != nil {
+		return fmt.Errorf("write history: %w", err)
+	}
+	return nil
+}
+
+// historyEntry builds a history document. data is the state without _id and
+// without excluded fields. Excluded fields that this change set are listed
+// in "redacted" (name only, never the value).
+func historyEntry(id any, version int64, op string, at time.Time, actor string, state bson.D, exclude, changed []string) bson.D {
+	data := bson.D{}
+	for _, f := range state {
+		if f.Key != "_id" && !slices.Contains(exclude, f.Key) {
+			data = append(data, f)
+		}
+	}
+	entry := bson.D{
+		e("docId", id),
+		e("version", version),
+		e("op", op),
+		e("changedAt", at),
+		e("changedBy", actor),
+		e("data", data),
+	}
+	var redacted bson.A
+	for _, x := range exclude {
+		if slices.Contains(changed, x) {
+			redacted = append(redacted, x)
+		}
+	}
+	if len(redacted) > 0 {
+		entry = append(entry, e("redacted", redacted))
+	}
+	return entry
+}
+
+// topLevelKeys returns the first path segment of each key ("a.b" → "a").
+func topLevelKeys(d bson.D) []string {
+	keys := make([]string, 0, len(d))
+	for _, f := range d {
+		top, _, _ := strings.Cut(f.Key, ".")
+		keys = append(keys, top)
+	}
+	return keys
+}

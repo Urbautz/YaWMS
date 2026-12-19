@@ -1,0 +1,35 @@
+{
+  "name": "base.devicetype",
+  "version": 3,
+  "changelog": [
+    "v1: initial",
+    "v2: maxWeightKg optional, for device types that carry no load (e.g. WEB)",
+    "v3: JSON schema file; history enabled"
+  ],
+  "history": true,
+  "jsonSchema": {
+    "bsonType": "object",
+    "description": "Device type: web client or warehouse equipment, e.g. forklift, pallet jack, reach truck",
+    "required": ["_id", "code", "name", "active", "createdAt", "updatedAt", "version"],
+    "additionalProperties": false,
+    "properties": {
+      "_id": { "bsonType": "objectId", "description": "Primary key" },
+      "code": { "bsonType": "string", "description": "Unique device type code, e.g. WEB, FORKLIFT", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
+      "name": { "bsonType": "string", "description": "Display name", "minLength": 1, "maxLength": 100 },
+      "description": { "bsonType": "string", "description": "Optional description", "minLength": 0, "maxLength": 1000 },
+      "maxWeightKg": {
+        "bsonType": ["int", "long", "decimal"],
+        "description": "Maximum load in kg (int, long or decimal; no double); omitted for types that carry no load",
+        "minimum": 0,
+        "exclusiveMinimum": true
+      },
+      "active": { "bsonType": "bool", "description": "Inactive types cannot be assigned to new devices" },
+      "createdAt": { "bsonType": "date", "description": "When the document was created" },
+      "updatedAt": { "bsonType": "date", "description": "When the document was last changed" },
+      "version": { "bsonType": ["int", "long"], "description": "Document version: 1 on creation, +1 on every change", "minimum": 1, "maximum": 9223372036854775807 }
+    }
+  },
+  "indexes": [
+    { "name": "code_unique", "keys": { "code": 1 }, "unique": true }
+  ]
+}
