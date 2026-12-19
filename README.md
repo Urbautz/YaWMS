@@ -14,4 +14,7 @@ Yet Another WMS
 Copy-Item .env.example .env        # then adjust .env
 cd server
 go run ./cmd/yawms dad -check      # test the MongoDB connection
+go build -o bin/yawms.exe ./cmd/yawms
+.\bin\yawms.exe dad                # run YaWMS: http://127.0.0.1:8080
+.\bin\yawms.exe stop               # stop it (or Ctrl+C)
 ```

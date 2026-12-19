@@ -4,13 +4,13 @@
 //  1. load the collection definitions embedded from server/schema
 //  2. connect to MongoDB, retrying while it is unreachable
 //  3. report on the deployment
-//  4. bring the database schema up to date (store.EnsureSchema)
-//  5. create the initial documents if missing (store.Bootstrap, versioned)
-//  6. load and log the system configuration
-//  7. watch the connection until shutdown
+//  4. take the lease "dad" in sys.process (at most one Dad)
+//  5. bring the database schema up to date (store.EnsureSchema)
+//  6. create the initial documents if missing (store.Bootstrap, versioned)
+//  7. load and log the system configuration
+//  8. loop until stopped: heartbeat; start Mum, and restart it when it is gone
 //
-// Still to come: heartbeat and lease in MongoDB, Mum supervision, the scheduler
-// for recurring jobs, and the Job Child pools.
+// Still to come: the scheduler for recurring jobs and the Job Child pools.
 package dad
 
 import (
@@ -24,13 +24,13 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo"
 
 	"github.com/Urbautz/YaWMS/server/internal/config"
+	"github.com/Urbautz/YaWMS/server/internal/proc"
 	"github.com/Urbautz/YaWMS/server/internal/store"
 	"github.com/Urbautz/YaWMS/server/schema"
 )
 
 const (
 	appName       = "yawms-dad"
-	maxBackoff    = 30 * time.Second
 	schemaTimeout = 2 * time.Minute // index builds on large collections can take a while
 )
 
@@ -46,6 +46,13 @@ type Options struct {
 	// purging a database that was purgeable, so it stays purgeable. Refused
 	// when YAWMS_ENV=production.
 	InitialPurgeAllowed bool
+	// Executable is the yawms binary, used to start Mum. Empty: Dad does not
+	// start or watch Mum (cmd/testreset, whose binary has no Mum).
+	Executable string
+	// Spawned is set when Mum started this Dad. Then a pending stop request
+	// is respected; otherwise (an operator started Dad) it is cleared, for
+	// Dad and for the Mum on this host.
+	Spawned bool
 }
 
 // Run starts Dad and blocks until ctx is cancelled, or returns at once with CheckOnly.
@@ -65,8 +72,14 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger, opts Options
 		return fmt.Errorf("schema definitions: %w", err)
 	}
 
-	client, err := connect(ctx, cfg, log, !opts.CheckOnly)
-	if err != nil {
+	var client *mongo.Client
+	if opts.CheckOnly {
+		client, err = store.Connect(ctx, cfg.MongoURI, appName, cfg.MongoConnectTimeout)
+		if err != nil {
+			return fmt.Errorf("connect to MongoDB: %w", err)
+		}
+		log.Info("connected to MongoDB")
+	} else if client, err = store.ConnectRetry(ctx, cfg.MongoURI, appName, cfg.MongoConnectTimeout, log); err != nil {
 		return err
 	}
 	defer func() {
@@ -95,6 +108,34 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger, opts Options
 		return nil
 	}
 
+	// The lease comes first: two Dads must never update the schema at once.
+	host, err := proc.Host()
+	if err != nil {
+		return err
+	}
+	lease, err := proc.Acquire(sctx, db, proc.AcquireOptions{
+		ID: proc.DadID, Role: proc.RoleDad, Host: host, Version: opts.Version,
+		Timeout: cfg.HeartbeatTimeout, ClearStop: !opts.Spawned,
+	})
+	if err != nil {
+		return fmt.Errorf("Dad: %w", err)
+	}
+	defer func() {
+		rctx, cancel := context.WithTimeout(context.Background(), cfg.MongoConnectTimeout)
+		defer cancel()
+		if err := lease.Release(rctx); err != nil {
+			log.Warn("could not release the lease", "err", err)
+		}
+	}()
+	if lease.Record().Stop {
+		log.Info("a stop is requested for Dad; not starting")
+		return nil
+	}
+	// Schema updates can take minutes: keep the heartbeat going meanwhile,
+	// or Mum would take Dad for dead and start a second one.
+	stopBeat := lease.KeepBeating(cfg.HeartbeatInterval, cfg.MongoConnectTimeout, proc.StateRunning)
+	defer stopBeat()
+
 	if err := store.EnsureSchema(sctx, db, defs, "yawms dad "+opts.Version, log); err != nil {
 		return fmt.Errorf("database schema: %w", err)
 	}
@@ -106,7 +147,36 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger, opts Options
 		return err
 	}
 
-	return watch(ctx, client, cfg, log)
+	var watcher *proc.Watcher
+	if opts.Executable != "" {
+		if !opts.Spawned {
+			// An operator started Dad: the system is meant to run, Mum included.
+			if err := proc.ClearStop(sctx, db, proc.MumID(host)); err != nil {
+				return fmt.Errorf("clear Mum's stop request: %w", err)
+			}
+		}
+		watcher = &proc.Watcher{
+			DB: db, PeerID: proc.MumID(host), Name: "Mum",
+			Exe: opts.Executable, Args: []string{"mum", "-spawned"},
+			Host: host, Timeout: cfg.HeartbeatTimeout, Log: log,
+		}
+	} else {
+		log.Info("Mum supervision disabled")
+	}
+	cancel()   // the startup timeout no longer applies
+	stopBeat() // the loop writes the heartbeat from here on
+
+	log.Info("Dad running; Ctrl+C or `yawms stop` stops all YaWMS processes", "heartbeat", cfg.HeartbeatInterval)
+	err = proc.Loop{
+		DB:        db,
+		Lease:     lease,
+		Interval:  cfg.HeartbeatInterval,
+		OpTimeout: cfg.MongoConnectTimeout,
+		Watcher:   watcher,
+		Log:       log,
+	}.Run(ctx)
+	log.Info("Dad stopped")
+	return err
 }
 
 // checkSchema logs the schema status without changing anything. It fails only
@@ -183,33 +253,6 @@ func logSystemConfig(ctx context.Context, db *mongo.Database, cfg *config.Config
 	return nil
 }
 
-// connect retries with exponential backoff while retry is set, because at
-// boot MongoDB may come up after YaWMS.
-func connect(ctx context.Context, cfg *config.Config, log *slog.Logger, retry bool) (*mongo.Client, error) {
-	backoff := time.Second
-	for attempt := 1; ; attempt++ {
-		start := time.Now()
-		client, err := store.Connect(ctx, cfg.MongoURI, appName, cfg.MongoConnectTimeout)
-		if err == nil {
-			log.Info("connected to MongoDB", "attempt", attempt, "took", time.Since(start).Round(time.Millisecond))
-			return client, nil
-		}
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		if !retry {
-			return nil, fmt.Errorf("connect to MongoDB: %w", err)
-		}
-		log.Warn("MongoDB not reachable, retrying", "attempt", attempt, "retryIn", backoff, "err", err)
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(backoff):
-		}
-		backoff = min(backoff*2, maxBackoff)
-	}
-}
-
 // report logs what Dad found. Problems found here are warnings, not errors:
 // Dad keeps running and the operator decides.
 func report(ctx context.Context, client *mongo.Client, cfg *config.Config, log *slog.Logger) {
@@ -240,42 +283,5 @@ func report(ctx context.Context, client *mongo.Client, cfg *config.Config, log *
 	}
 	if !info.WritablePrimary {
 		log.Warn("connected member is not a writable primary")
-	}
-}
-
-// watch pings MongoDB every heartbeat interval. It logs only state changes,
-// so a healthy system stays quiet.
-func watch(ctx context.Context, client *mongo.Client, cfg *config.Config, log *slog.Logger) error {
-	log.Info("Dad running; press Ctrl+C to stop", "heartbeat", cfg.HeartbeatInterval)
-
-	ticker := time.NewTicker(cfg.HeartbeatInterval)
-	defer ticker.Stop()
-
-	healthy := true
-	for {
-		select {
-		case <-ctx.Done():
-			log.Info("Dad stopping")
-			return nil
-		case <-ticker.C:
-		}
-
-		pctx, cancel := context.WithTimeout(ctx, cfg.MongoConnectTimeout)
-		err := client.Ping(pctx, nil)
-		cancel()
-		if ctx.Err() != nil {
-			continue // shutting down; the ping was cut short on purpose
-		}
-
-		switch {
-		case err != nil && healthy:
-			healthy = false
-			log.Error("lost connection to MongoDB", "err", err)
-		case err == nil && !healthy:
-			healthy = true
-			log.Info("connection to MongoDB restored")
-		default:
-			log.Debug("heartbeat", "mongoOK", err == nil)
-		}
 	}
 }

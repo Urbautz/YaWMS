@@ -67,6 +67,11 @@ func TestSchemaFiles(t *testing.T) {
 				}
 			case d.Name == CollSchema:
 				// managed by Dad itself, not versioned
+			case strings.HasPrefix(d.Name, "sys."):
+				// runtime state (heartbeats, leases): changes every few seconds, not master data
+				if d.History {
+					t.Errorf("runtime state in sys.* must not be versioned")
+				}
 			case !d.History:
 				t.Errorf(`master data must be versioned: set "history": true`)
 			default:

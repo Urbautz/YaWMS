@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -30,7 +32,12 @@ type Config struct {
 	MongoDatabase       string
 	MongoConnectTimeout time.Duration
 
-	HeartbeatInterval time.Duration
+	// Process model (docs/PROCESS_MODEL.md)
+	HeartbeatInterval  time.Duration // how often Dad and Mum write their heartbeat and check each other
+	HeartbeatTimeout   time.Duration // a heartbeat older than this means the process is gone
+	HTTPAddr           string        // Mum's listen address
+	RuntimeDir         string        // private directory for the Children's sockets
+	SessionIdleTimeout time.Duration // a session without requests expires and its Child is stopped
 
 	// AdminInitialPassword is the password given to the admin user when Dad
 	// creates it. Secret: never log it.
@@ -98,6 +105,22 @@ func Load() (*Config, error) {
 
 	c.MongoConnectTimeout = duration("YAWMS_MONGO_CONNECT_TIMEOUT", 10*time.Second, fail)
 	c.HeartbeatInterval = duration("YAWMS_HEARTBEAT_INTERVAL", 2*time.Second, fail)
+	c.HeartbeatTimeout = duration("YAWMS_HEARTBEAT_TIMEOUT", 10*time.Second, fail)
+	if c.HeartbeatTimeout < 2*c.HeartbeatInterval {
+		fail("YAWMS_HEARTBEAT_TIMEOUT must be at least twice YAWMS_HEARTBEAT_INTERVAL")
+	}
+
+	c.HTTPAddr = get("YAWMS_HTTP_ADDR", "127.0.0.1:8080")
+	if _, _, err := net.SplitHostPort(c.HTTPAddr); err != nil {
+		fail("YAWMS_HTTP_ADDR must be host:port, such as 127.0.0.1:8080 or :8080")
+	}
+
+	c.RuntimeDir = get("YAWMS_RUNTIME_DIR", filepath.Join(os.TempDir(), "yawms"))
+	if !filepath.IsAbs(c.RuntimeDir) {
+		fail("YAWMS_RUNTIME_DIR must be an absolute path")
+	}
+
+	c.SessionIdleTimeout = duration("YAWMS_SESSION_IDLE_TIMEOUT", 8*time.Hour, fail)
 
 	// Not trimmed: spaces may be part of a password.
 	c.AdminInitialPassword = DefaultAdminInitialPassword

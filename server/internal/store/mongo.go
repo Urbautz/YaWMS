@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -34,6 +35,31 @@ func Connect(ctx context.Context, uri, appName string, timeout time.Duration) (*
 		return nil, scrub(err, uri)
 	}
 	return client, nil
+}
+
+// ConnectRetry calls Connect until it succeeds or ctx ends, with exponential
+// backoff (1 s up to 30 s): at boot, MongoDB may come up after YaWMS.
+func ConnectRetry(ctx context.Context, uri, appName string, timeout time.Duration, log *slog.Logger) (*mongo.Client, error) {
+	const maxBackoff = 30 * time.Second
+	backoff := time.Second
+	for attempt := 1; ; attempt++ {
+		start := time.Now()
+		client, err := Connect(ctx, uri, appName, timeout)
+		if err == nil {
+			log.Info("connected to MongoDB", "attempt", attempt, "took", time.Since(start).Round(time.Millisecond))
+			return client, nil
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		log.Warn("MongoDB not reachable, retrying", "attempt", attempt, "retryIn", backoff, "err", err)
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(backoff):
+		}
+		backoff = min(backoff*2, maxBackoff)
+	}
 }
 
 // ServerInfo describes the MongoDB deployment that a client is connected to.

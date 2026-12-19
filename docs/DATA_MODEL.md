@@ -8,6 +8,7 @@
 ## 1. Conventions
 
 - **Collection names:** lowercase `<area>.<entity>` in the singular, e.g. `base.user`. Names must never differ only in case (Dad warns about such collections).
+- **Area `sys.`:** runtime state of the processes (heartbeats, leases), not master data. It changes every few seconds, so it is **not versioned** and has no history.
 - **Strict validation:** every collection except the `.history` collections (§2) has a `$jsonSchema` validator with `validationLevel: strict`, `validationAction: error` and `additionalProperties: false`. The database rejects unknown fields and wrong types.
 - **Standard fields on master data:** `_id` (ObjectId), `createdAt`, `updatedAt`, `version`. The store sets these; callers never do.
 - **Business keys:** a unique `code`, uppercase (`^[A-Z0-9][A-Z0-9_.-]{0,31}$`), e.g. `FORKLIFT`, `FL-01`, `ADMIN`. References between collections use these codes.
@@ -114,6 +115,7 @@ History indexes: `docId_version_unique`, `changedAt`, `changedBy_changedAt`.
 ### 3.3 What is not versioned this way
 
 - `base.schema` is managed by Dad itself.
+- `sys.*` collections hold runtime state that changes every few seconds (§1).
 - Stock and other transactional data will use an **immutable ledger** of movements instead (TECH_STACK §8), so there the history *is* the data.
 
 ---
@@ -130,6 +132,7 @@ History indexes: `docId_version_unique`, `changedAt`, `changedBy_changedAt`.
 | `base.role` | yes | 2 |
 | `base.user` | yes, `passwordHash` excluded | 4 |
 | `base.warehouse` | yes | 2 |
+| `sys.process` | no (runtime state) | 1 |
 | `<each versioned>.history` | (template `history.json`, no validator) | 2 |
 
 ### 4.1 Type `address`
@@ -232,6 +235,19 @@ The database enforces the shape of `warehouses` and `companies`: either exactly 
 | `serialNumber` | string | optional |
 | `active` | bool | |
 
+### `sys.process`
+One document per Dad (`_id: "dad"`) and per Mum (`_id: "mum@<host>"`). It is the process's heartbeat, its lease and its stop switch ([PROCESS_MODEL.md §6](PROCESS_MODEL.md#6-mutual-supervision-mum--dad)). Written by Dad, Mum and `yawms stop` only.
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `role` | `dad` \| `mum` | |
+| `host`, `pid` | string, int | Where the process runs |
+| `instance` | string | Random id of the process instance that holds the lease; every heartbeat is conditional on it |
+| `version` | string | Binary version |
+| `state` | `running` \| `stopping` \| `stopped` | |
+| `stop` | bool | Stop requested: the process stops, and its peer does not restart it |
+| `startedAt`, `heartbeatAt` | date | A heartbeat older than `YAWMS_HEARTBEAT_TIMEOUT` means the process is gone |
+
 ---
 
 ## 5. Initial data
@@ -265,6 +281,7 @@ Dad runs these steps in order (`server/internal/dad`):
 
 1. **Load the definitions** embedded from `server/schema`, expanding shared types. A broken file stops Dad before it touches the database.
 2. **Connect to MongoDB**, retrying with backoff while it is unreachable.
+   - Then Dad **takes its lease** in `sys.process`, so that two Dads never update the schema at once. If another Dad is running, it exits with an error.
 3. **Check the schema** (`store.CheckSchema`): does each collection exist, does its validator match the definition byte for byte, and which version is recorded in `base.schema`?
    - If any collection is **newer** than the binary, Dad **refuses to start** and changes nothing. An old binary can never downgrade a database.
 4. **Update the schema** (`store.EnsureSchema`) in two passes:
@@ -273,11 +290,11 @@ Dad runs these steps in order (`server/internal/dad`):
    - A validator that differs at the *same* version (edited by hand, or a file edited without raising its version) is replaced, with a warning.
 5. **Initial data** (§5).
 6. **Load the system configuration** and log it, with warnings for `purgeAllowed` in production, the default admin password and placeholder addresses.
-7. **Run:** watch the connection. Later this is where Mum is supervised and jobs are scheduled.
+7. **Run:** start Mum, write the heartbeat, and restart Mum whenever it is gone ([PROCESS_MODEL.md §6](PROCESS_MODEL.md#6-mutual-supervision-mum--dad)). Later, jobs are scheduled here too.
 
 `yawms dad -check` runs steps 1–3 and the configuration log, **without changing anything**. It exits with code `1` if the database is newer than the binary.
 
-Only Dad changes the schema. Other commands, such as `yawms config`, and later Mum and the Children, check it and refuse to work on a database that is not up to date.
+Only Dad changes the schema. Other commands, such as `yawms config`, and Mum check it and refuse to work on a database that is not up to date (the Children will too, once they use the database).
 
 ---
 

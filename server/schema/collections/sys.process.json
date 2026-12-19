@@ -1,0 +1,27 @@
+{
+  "name": "sys.process",
+  "version": 1,
+  "changelog": [
+    "v1: initial: heartbeat, lease and stop flag of Dad and of each Mum"
+  ],
+  "history": false,
+  "jsonSchema": {
+    "bsonType": "object",
+    "description": "Runtime state of Dad (_id \"dad\") and of each Mum (_id \"mum@<host>\"). The document is also the process's lease: only the instance named in it may write its heartbeat. Written by Dad, Mum and `yawms stop` only (docs/PROCESS_MODEL.md §6).",
+    "required": ["_id", "role", "host", "pid", "instance", "version", "state", "stop", "startedAt", "heartbeatAt"],
+    "additionalProperties": false,
+    "properties": {
+      "_id": { "bsonType": "string", "description": "\"dad\" or \"mum@<host>\"", "pattern": "^(dad|mum@.+)$", "maxLength": 300 },
+      "role": { "enum": ["dad", "mum"], "description": "Process role" },
+      "host": { "bsonType": "string", "description": "Host name the process runs on", "minLength": 1, "maxLength": 255 },
+      "pid": { "bsonType": ["int", "long"], "description": "OS process id on host", "minimum": 1 },
+      "instance": { "bsonType": "string", "description": "Random id of the process instance holding the lease", "minLength": 1, "maxLength": 64 },
+      "version": { "bsonType": "string", "description": "Binary version", "maxLength": 100 },
+      "state": { "enum": ["running", "stopping", "stopped"], "description": "running: working; stopping: shutting down; stopped: exited cleanly" },
+      "stop": { "bsonType": "bool", "description": "Stop requested (yawms stop, Ctrl+C): the process stops, and its peer does not restart it. Cleared when an operator starts the process again." },
+      "startedAt": { "bsonType": "date", "description": "When this instance took the lease" },
+      "heartbeatAt": { "bsonType": "date", "description": "Last heartbeat; older than YAWMS_HEARTBEAT_TIMEOUT means the process is gone" }
+    }
+  },
+  "indexes": []
+}

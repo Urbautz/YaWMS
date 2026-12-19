@@ -25,13 +25,24 @@ Copy-Item .env.example .env   # in the repository root, then edit .env
 ```powershell
 cd server
 go run ./cmd/yawms dad -check     # report connection and schema status, change nothing
-go run ./cmd/yawms dad            # update schema + initial data, then run until Ctrl+C
-go run ./cmd/testreset            # purge the database, then run Dad (fresh start; see "Dev settings")
-go test ./...                     # unit tests (no database needed)
 go build -o bin/yawms.exe ./cmd/yawms
+.\bin\yawms.exe dad              # update schema + initial data, start Mum, run until Ctrl+C
+.\bin\yawms.exe stop             # from a second terminal: stop Dad, Mum and all Children
+go run ./cmd/testreset            # purge the database, then run Dad only, without Mum (see "Dev settings")
+go test ./...                     # unit tests (no database needed)
 ```
 
 Exit codes: `0` ok · `1` runtime error (e.g. MongoDB unreachable, or the database is newer than the binary) · `2` usage or configuration error.
+
+### Running the whole system
+
+`yawms dad` starts **Mum**, which serves HTTP on `YAWMS_HTTP_ADDR` (default `http://127.0.0.1:8080`). Every browser session gets its own **Child** process; for now the Child answers with a "Hello, world" page that shows the Child's id and pid. Reload the page to see the same Child count up. A private window or `curl` without cookies gets a new session and a new Child.
+
+- Dad and Mum keep each other alive: kill either one (Task Manager, `Stop-Process`) and the other restarts it within one heartbeat. Mum's Children stop when Mum dies.
+- **Ctrl+C** in Dad's terminal stops everything, exactly like `yawms stop`. Mum runs detached, so stopping only Dad is not possible: Mum would restart it.
+- All processes log to the terminal where Dad was started (`role=dad|mum|child`).
+- Use the **built binary** rather than `go run` for this: Dad and Mum restart each other from the binary's path, and `go run` deletes its temporary binary when it exits.
+- A second `yawms dad` or `yawms mum` refuses to start while one is running (lease in `sys.process`).
 
 ### What happens at startup
 

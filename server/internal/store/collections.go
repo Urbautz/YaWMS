@@ -11,6 +11,7 @@ const (
 	CollDevice     = "base.device"
 	CollCompany    = "base.company"
 	CollWarehouse  = "base.warehouse"
+	CollProcess    = "sys.process" // runtime state of Dad and Mum (internal/proc)
 )
 
 // AccessAll in a user's warehouses or companies list grants access to all of

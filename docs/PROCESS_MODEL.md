@@ -1,6 +1,6 @@
 # YaWMS – Process Model
 
-> Status: **Draft v0.1** · Last updated: 2026-12-19 · Related: [TECH_STACK.md](TECH_STACK.md)
+> Status: **Draft v0.2** · Last updated: 2026-12-19 · Related: [TECH_STACK.md](TECH_STACK.md)
 
 YaWMS ships as **one Go binary**, but at runtime it runs as a small family of OS processes with fixed roles:
 
@@ -53,6 +53,8 @@ The cost is more memory and more database connections than a single process woul
 
 At startup the Launcher starts **Dad**. Dad finds no Mum and starts one. From then on the two keep each other alive.
 
+**Implemented so far:** Dad ⇄ Mum supervision with heartbeats and leases (§6), `yawms stop`, and Mum's HTTP front door with one session Child per browser session, reached through the reverse proxy. There is no login yet: every client without a session cookie gets a new session, and the Child answers with a "Hello, world" page. Not yet implemented: the Launcher (`yawms start`), login and API keys, sessions in MongoDB, the warm pool, job Children, `/readyz`, `/metrics`.
+
 ---
 
 ## 3. Dad
@@ -66,7 +68,7 @@ At startup the Launcher starts **Dad**. Dad finds no Mum and starts one. From th
 
 **Responsibilities while running**
 
-1. **Watch Mum.** If Mum's heartbeat is stale, kill the hung process if it still exists and start a new Mum (§6).
+1. **Watch Mum.** Start Mum after startup; if Mum is gone, start a new one (§6). *(implemented)*
 2. **Recurring jobs.** Turn due entries in `schedules` into job documents in `jobs` (§7.2).
 3. **Background job queue.** Watch `jobs` for queued work. For each queue, spawn Job Children up to that queue's limit, assign jobs to sleeping Children, and terminate Children that have been idle too long (§7.1).
 4. **Housekeeping.** Purge expired sessions, finished jobs past retention, and stale process records.
@@ -79,7 +81,7 @@ Dad does **not** serve HTTP or run business logic itself.
 
 **Responsibilities**
 
-1. **Watch Dad**, mirroring Dad's check on Mum (§6).
+1. **Watch Dad**, mirroring Dad's check on Mum (§6). *(implemented)*
 2. **HTTP front door.** Mum owns the public port. It serves the embedded web app, `/login`, `/logout`, the OIDC callback, `/healthz`, `/readyz` and `/metrics` itself.
 3. **Authentication.** Mum checks passwords (argon2id), OIDC and API keys, and creates and ends sessions. Sessions are stored in MongoDB, so a Mum restart logs nobody out.
 4. **Child per session / API key**
@@ -88,6 +90,8 @@ Dad does **not** serve HTTP or run business logic itself.
    - **On logout, session expiry or admin revoke:** terminate the session's Child.
 5. **Request forwarding.** Every authenticated `/graphql` request (HTTP and WebSocket) is reverse-proxied to the principal's Child using stdlib `httputil.ReverseProxy`. If the Child has died, Mum binds a new one and the request is retried once if it is safe to retry (§8.3).
 6. **Warm pool.** Mum keeps `YAWMS_WARM_CHILDREN` (default 2) unbound Children started and sleeping, ready to be bound.
+
+**Current state** (`server/internal/mum`): Mum listens on `YAWMS_HTTP_ADDR` and serves `/healthz` itself. For any other request it looks up the session by the `yawms_session` cookie (HttpOnly, SameSite=Lax). An unknown or missing cookie creates a new session. Mum starts a Child for the session on its first request, or again if the Child has died, then forwards the request to that Child. Sessions are held in Mum's memory until login exists, so a Mum restart starts new sessions. A session idle for `YAWMS_SESSION_IDLE_TIMEOUT` expires and its Child is stopped. When `maxChildren.mum` Children are running, a new session gets `503`.
 
 ---
 
@@ -121,12 +125,14 @@ The Child contains all domain logic: GraphQL resolvers, domain rules, MongoDB ac
 
 | Mechanism | Detail |
 |-----------|--------|
-| **Heartbeat** | Mum and Dad each upsert their document in `processes` every 2 s: role, host, pid, version, `startedAt`, `heartbeatAt`, plus a few stats. |
-| **Lease** | Before it starts work, a Mum or Dad must acquire a **lease** in `leases`: `dad` (global) or `mum@<host>`. It takes the lease with an atomic `findOneAndUpdate` and renews it with each heartbeat; an unrenewed lease expires after 10 s. This guarantees there is **never more than one Dad, or more than one Mum per host**, even if both try to restart the other at the same moment. |
-| **Check** | Each one reads the other's heartbeat every 2 s. If it is older than 10 s, the watcher: (1) checks whether the pid is still alive on this host and kills it if so (it is hung); (2) spawns a replacement; (3) the replacement blocks until it gets the lease. |
-| **Database down** | A watcher acts **only if its own heartbeat write just succeeded**. If MongoDB is unreachable, nobody kills anybody: both keep running and `/readyz` reports not ready. |
-| **Detached spawn** | When Mum spawns Dad (or Dad spawns Mum), the new process is detached (Unix: own session via `Setsid`; Windows: own process group), so the spawner's death does not take it down. Children are deliberately **not** detached. |
-| **Shutdown** | An orderly stop first sets `shutdown=true` in MongoDB so neither restarts the other, then signals both. |
+| **Process record** | Dad and each Mum own one document in `sys.process`: `dad` (global) or `mum@<host>` (fields: [DATA_MODEL.md](DATA_MODEL.md#sysprocess)). It is the process's heartbeat, its lease and its stop switch in one. |
+| **Heartbeat** | Each one writes `heartbeatAt` every `YAWMS_HEARTBEAT_INTERVAL` (2 s). A heartbeat older than `YAWMS_HEARTBEAT_TIMEOUT` (10 s) means the process is gone. On the same host, a pid that no longer exists also means gone at once. A pid that does exist proves nothing, because pids are reused, so the watcher then waits for the timeout. |
+| **Lease** | The record names the owning process instance (a random `instance` id). A process takes the record only if it is missing, `stopped`, or its owner is gone, with a write conditional on the previous `instance`. Every heartbeat is conditional on the own `instance` too. This guarantees there is **never more than one Dad, or more than one Mum per host**, even if both try to restart the other at the same moment. A process whose heartbeat finds another instance in the record has lost its lease and exits at once. A process that finds the lease held by a live owner exits with an error. Dad takes its lease before it touches the schema. |
+| **Check** | After each successful heartbeat, each one reads the other's record. If the other is gone and no stop was requested, it spawns a replacement (`yawms mum -spawned` / `yawms dad -spawned`), then waits one heartbeat timeout before it would spawn again. |
+| **Database down** | A watcher acts **only if its own heartbeat write just succeeded**. If MongoDB is unreachable, nobody restarts anybody and both keep running (later: `/readyz` reports not ready). |
+| **Detached spawn** | When Mum spawns Dad (or Dad spawns Mum), the new process is detached (Unix: own session via `Setsid`; Windows: own process group), so the spawner's death does not take it down. It shares the spawner's stdout/stderr, so all logs end up in one stream. Children are deliberately **not** detached. |
+| **Stop** | `yawms stop` sets `stop: true` on every record. Each process sees it at its next heartbeat and shuts down, and neither restarts the other. Ctrl+C or SIGTERM to Dad or Mum does the same for the whole system, because otherwise the peer would just restart the interrupted process. A start by an operator (`yawms dad`, `yawms mum`) clears the flag; Dad clears it for its host's Mum too. A spawned process keeps it, so a stop requested in the meantime wins. |
+| **Not yet** | Killing a **hung** peer (alive but not writing heartbeats): the replacement takes the lease over, and the hung process exits as soon as it wakes up and finds the lease lost. But until then it may still hold resources such as Mum's port. Killing it safely needs a check that the pid really is a YaWMS process. |
 
 ---
 
@@ -166,7 +172,9 @@ The Child's **stdin/stdout** pipes carry newline-delimited JSON (stdlib `encodin
 | Direction | Messages |
 |-----------|----------|
 | parent → Child | `bind{kind, principalId, token}` · `run{jobId}` · `ping` · `shutdown{graceMs}` |
-| Child → parent | `ready{socket}` · `busy` · `sleeping` · `pong{rssBytes, goroutines, inFlight}` · `done{jobId, ok}` |
+| Child → parent | `ready{socket}` · `bound{principalId}` · `busy` · `sleeping` · `pong{rssBytes, goroutines, inFlight}` · `done{jobId, ok}` |
+
+Implemented: `ready`, `bind`, `bound`, `shutdown`. The start sequence is: spawn → `ready{socket}` (serving, unbound) → `bind` → `bound` → Mum forwards requests. The `token` travels only over the pipe, never on the command line, where other users could read it.
 
 This works the same on Linux, macOS and Windows: it needs no signals and no extra ports.
 
@@ -174,7 +182,7 @@ This works the same on Linux, macOS and Windows: it needs no signals and no extr
 
 - **Socket**: each Child serves HTTP (GraphQL over POST and WebSocket) on a **Unix domain socket** in a private runtime directory (`0700`). Go supports these on Windows 10+ as well.
 - **Proxy**: Mum proxies to the socket with `httputil.ReverseProxy` and a custom `DialContext`. WebSocket upgrades are supported by the stdlib proxy.
-- **Request headers**: on every request Mum adds `X-YaWMS-Principal` and the Child's `token` from the `bind` message. The Child rejects any request where either does not match.
+- **Request headers**: on every request Mum adds `X-YaWMS-Principal` and `X-YaWMS-Token` (the `token` from the `bind` message), after removing any `X-YaWMS-*` header the client sent. The Child rejects any request where either does not match. Mum also removes its session cookie, which the Child does not need.
 
 ### 8.3 Retries and idempotency
 
@@ -214,9 +222,9 @@ The process limits live in the database rather than in env vars, so every proces
   - `/readyz`: MongoDB is reachable, the database schema matches this binary (`store.CheckSchema`), and Dad's heartbeat is fresh.
 - **Schema ownership**: only **Dad** changes the database schema, at startup (`store.EnsureSchema`). Mum and Children only check it, and refuse to serve if it doesn't match their binary.
 - **Metrics**: Mum collects Children's `pong` stats and serves them on `/metrics`, alongside its own counters.
-- **Graceful shutdown** (`SIGTERM` to the Launcher, or `yawms stop`):
-  1. `shutdown=true` is set in MongoDB.
-  2. Mum stops accepting new requests, drains in-flight requests (grace 30 s), and shuts down its Children.
+- **Graceful shutdown** (`SIGTERM` to the Launcher, Ctrl+C or SIGTERM to Dad or Mum, or `yawms stop [-timeout 60s]`, which waits until all processes are gone):
+  1. `stop: true` is set on every record in `sys.process` (§6).
+  2. Mum stops accepting new requests, drains in-flight requests (grace 30 s), and shuts down its Children (`shutdown{graceMs}`, 10 s, then kill). Meanwhile it keeps writing its heartbeat with state `stopping`.
   3. Dad stops assigning jobs and waits for running jobs up to their grace period. Unfinished jobs are requeued automatically when their leases expire.
 - **Upgrade**: stop, replace the binary, start. Rolling upgrades come with multi-host support (§11).
 
@@ -230,7 +238,10 @@ The process limits live in the database rather than in env vars, so every proces
 | `YAWMS_APIKEY_CHILD_IDLE` | 10m | An API-key Child with no requests is terminated |
 | `YAWMS_CHILD_MEMLIMIT` | 256MiB | `GOMEMLIMIT` per Child |
 | `YAWMS_HEARTBEAT_INTERVAL` / `_TIMEOUT` | 2s / 10s | Mum ⇄ Dad supervision |
+| `YAWMS_HTTP_ADDR` | `127.0.0.1:8080` | Mum's listen address (`:8080` = all interfaces) |
 | `YAWMS_RUNTIME_DIR` | OS temp dir + `/yawms` | Location of Child sockets |
+
+Implemented so far: `YAWMS_HEARTBEAT_INTERVAL`, `YAWMS_HEARTBEAT_TIMEOUT`, `YAWMS_HTTP_ADDR`, `YAWMS_RUNTIME_DIR`, `YAWMS_SESSION_IDLE_TIMEOUT`.
 
 ---
 
@@ -250,7 +261,8 @@ The design avoids anything that would block a multi-host setup:
 ```
 server/
   cmd/yawms/          main: dispatches on subcommand (start | stop | dad | mum | child)
-  internal/proc/      spawning, control-channel protocol, heartbeats, leases, socket dialing
+  internal/proc/      process records in sys.process (heartbeat, lease, stop), detached spawning,
+                      peer watcher, main loop of Dad and Mum, control-channel messages
   internal/mum/       HTTP front door, auth, session ↔ Child routing, reverse proxy, warm pool
   internal/dad/       Mum supervision, scheduler, cron parser, queue manager, Job Child pools
   internal/child/     Child runtime: bind, serve GraphQL on the socket, run jobs

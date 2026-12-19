@@ -30,5 +30,9 @@
   "base.warehouse": {
     "version": 2,
     "validatorSha256": "a184c1826b58513be30a8d7e05655651b9f4da8811d2655c0ec4555b2fa2d589"
+  },
+  "sys.process": {
+    "version": 1,
+    "validatorSha256": "744d8a18e5000deedbe818dc03ddff4e828335a996b836ce574f5ef8eb07b4d0"
   }
 }
