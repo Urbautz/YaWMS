@@ -1,0 +1,340 @@
+# YaWMS – Tech Stack
+
+> Status: **Draft v0.3** · Last updated: 2026-12-19
+>
+> v0.3: Process model added: Dad / Mum / Child processes, see [PROCESS_MODEL.md](PROCESS_MODEL.md).
+>
+> v0.2: Tabulator replaced by the in-house data grid `<yawms-grid>` (see §5.3). The web app now has **zero runtime npm dependencies**.
+>
+> This document records the technology decisions for YaWMS (Yet Another Warehouse Management System).
+> Every decision lists *what*, *why*, and the alternatives that were rejected. Changes to this document
+> should be made via pull request so the history explains how decisions evolved.
+
+---
+
+## 1. Guiding principles
+
+| # | Principle | Consequence |
+|---|-----------|-------------|
+| P1 | **Few dependencies** | Prefer the standard library and the web platform. Each new third-party dependency must pass the [dependency policy](#9-dependency-policy). |
+| P2 | **Information density** | The UI is a work tool for warehouse staff. It should look modern while showing as much as possible: compact rows, small but readable type, little decorative whitespace. |
+| P3 | **One API for everything** | The web UI, the mobile wrappers and third-party integrations all use the same GraphQL API. There is no private backdoor API. |
+| P4 | **Web-first, wrap for mobile** | Every feature is built once, as web. The mobile apps are thin native shells that add only what the browser can't do (hardware scanner intents, camera scanning on iOS, printing). |
+| P5 | **Simple to operate** | One server binary plus MongoDB. Nothing else is needed to run it. The binary runs as several cooperating processes (Dad, Mum, Children) that it starts and supervises itself. |
+
+---
+
+## 2. Architecture overview
+
+```
+┌─────────────────────────┐ ┌─────────────────┐  ┌─────────────────┐  ┌──────────────────┐
+│ Browser (desktop/tablet)│ │ Android shell   │  │ iOS shell       │  │ 3rd-party systems│
+│ TS + Web Components     │ │ Kotlin WebView  │  │ Swift WKWebView │  │ (ERP, carriers…) │
+│ in-house <yawms-grid>   │ │ + scan bridge   │  │ + scan bridge   │  │                  │
+└───────────┬─────────────┘ └───────┬─────────┘  └───────┬─────────┘  └────────┬─────────┘
+            │   HTTPS: GraphQL (queries/mutations) · WSS: GraphQL subscriptions  │ API key
+            └──────────────────────────────┬──────────────────────────────────────┘
+                    ┌──────────────────────▼──────────────────────┐
+                    │ YaWMS: one Go binary, several processes     │
+                    │                                             │
+                    │  Mum ◄──── watch each other ────► Dad       │
+                    │  login, HTTP,                schedules,     │
+                    │  request routing             job queue      │
+                    │   │ spawns + proxies          │ spawns      │
+                    │   ▼                           ▼             │
+                    │  Session / API-key Children  Job Children   │
+                    └──────────────────────┬──────────────────────┘
+                                           │ mongo-driver v2
+                                ┌──────────▼───────────┐
+                                │ MongoDB (replica set)│  transactions + change streams
+                                └──────────────────────┘
+```
+
+**Tenancy:** one deployment serves **one company**, which can have **many warehouses/sites**.
+Warehouse scoping is part of the data model and of authorization, not a separate tenant layer.
+
+---
+
+## 3. Backend (server)
+
+| Area | Choice | Notes |
+|------|--------|-------|
+| Language | **Go** (latest stable, pinned via `go` / `toolchain` in `go.mod`) | Static binary, strong stdlib, easy cross-compilation. |
+| HTTP | **`net/http`** (stdlib) | Use the method/path routing patterns built into Go (1.22+). No router framework. |
+| GraphQL | **[gqlgen](https://github.com/99designs/gqlgen)** | Schema-first: the `.graphql` SDL files are the source of truth, and type-safe resolver stubs are generated from them. Handles queries, mutations, and subscriptions (WebSocket, `graphql-transport-ws` protocol). |
+| Database driver | **`go.mongodb.org/mongo-driver/v2`** | The official driver. No ODM; repositories are written by hand. |
+| Logging | **`log/slog`** (stdlib) | Structured JSON logs in production, text in development. |
+| Configuration | Environment variables, optionally pre-filled from a `.env` file (in-house parser, stdlib only) | `.env.example` is checked in and documents every variable. `.env` is git-ignored and holds real values and secrets. Real environment variables override `.env`. See [DEV_SETUP.md](DEV_SETUP.md). |
+| Password hashing | **argon2id** via `golang.org/x/crypto` | `x/*` packages are treated as near-stdlib. |
+| OIDC (optional) | `github.com/coreos/go-oidc/v3` + `golang.org/x/oauth2` | Only active when SSO is configured. |
+| Metrics | Hand-written Prometheus text format on `/metrics` | A few counters and histograms don't need the full client library. Revisit if the needs grow. |
+| Process model | **Dad / Mum / Child** OS processes from one binary | Mum is the HTTP front door and runs one Child per session or API key. Dad schedules recurring jobs and runs Job Children for the queue. Children do the actual processing. See [PROCESS_MODEL.md](PROCESS_MODEL.md). |
+| Background jobs | MongoDB-backed `jobs` and `schedules` collections, processed by Dad's Job Children | Leases and at-least-once execution. No external queue. |
+| IPC | stdin/stdout JSON control channel; HTTP over Unix domain sockets (`httputil.ReverseProxy`) | All stdlib, and works on Windows too. |
+| Schema management | In-house, declarative and versioned (`store.EnsureSchema`) | Dad brings collections, `$jsonSchema` validators and indexes up to date at startup, runs data upgrades, and records versions in `base.schema`. See [DATA_MODEL.md](DATA_MODEL.md). |
+| Testing | `testing` (stdlib) | Integration tests run against a real MongoDB (docker compose in CI). No mocking framework. |
+| Lint | `go vet` + `golangci-lint` (dev tool only) | |
+
+### 3.1 Server package layout (proposal)
+
+```
+server/
+  cmd/yawms/            main: dispatches on role (start | stop | dad | mum | child)
+  graph/                *.graphql schema files, gqlgen config, generated code, resolvers
+  internal/proc/        spawning, control channel, heartbeats, leases
+  internal/mum/         HTTP front door, session ↔ Child routing, reverse proxy
+  internal/dad/         Mum supervision, scheduler, job queue, Job Child pools
+  internal/child/       Child runtime: serves GraphQL for its principal, runs jobs
+  internal/auth/        sessions, API keys, OIDC, permission checks
+  internal/domain/      domain types and business rules (no DB/GraphQL imports)
+  internal/store/       MongoDB repositories, migrations
+  internal/jobs/        job type registry and job handlers
+  internal/scan/        barcode parsing (GS1-128, SSCC, GTIN, custom labels)
+  web/                  go:embed target for the built frontend (filled at build time)
+```
+
+Resolvers stay thin: they call into `internal/domain` and keep no business logic of their own.
+
+---
+
+## 4. API – GraphQL
+
+| Topic | Decision |
+|-------|----------|
+| Endpoint | A single `/graphql` endpoint (HTTP POST, plus WebSocket for subscriptions). The web UI and the public API use **the same schema**. |
+| Schema style | Schema-first SDL in `server/graph/schema/*.graphql`, split by domain (inventory, inbound, outbound, master data, …). |
+| IDs | Opaque global IDs (`base64("Type:ObjectID")`), exposed as `ID!`. Clients never parse them. |
+| Pagination | Cursor-based Relay-style connections (`first/after`, `edges`, `pageInfo`, `totalCount`). The grid's remote data source maps sorting and filtering onto these arguments and loads pages as the user scrolls (see §5.3). |
+| Filtering/sorting | Typed `input` objects per entity (e.g. `ArticleFilter`, `ArticleSort`). Arbitrary Mongo queries are never passed through. |
+| Mutations | One input object and one payload object per mutation (`createArticle(input:) → CreateArticlePayload`). Payloads carry typed `userErrors` for validation problems. |
+| Errors | Validation and domain errors go in `userErrors` with stable **error codes**, not translated text. System errors use GraphQL `errors` with an `extensions.code`. |
+| Concurrency | Optimistic locking: every mutable document has a `version` field, and updates must send the version they expect. |
+| Real-time | Subscriptions (e.g. stock changes, task assignments) are fed by **MongoDB change streams**. |
+| Evolution | No versioned endpoints. Fields are only added, and removals go through `@deprecated` with a deprecation period. |
+| Public API protection | Query depth and complexity limits (gqlgen extensions), per-key rate limiting (in-house token bucket), and introspection allowed for authenticated clients. |
+| Own client optimisation | Automatic Persisted Queries (APQ, built into gqlgen) to cut request size on mobile networks. |
+| Docs | A schema reference generated from the SDL, plus a small built-in GraphQL playground (dev and admin only). |
+
+---
+
+## 5. Frontend (web)
+
+| Area | Choice | Notes |
+|------|--------|-------|
+| Language | **TypeScript** (strict mode) | |
+| UI model | **Native Web Components** (Custom Elements, plain DOM) | No UI framework. A small in-house base class handles attribute/property sync, rendering and cleanup. |
+| Tables | **In-house data grid `<yawms-grid>`** | **Every** tabular view uses this one component. It is built in-house as a standalone module with no dependencies; see §5.3. |
+| GraphQL client | In-house: a thin `fetch` wrapper plus a native `WebSocket` client for `graphql-transport-ws` | Roughly a few hundred lines. No Apollo or urql. |
+| TS types from schema | Small Go generator (in `tools/`) built on `gqlparser`, which gqlgen already depends on | Generates TS types for the schema and operations. Avoids the large `graphql-codegen` dependency tree. |
+| Routing | In-house hash/History-API router | |
+| State | Module-level stores with a small observable/event API | No state library. |
+| Styling | Plain CSS with **custom properties** (design tokens) and native CSS nesting | No CSS framework or preprocessor. Light and dark theme via tokens. |
+| Icons | Inline SVG sprite; icons are copied into the repo from an MIT/ISC set (e.g. Lucide) | No icon-font dependency. |
+| i18n | In-house `t(key, params)` with JSON message catalogs; the `Intl` API formats numbers, dates and units | **Ships English only**, but every string is externalized from day one. |
+| Build | **esbuild** (dev dependency) + `tsc --noEmit` for type checking | esbuild is a single binary with no transitive dependencies. Its serve mode provides the dev server. |
+| Lint/format | **Biome** (dev dependency) | One tool instead of ESLint + Prettier and their plugin trees. |
+| Unit tests | **`node:test`** (built into Node.js; runs TS natively through type stripping) | |
+| Runtime deps | **None** | Anything at runtime needs an approved exception (see §9). |
+
+### 5.1 Design guidelines (information density)
+
+- Base font size **13px**, system font stack, and `font-variant-numeric: tabular-nums` for numbers.
+- Table row height about **26–28px**. Compact form controls (about 28px), with labels inline or above in small caps.
+- An 8-step spacing scale starting at **2px**, so most gaps are 4–8px instead of 16–24px.
+- Persistent left navigation that can collapse to icons, and a dense header with a warehouse selector, global search and a scan input.
+- Use colour for meaning (status, alerts), not decoration. Theme tokens meet WCAG AA contrast.
+- **Keyboard-first:** global shortcuts, tables navigable by keyboard, and every action reachable without the mouse.
+- Responsive breakpoints for desktop, tablet and handheld (about 480px wide). Handheld screens get task-focused layouts with large tap targets. Density applies to desktop and tablet, not to screens used for scanning.
+
+### 5.2 Frontend layout (proposal)
+
+```
+web/
+  src/
+    core/        component base class, router, store, i18n, graphql client
+    grid/        the data grid (§5.3): standalone, imports nothing from the rest of the app
+    components/  shared UI (forms, dialogs, toasts, scan-input …)
+    features/    one folder per domain (inventory, inbound, outbound, masterdata …)
+    styles/      tokens.css, base.css, grid.css
+    i18n/        en.json
+    generated/   TS types generated from the GraphQL schema
+  public/        index.html, icons, manifest
+  build.mjs      esbuild script
+```
+
+### 5.3 Data grid (`<yawms-grid>`)
+
+Tables are the core of a WMS UI: stock lists, movements, orders and tasks. We build our own grid instead of adopting one:
+
+- **Full control over density and behaviour.** Scanning workflows, keyboard-first entry and WMS-specific cells (quantities with units, statuses, locations) are first-class, not adapted onto someone else's model.
+- **No dependency** to track for breaking changes, licensing, bundle size or CSS conflicts.
+- **One data model end to end.** The grid speaks GraphQL connections natively; there is no adapter layer in between.
+
+The cost is real: a good grid is one of the larger pieces of frontend work. We limit that cost by building in phases and building only what WMS screens actually need.
+
+**Design**
+
+| Aspect | Decision |
+|--------|----------|
+| Packaging | `web/src/grid/`: a standalone module with **no imports from the rest of the app** and its own tests, so it could become a separate package later. App-specific behaviour is plugged in through renderers and data sources. |
+| Rendering | Plain DOM with **row virtualization** (only visible rows plus a buffer exist in the DOM) and **row recycling** (row elements are reused while scrolling, not recreated). **Fixed row height** (from the density token), which keeps the scroll maths simple and fast. Column virtualization only if wide tables need it. |
+| Layout | CSS Grid for the header and rows. Column widths are CSS custom properties, so a resize is one style change and needs no re-render. Sticky header; frozen left/right columns via `position: sticky`. |
+| Data sources | One interface (`getRows(range, sort, filter) → {rows, total}`) with two implementations. *Local:* an in-memory array that is sorted and filtered on the client. *Remote:* a GraphQL connection that loads pages on demand as the user scrolls, with a page cache and request cancellation via `AbortController`. |
+| Columns | Declarative column definitions: field, title, type, width, align, `sortable`, `filter`, `renderer`, `editor`, `format`. Built-in types: text, number, quantity+UoM, date/time, boolean, status badge, link, actions. Formatting uses `Intl`. |
+| Accessibility & keyboard | Follows the WAI-ARIA **grid pattern**: `role="grid"`, cell focus with arrow keys, Home/End, PgUp/PgDn, Enter/F2 to edit, Esc to cancel, Space to select. `aria-rowcount`/`aria-rowindex` stay correct while rows are virtualized. |
+| Persistence | Per-user, per-grid layout (column order, widths, visibility, sort, filters) is stored **on the server** through a `userPreferences` GraphQL API, so it follows the user to any device. |
+| Theming | Uses only the design tokens from `tokens.css`, so light/dark and density come for free. |
+
+**Feature phases**
+
+| Phase | Features |
+|-------|----------|
+| **G1 – MVP** (enough for the first screens) | Virtualized rendering, local and remote data sources, column definitions with built-in types and renderers, single-column sort, a quick filter per column (header row), row selection (single/multi with checkboxes), keyboard navigation, sticky header, column resize, empty/loading/error states, row click/double-click events. |
+| **G2 – Productivity** | Column reorder (drag), show/hide menu, frozen columns, multi-column sort, persisted layouts, **copy to clipboard as TSV** (pastes straight into Excel), CSV export, footer aggregates (sum/count), live row updates from GraphQL subscriptions. |
+| **G3 – Editing & structure** | Inline cell editing with validation and editors (text, number, select, date), row grouping with group headers/aggregates, tree rows (e.g. handling units inside handling units), master–detail rows. |
+
+**Performance targets:** smooth scrolling (60 fps) through 100,000 local rows on a mid-range laptop. Any remote dataset size, through paging. First render of a typical screen (50 visible rows × 15 columns) under 16 ms.
+
+**Testing:** unit tests (`node:test`) for the data-source logic, sorting, filtering and range calculation. DOM behaviour (virtualization, keyboard) is tested in a real browser; the tool depends on open decision D3.
+
+---
+
+## 6. Barcode scanning
+
+All three input types are supported. One **`ScanService`** in the frontend combines them into a single stream of `ScanEvent { code, symbology?, source }` and passes it to the active screen, so screens never need to know which hardware produced a scan.
+
+| Source | Mechanism |
+|--------|-----------|
+| **Industrial handhelds** (Zebra, Honeywell…) | Preferred: in the native shell, receive DataWedge / Honeywell **intents** and forward them over the JS bridge (reliable, includes the symbology). Fallback: keyboard-wedge mode with a configured prefix/suffix, detected by `ScanService`. |
+| **Bluetooth/USB HID scanners** | Keyboard-wedge detection: rapid keystroke bursts that end with Enter or a configured suffix, plus the focused `<scan-input>` field. |
+| **Phone camera** | In the native shells: Android **ML Kit** and iOS **VisionKit `DataScannerViewController`**, exposed through the bridge. In a plain browser: the **`BarcodeDetector`** Web API where it is available (see open decision D1). |
+
+Barcode *interpretation* (GS1 Application Identifiers, SSCC, GTIN check digits, internal location and handling-unit labels) happens **on the server** in `internal/scan`, and the server exposes it through a `resolveBarcode` query, so the web UI, mobile apps and integrations all get the same rules.
+
+---
+
+## 7. Mobile apps (later phase)
+
+| Platform | Choice |
+|----------|--------|
+| Android | **Thin native shell**: Kotlin with Android `WebView` and a `@JavascriptInterface` bridge. Gradle with as few libraries as possible; only ML Kit barcode scanning is planned. |
+| iOS | **Thin native shell**: Swift with `WKWebView` and a `WKScriptMessageHandler` bridge. VisionKit for camera scanning. No third-party pods. |
+| Bridge contract | One small versioned JS interface (`window.YaWMSNative`) defined in `docs/` and implemented by both shells: `scan` events, `startCameraScan()`, `print()`, `deviceInfo()`, `haptics()`. The web app detects the bridge and degrades gracefully when it isn't there. |
+| Content | The shells load the server URL configured at first start. No bundled web assets, so updates need no app-store release. |
+
+Location: `mobile/android/` and `mobile/ios/` (created when that phase starts).
+
+---
+
+## 8. Data – MongoDB
+
+| Topic | Decision |
+|-------|----------|
+| Version | **MongoDB 8.0 or newer** (development uses 9.0) |
+| Topology | **Replica set is required**, even in development (single-node replica set), because transactions and change streams depend on it. |
+| Schema enforcement | Strict `$jsonSchema` validators on every collection (`additionalProperties: false`), versioned in code and applied by Dad. See [DATA_MODEL.md](DATA_MODEL.md). |
+| Naming | Collections are lowercase `<area>.<entity>` in the singular, e.g. `base.user`. Business keys (`code`) are uppercase; usernames are lowercase. |
+| IDs | `ObjectID` internally; global IDs in the API (see §4). |
+| Quantities | Integer amounts in the **smallest unit of measure** per article, plus a UoM conversion table. This avoids floating-point errors. `Decimal128` only where fractional base units are truly needed (weight, volume). |
+| Multi-document writes | Transactions for stock movements (e.g. a source and a target bin in one booking). |
+| Stock ledger | Stock changes are written as **immutable movement records**. Current stock per bin/handling unit is a maintained projection that can be rebuilt from the movements. |
+| Audit | Every mutation writes an audit entry (who, when, what, before/after version) to an `audit` collection. |
+| Warehouse scoping | Every warehouse-bound document carries a `warehouseId`. It is indexed and enforced in the store layer by authorization. |
+| Files | GridFS for attachments (delivery notes, photos) until an external store is needed. |
+
+---
+
+## 9. Dependency policy
+
+A new third-party dependency (Go module or npm package) is accepted only if **all** of these hold:
+
+1. It solves a problem that is substantial or security-critical (crypto, protocols, complex parsing). Convenience alone is not enough.
+2. It is actively maintained, widely used, and has a small transitive dependency tree.
+3. Its license is permissive and compatible with the project's Unlicense (MIT, BSD, ISC, Apache-2.0).
+4. It is recorded in the table below with a reason.
+
+**Approved dependencies**
+
+| Dependency | Side | Kind | Reason |
+|------------|------|------|--------|
+| `github.com/99designs/gqlgen` (+ `vektah/gqlparser`) | server | runtime | GraphQL server, schema-first codegen |
+| `go.mongodb.org/mongo-driver/v2` | server | runtime | Official MongoDB driver |
+| `golang.org/x/crypto` | server | runtime | argon2id |
+| `github.com/coreos/go-oidc/v3`, `golang.org/x/oauth2` | server | runtime | Optional OIDC SSO |
+| `typescript` | web | dev | Type checking |
+| `esbuild` | web | dev | Bundling, dev server |
+| `@biomejs/biome` | web | dev | Lint and format |
+| `golangci-lint` | server | dev tool | Lint |
+
+Transitive dependencies are accepted as part of the dependency that brings them in:
+- **gqlgen** brings e.g. `gorilla/websocket`.
+- **The MongoDB driver** brings `klauspost/compress`, `xdg-go/scram`/`stringprep`, `youmark/pkcs8`, and `golang.org/x/{crypto,net,sync,text}`.
+- **`golang.org/x/crypto/argon2`** (used directly for password hashing) brings `golang.org/x/sys`.
+Run `go mod why` / `npm ls` before each release to check for creep.
+
+---
+
+## 10. Security
+
+- **Authentication**
+  - *Interactive users:* built-in local accounts (argon2id) with **server-side sessions** (opaque token in an `HttpOnly`, `Secure`, `SameSite=Strict` cookie).
+  - *Optional SSO:* OIDC (Keycloak, Entra ID, …).
+  - *API clients:* **API keys** (`Authorization: Bearer …`), stored hashed and scoped to permissions and warehouses.
+  - *Mobile shells:* use the same cookie session inside the WebView.
+- **Authorization:** role-based permissions scoped to warehouses. Checked in the domain/service layer, with GraphQL directives (`@hasPermission`) as the declarative layer on top.
+- **CSRF:** `SameSite=Strict` cookies, plus requiring `Content-Type: application/json` on `/graphql`. Rejecting simple form posts closes CSRF via GraphQL GET/form requests.
+- **Transport:** TLS terminated at the server or at a reverse proxy. HSTS.
+- **Headers:** a strict Content-Security-Policy is possible because there are no third-party CDNs and no inline scripts.
+
+---
+
+## 11. Build, deployment, operations
+
+| Topic | Decision |
+|-------|----------|
+| Artifact | **A single Go binary** that embeds the built web app via `go:embed`. It runs in the roles Launcher, Dad, Mum and Child (see [PROCESS_MODEL.md](PROCESS_MODEL.md)). |
+| Container | Multi-stage `Dockerfile`: Node stage builds the web app, Go stage builds the binary, final stage is distroless/static. The entrypoint is `yawms start`, which acts as PID 1: it reaps orphaned processes and forwards signals. |
+| Local / simple prod | `docker-compose.yml` with YaWMS and MongoDB (single-node replica set). |
+| Config | Environment variables (`YAWMS_*`, documented in `.env.example`). In production they are injected through the service manager or container secrets. A `.env` file is allowed, but must be readable only by the service user. Secrets are never logged: the MongoDB URI is always masked. |
+| Health | Served by Mum: `/healthz` (liveness) and `/readyz` (MongoDB reachable, migrations applied, Dad's heartbeat fresh). |
+| Observability | `slog` JSON logs with request IDs, and Prometheus metrics on `/metrics`. |
+| CI | GitHub Actions: lint, test (with a MongoDB service), build the image, and generate the schema docs. |
+| Versioning | SemVer for releases. The GraphQL schema evolves without breaking changes (see §4). |
+
+### 11.1 Toolchain versions (development)
+
+| Tool | Version |
+|------|---------|
+| Go | 1.27 (latest stable, pinned in `go.mod`) |
+| Node.js | 26 LTS (build time only, never at runtime) |
+| MongoDB | 8.0+ (development: 9.0) |
+| Docker | any current version with Compose v2 |
+
+---
+
+## 12. Repository layout
+
+```
+YaWMS/
+  docs/            architecture & decision documents (this file)
+  server/          Go module (see §3.1)
+  web/             frontend (see §5.2)
+  mobile/          android/, ios/ (later phase)
+  tools/           code generators (GraphQL → TS types)
+  deploy/          Dockerfile, docker-compose.yml, example configs
+```
+
+---
+
+## 13. Open decisions
+
+| ID | Topic | Options / notes |
+|----|-------|-----------------|
+| D1 | Camera scanning in plain browsers without `BarcodeDetector` (iOS Safari, Firefox) | (a) camera scanning only through the native shells; (b) add `zxing-wasm` as an approved exception. |
+| D2 | Label printing | Zebra ZPL is the de-facto standard. Options: (a) send ZPL over raw TCP port 9100 from the server; (b) print through the native shell bridge; (c) browser print as PDF. A PDF library would be a new dependency. |
+| D3 | End-to-end testing | Playwright (dev dependency, large but standard) vs. no E2E framework at first. |
+| D4 | Offline capability for handhelds | Online-only (simpler, the WMS is the source of truth) vs. queued offline scans with conflict handling. |
+| D5 | Integrations (ERP, carriers) | Outbound webhooks with HMAC signatures plus the GraphQL API? Or file-based EDI (CSV/XML) import/export as well? |
+| D6 | Reporting/exports | The grid covers CSV and clipboard export (§5.3, G2). Is **XLSX** export needed? It could be generated on the server with only Go's stdlib (`archive/zip` + `encoding/xml`), with no new dependency. Are PDF documents needed (delivery notes, pick lists)? |
+| D8 | Grid scope | Do the first screens need anything from phase G2/G3 earlier (e.g. inline editing for stock counts, grouping by location)? This decides the order of grid work. |
+| D7 | Search | MongoDB text and regex indexes vs. Atlas Search / an external search engine later. |

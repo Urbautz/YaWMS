@@ -1,0 +1,264 @@
+# YaWMS – Process Model
+
+> Status: **Draft v0.1** · Last updated: 2026-12-19 · Related: [TECH_STACK.md](TECH_STACK.md)
+
+YaWMS ships as **one Go binary**, but at runtime it runs as a small family of OS processes with fixed roles:
+
+| Role | Count | Job in one sentence |
+|------|-------|---------------------|
+| **Dad** | 1 | Watches Mum, creates recurring jobs, and spawns Children to work through the background job queue. |
+| **Mum** | 1 per host | Watches Dad, handles login, spawns one Child per session / API key, and forwards web requests to it. |
+| **Child** | many | Does the real data processing: GraphQL requests for one session or API key, or background jobs. Sleeps when idle; gets new work or is terminated. |
+| Launcher | 1 | Technical helper (`yawms start`): starts Dad, reaps orphaned processes, forwards shutdown signals. No business logic. |
+
+All roles come from the same binary and are selected by subcommand: `yawms start | dad | mum | child`.
+
+---
+
+## 1. Why processes, not just goroutines
+
+- **Isolation.** A crash, memory leak or runaway query in one user's Child cannot take down other users or the background jobs.
+- **Killable work.** A stuck session or job can be terminated cleanly. Go cannot kill a goroutine from outside.
+- **Clear accounting.** CPU and memory are visible per session, per API client and per job queue (admin screen, OS tools).
+- **Hard limits.** Each Child can get its own memory limit (`GOMEMLIMIT`, later cgroups / Windows Job Objects).
+- **Least privilege.** A session Child serves exactly **one** principal, so a bug cannot mix up two users' data inside one process.
+
+The cost is more memory and more database connections than a single process would need; see §9.
+
+---
+
+## 2. Overview
+
+```
+                        ┌────────────────────┐
+                        │ Launcher           │  yawms start: starts Dad,
+                        │ (PID 1 in Docker)  │  reaps orphans, forwards signals
+                        └─────────┬──────────┘
+                                  │ starts
+              ┌─────────────┐     ▼     ┌─────────────┐
+   HTTPS ────►│     Mum     │◄─────────►│     Dad     │
+              │ login, HTTP │  watch    │ schedules,  │
+              │ routing     │  each     │ job queue   │
+              └──────┬──────┘  other    └──────┬──────┘
+     spawns, proxies │                         │ spawns, assigns jobs
+        ┌────────────┼────────────┐           ┌┴───────────┐
+        ▼            ▼            ▼           ▼            ▼
+   ┌─────────┐  ┌─────────┐  ┌─────────┐ ┌─────────┐  ┌─────────┐
+   │ Child   │  │ Child   │  │ Child   │ │ Child   │  │ Child   │
+   │ session │  │ session │  │ API key │ │ queue:  │  │ queue:  │
+   │ A       │  │ B       │  │ ERP     │ │ default │  │ print   │
+   └─────────┘  └─────────┘  └─────────┘ └─────────┘  └─────────┘
+        all processes ──► MongoDB (data, sessions, jobs, heartbeats, leases)
+```
+
+At startup the Launcher starts **Dad**. Dad finds no Mum and starts one. From then on the two keep each other alive.
+
+---
+
+## 3. Dad
+
+**Responsibilities**
+
+1. **Watch Mum.** If Mum's heartbeat is stale, kill the hung process if it still exists and start a new Mum (§6).
+2. **Recurring jobs.** Turn due entries in `schedules` into job documents in `jobs` (§7.2).
+3. **Background job queue.** Watch `jobs` for queued work. For each queue, spawn Job Children up to that queue's limit, assign jobs to sleeping Children, and terminate Children that have been idle too long (§7.1).
+4. **Housekeeping.** Purge expired sessions, finished jobs past retention, and stale process records.
+
+Dad does **not** serve HTTP or run business logic itself.
+
+---
+
+## 4. Mum
+
+**Responsibilities**
+
+1. **Watch Dad**, mirroring Dad's check on Mum (§6).
+2. **HTTP front door.** Mum owns the public port. It serves the embedded web app, `/login`, `/logout`, the OIDC callback, `/healthz`, `/readyz` and `/metrics` itself.
+3. **Authentication.** Mum checks passwords (argon2id), OIDC and API keys, and creates and ends sessions. Sessions are stored in MongoDB, so a Mum restart logs nobody out.
+4. **Child per session / API key**
+   - **On login:** bind a Child to the new session, taking a pre-started spare from the warm pool so login stays fast.
+   - **On an API key's first request:** bind a Child to that key. An idle API-key Child is terminated after `YAWMS_APIKEY_CHILD_IDLE`; the next request binds a new one.
+   - **On logout, session expiry or admin revoke:** terminate the session's Child.
+5. **Request forwarding.** Every authenticated `/graphql` request (HTTP and WebSocket) is reverse-proxied to the principal's Child using stdlib `httputil.ReverseProxy`. If the Child has died, Mum binds a new one and the request is retried once if it is safe to retry (§8.3).
+6. **Warm pool.** Mum keeps `YAWMS_WARM_CHILDREN` (default 2) unbound Children started and sleeping, ready to be bound.
+
+---
+
+## 5. Child
+
+The Child contains all domain logic: GraphQL resolvers, domain rules, MongoDB access and job handlers. There is one implementation, which runs in one of three **kinds** set when the Child is bound:
+
+| Kind | Bound to | Spawned by | Work | Ends when |
+|------|----------|------------|------|-----------|
+| `session` | exactly one login session | Mum | GraphQL requests and subscriptions of that session (parallel requests from the same browser are fine) | logout, session expiry, admin kill, Mum gone |
+| `apikey` | exactly one API key | Mum | GraphQL requests of that integration | idle timeout, key revoked, admin kill, Mum gone |
+| `job` | one queue (e.g. `default`, `print`, `reports`) | Dad | one job at a time, then the next | idle longer than the queue keep-alive, admin kill, Dad gone |
+
+**Lifecycle**
+
+```
+ spawn ──► starting ──► sleeping ◄──────► busy
+                        (unbound or idle)   (request / job)
+                            │
+                            └──► stopping ──► exit
+             (shutdown message, idle timeout, parent gone, fatal error)
+```
+
+- **Sleeping** means the Child is blocked waiting for work. It holds no locks, and its MongoDB pool shrinks to its minimum (`maxIdleTime`).
+- **A Child never outlives its parent.** If the control channel (stdin) reaches EOF, the Child stops at once. Children are disposable: all state lives in MongoDB.
+- **A bound Child serves only its principal.** It loads the user/key and permissions itself from MongoDB using the ID it was bound to. It rejects any request whose forwarded session/key ID does not match.
+
+---
+
+## 6. Mutual supervision (Mum ⇄ Dad)
+
+| Mechanism | Detail |
+|-----------|--------|
+| **Heartbeat** | Mum and Dad each upsert their document in `processes` every 2 s: role, host, pid, version, `startedAt`, `heartbeatAt`, plus a few stats. |
+| **Lease** | Before it starts work, a Mum or Dad must acquire a **lease** in `leases`: `dad` (global) or `mum@<host>`. It takes the lease with an atomic `findOneAndUpdate` and renews it with each heartbeat; an unrenewed lease expires after 10 s. This guarantees there is **never more than one Dad, or more than one Mum per host**, even if both try to restart the other at the same moment. |
+| **Check** | Each one reads the other's heartbeat every 2 s. If it is older than 10 s, the watcher: (1) checks whether the pid is still alive on this host and kills it if so (it is hung); (2) spawns a replacement; (3) the replacement blocks until it gets the lease. |
+| **Database down** | A watcher acts **only if its own heartbeat write just succeeded**. If MongoDB is unreachable, nobody kills anybody: both keep running and `/readyz` reports not ready. |
+| **Detached spawn** | When Mum spawns Dad (or Dad spawns Mum), the new process is detached (Unix: own session via `Setsid`; Windows: own process group), so the spawner's death does not take it down. Children are deliberately **not** detached. |
+| **Shutdown** | An orderly stop first sets `shutdown=true` in MongoDB so neither restarts the other, then signals both. |
+
+---
+
+## 7. Background jobs
+
+### 7.1 Job queue
+
+- **Collection `jobs`**: `type`, `queue`, `params`, `priority`, `state` (queued → assigned → running → succeeded | failed | dead), `runAfter`, `attempts`/`maxAttempts`, `lease {childId, until}`, `createdBy`, `scheduleId?`, `result`/`error`, and timestamps.
+- **Enqueuing**: anything may enqueue a job. A Child enqueues from domain code (e.g. "release wave"), Dad from schedules, and API clients through a GraphQL mutation.
+- **Wake-up**: Dad watches a change stream on `jobs` and also polls every 5 s as a fallback.
+- **Queues**: each job type belongs to a queue. Each queue has `minChildren`, `maxChildren`, a keep-alive and a per-job timeout. This keeps slow work (reports) from blocking urgent work (label printing). Queues are defined in code with defaults that can be overridden in configuration.
+- **Assignment**:
+  1. Dad atomically claims the next job (`queued → assigned`, with a lease) and sends `run{jobId}` to a sleeping Child of that queue. If none is sleeping and the queue is below `maxChildren`, Dad spawns one.
+  2. The Child sets the job to `running`, renews the lease while it works, writes the result, reports `done`, and goes back to sleep.
+  3. Dad assigns the next job, or terminates the Child once it has been idle past the keep-alive (never going below `minChildren`).
+- **Failures**:
+  - *Child crash* (pipe EOF) or *expired lease*: the job is requeued with exponential backoff.
+  - *Too many attempts*: the job becomes `dead` and shows up in the admin UI.
+  - *Per-job timeout exceeded*: Dad kills the Child.
+- **Handler contract**: job handlers must be **idempotent** (or fully transactional), because the queue guarantees *at-least-once* execution.
+
+### 7.2 Recurring jobs
+
+- **Collection `schedules`**: `name`, `cron` (5-field, parsed in-house), `timezone`, `jobType`, `params`, `enabled`, `nextRunAt`, `lastRunAt`, `overlap` (`skip` | `queue`), `catchUp` (`skip` | `once`).
+- **Creating jobs**: on each tick, Dad inserts a job for every due schedule. A unique index on `(scheduleId, dueAt)` stops a restarted Dad from creating the same run twice.
+- **Overlap `skip`**: no new run is created while the previous run is still queued or running.
+- **Catch-up after downtime**: missed runs are either dropped (`skip`) or run once (`once`).
+
+---
+
+## 8. Communication
+
+### 8.1 Control channel (parent ⇄ Child)
+
+The Child's **stdin/stdout** pipes carry newline-delimited JSON (stdlib `encoding/json`). The Child's **stderr** is its structured `slog` output; the parent tags it with the Child ID and merges it into its own log stream.
+
+| Direction | Messages |
+|-----------|----------|
+| parent → Child | `bind{kind, principalId, token}` · `run{jobId}` · `ping` · `shutdown{graceMs}` |
+| Child → parent | `ready{socket}` · `busy` · `sleeping` · `pong{rssBytes, goroutines, inFlight}` · `done{jobId, ok}` |
+
+This works the same on Linux, macOS and Windows: it needs no signals and no extra ports.
+
+### 8.2 Data channel (Mum → Child)
+
+- **Socket**: each Child serves HTTP (GraphQL over POST and WebSocket) on a **Unix domain socket** in a private runtime directory (`0700`). Go supports these on Windows 10+ as well.
+- **Proxy**: Mum proxies to the socket with `httputil.ReverseProxy` and a custom `DialContext`. WebSocket upgrades are supported by the stdlib proxy.
+- **Request headers**: on every request Mum adds `X-YaWMS-Principal` and the Child's `token` from the `bind` message. The Child rejects any request where either does not match.
+
+### 8.3 Retries and idempotency
+
+If a Child dies mid-request, Mum returns `503` with `Retry-After`, unless it can safely retry the request itself (queries only).
+Every **mutation** carries a client-generated `idempotencyKey`. Mutations record it, so a retried mutation (for example a scanner resending a booking after a timeout) is applied only once.
+
+---
+
+## 9. Capacity and cost
+
+These are planning estimates. They will be measured in the first prototype and replaced with real numbers.
+
+| Item | Estimate |
+|------|----------|
+| Idle Child RSS | ~15–30 MB (Go runtime + MongoDB driver + schema) |
+| Example: 200 sessions + 10 API keys + 8 job Children + spares | ~220 processes → **~3–7 GB RAM** |
+| MongoDB connections | `maxPoolSize` 4 per Child → ~900 connections (fine for MongoDB, but each uses ~1 MB on the DB server) |
+| Child spawn time | ~50–150 ms including the MongoDB connection; the warm pool hides it at login |
+
+**Limits** (configurable; when one is hit, Mum returns `503` with a clear message):
+- `maxChildren.mum` in `base.config` (default 500): session and API-key Children in total.
+- `maxChildren.dad` in `base.config` (default 8): Job Children in total, across all queues.
+- `maxChildren`: per queue (§7.1). Must stay within `maxChildren.dad`.
+- `YAWMS_MAX_SESSIONS_PER_USER`: sessions per user.
+
+The process limits live in the database rather than in env vars, so every process and host uses the same values. See [DATA_MODEL.md](DATA_MODEL.md).
+
+**Per-Child budget**: each Child gets `GOMEMLIMIT` (default 256 MiB) and `GOMAXPROCS` (default 2) through its environment.
+
+---
+
+## 10. Operations
+
+- **Admin view**: an admin screen (built with `<yawms-grid>`) lists every process from `processes` (role, kind, principal, state, RSS, uptime, current request/job). It also shows `jobs` and `schedules`, with actions to kill a Child, retry a job, and pause or resume a queue.
+- **Health**:
+  - `/healthz`: Mum itself is alive.
+  - `/readyz`: MongoDB is reachable, the database schema matches this binary (`store.CheckSchema`), and Dad's heartbeat is fresh.
+- **Schema ownership**: only **Dad** changes the database schema, at startup (`store.EnsureSchema`). Mum and Children only check it, and refuse to serve if it doesn't match their binary.
+- **Metrics**: Mum collects Children's `pong` stats and serves them on `/metrics`, alongside its own counters.
+- **Graceful shutdown** (`SIGTERM` to the Launcher, or `yawms stop`):
+  1. `shutdown=true` is set in MongoDB.
+  2. Mum stops accepting new requests, drains in-flight requests (grace 30 s), and shuts down its Children.
+  3. Dad stops assigning jobs and waits for running jobs up to their grace period. Unfinished jobs are requeued automatically when their leases expire.
+- **Upgrade**: stop, replace the binary, start. Rolling upgrades come with multi-host support (§11).
+
+### 10.1 Configuration
+
+| Variable | Default | Meaning |
+|----------|---------|---------|
+| `YAWMS_WARM_CHILDREN` | 2 | Spare unbound Children kept by Mum |
+| `YAWMS_MAX_SESSIONS_PER_USER` | 5 | Concurrent sessions per user |
+| `YAWMS_SESSION_IDLE_TIMEOUT` | 8h | A session without requests expires, which logs it out and ends its Child |
+| `YAWMS_APIKEY_CHILD_IDLE` | 10m | An API-key Child with no requests is terminated |
+| `YAWMS_CHILD_MEMLIMIT` | 256MiB | `GOMEMLIMIT` per Child |
+| `YAWMS_HEARTBEAT_INTERVAL` / `_TIMEOUT` | 2s / 10s | Mum ⇄ Dad supervision |
+| `YAWMS_RUNTIME_DIR` | OS temp dir + `/yawms` | Location of Child sockets |
+
+---
+
+## 11. Multi-host (later)
+
+The design avoids anything that would block a multi-host setup:
+
+- Heartbeats, leases, sessions and jobs already live in MongoDB rather than in memory.
+- **Dad** keeps a **global** lease, so there is exactly one Dad in the whole cluster. **Mum** leases are per host.
+- A load balancer routes users with **sticky sessions** (by session cookie) to the host that runs their Child. If that host is lost, the next request lands on another Mum, which simply binds a new Child.
+- Job Children on other hosts: either a per-host "Dad helper", or Dad asks each host's Mum to spawn Job Children. This is decided when multi-host is built.
+
+---
+
+## 12. Server packages
+
+```
+server/
+  cmd/yawms/          main: dispatches on subcommand (start | stop | dad | mum | child)
+  internal/proc/      spawning, control-channel protocol, heartbeats, leases, socket dialing
+  internal/mum/       HTTP front door, auth, session ↔ Child routing, reverse proxy, warm pool
+  internal/dad/       Mum supervision, scheduler, cron parser, queue manager, Job Child pools
+  internal/child/     Child runtime: bind, serve GraphQL on the socket, run jobs
+  internal/jobs/      job type registry and job handlers
+```
+
+No new dependencies are needed. Everything uses the stdlib (`os/exec`, `net`, `net/http/httputil`, `encoding/json`) plus the MongoDB driver.
+
+---
+
+## 13. Open decisions
+
+| ID | Topic | Options / notes |
+|----|-------|-----------------|
+| PM1 | Reclaim sleeping session Children | Today a logged-in but idle session keeps its Child until logout or expiry (8 h). Option: terminate a session's Child after e.g. 30 min without requests or open subscriptions, **keeping the session valid**; the next request binds a fresh Child from the warm pool in ~ms. This saves a lot of RAM on shift-long logins. Recommended. |
+| PM2 | Live updates (subscriptions) at scale | Should every Child open its own MongoDB change streams, or should Mum watch once and fan events out to the Children? Fan-out saves DB load when there are many sessions. Decide once the subscription load is known. |
+| PM3 | OS-level resource limits | `GOMEMLIMIT` is only a soft limit. Should we add hard limits via cgroups v2 (Linux) / Job Objects (Windows) per Child? |
+| PM4 | Job Child concurrency | One job at a time per Child (current design, simple and isolated) vs. N concurrent jobs per Child for lightweight queues. |

@@ -26,8 +26,14 @@ profile.cov
 go.work
 go.work.sum
 
-# env file
+# env files: real configuration and secrets stay local. Only the example is checked in.
 .env
+.env.*
+!.env.example
+
+# YaWMS build output
+/server/bin/
+/server/yawms
 
 # Editor/IDE
 # .idea/
