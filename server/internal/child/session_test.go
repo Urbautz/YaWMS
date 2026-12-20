@@ -233,11 +233,11 @@ func TestSessionFlow(t *testing.T) {
 	c.bindUser(f)
 
 	// 1. The password must be changed first; nothing else is possible.
-	for _, p := range []string{"/", "/select"} {
+	for _, p := range []string{"/", "/select", "/password"} {
 		body := c.expect("GET", p, "", http.StatusOK, "Change your password", `data-min-length="5"`, "At least 5 characters",
-			"Anna &lt;Admin&gt;", `value="anna"`, `/assets/password.js`)
-		if strings.Contains(body, "{{") {
-			t.Errorf("%s: unexpanded template: %q", p, body)
+			"Anna &lt;Admin&gt;", `value="anna"`, `/assets/password.js`, `data-required="true"`, "before you continue")
+		if strings.Contains(body, "{{") || strings.Contains(body, `href="/">Cancel`) {
+			t.Errorf("%s: unexpanded template or Cancel offered: %q", p, body)
 		}
 	}
 	c.expect("GET", "/api/session/options", "", http.StatusConflict, `"passwordChangeRequired"`)
@@ -293,18 +293,28 @@ func TestSessionFlow(t *testing.T) {
 		t.Errorf("saved %+v, want %+v", f.saved, want)
 	}
 
-	// 3. Home shows the choice; /select changes it.
-	c.expect("GET", "/", "", http.StatusOK, "Logged in as", "Anna &lt;Admin&gt;", ">anna<",
-		"WH1</span> Lager München", "PICK</span> Picker", "FL-1</span> Forklift 1", `href="/select"`)
+	// 3. Home: the app with the main menu, showing the choice; the menu
+	// changes it (POST /api/session/selection) and offers /password.
+	body := c.expect("GET", "/", "", http.StatusOK, "Welcome, Anna &lt;Admin&gt;", `id="main-menu"`, `/assets/app.css`, `/assets/home.js`,
+		`id="menu-warehouse" input-id="menu-warehouse-input" icon="warehouse" label="Warehouse" initial-value="WH1" initial-label="Lager München">`,
+		`initial-value="PICK" initial-label="Picker">`, `initial-value="FL-1" initial-label="Forklift 1">`,
+		`<p class="menu-popup-user">anna</p>`, `href="/password"`, `id="logout"`)
+	if strings.Contains(body, "{{") || strings.Contains(body, "login.css") {
+		t.Errorf("home: unexpanded template or card styles: %q", body)
+	}
+	// Changing the password voluntarily: the same page, with Cancel.
+	c.expect("GET", "/password", "", http.StatusOK, "Change your password", `data-required="false"`, `href="/">Cancel`, "Signed in as Anna &lt;Admin&gt;")
 	c.expect("GET", "/select", "", http.StatusOK, "Choose your workplace", `href="/">Cancel`)
 	c.expect("GET", "/api/session/options", "", http.StatusOK, `"selected":{"warehouse":"WH1","role":"PICK","device":"FL-1"}`)
 	c.expect("POST", "/api/session/selection", `{"warehouse":"WH2","role":"ADMIN"}`, http.StatusNoContent)
 	if f.saved.Device != nil {
 		t.Errorf("device kept for a role without devices: %+v", f.saved.Device)
 	}
-	if body := c.expect("GET", "/", "", http.StatusOK, "WH2</span> Lager Wien", "ADMIN</span> Administrator"); strings.Contains(body, "Device") {
-		t.Error("home shows a device for a role without devices")
-	}
+	c.expect("GET", "/", "", http.StatusOK, `initial-value="WH2" initial-label="Lager Wien">`, `initial-value="ADMIN" initial-label="Administrator">`,
+		// a role without devices: the device field starts hidden
+		`id="menu-device" input-id="menu-device-input" icon="devices" label="Device" hidden>`)
+	c.expect("POST", "/api/password", `{"currentPassword":"äöüßx","newPassword":"again-pw"}`, http.StatusNoContent)
+	c.expect("GET", "/", "", http.StatusOK, "Welcome") // a voluntary change leaves the choice as it is
 
 	c.expect("GET", "/nope", "", http.StatusNotFound)
 	c.expect("GET", "/api/nope", "", http.StatusNotFound)
@@ -337,7 +347,7 @@ func TestNoPasswordChange(t *testing.T) {
 	useBackend(t, f, nil)
 	c := startChild(t)
 	c.bindUser(f)
-	c.expect("GET", "/", "", http.StatusOK, "Logged in as", "WH1</span> Lager München")
+	c.expect("GET", "/", "", http.StatusOK, "Welcome", `initial-value="WH1" initial-label="Lager München">`)
 
 	// The user was deactivated meanwhile.
 	f.mu.Lock()

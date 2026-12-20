@@ -1,0 +1,387 @@
+/*
+ * The main menu (menu.ts, the "menu" partial in public/partials.html).
+ *
+ * Layout by width:
+ *   desktop      logo · command bar · workplace · settings · user, in one row
+ *   ≤ 1100px     the command bar moves to a second row
+ *   ≤ 720px      logo, settings and user; then the workplace; then the
+ *                command bar (tablets in portrait, handhelds)
+ */
+
+.menu {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: grid;
+  grid-template-columns: auto minmax(160px, 1fr) auto auto auto;
+  grid-template-areas: "brand command context settings user";
+  align-items: center;
+  gap: var(--sp-5);
+  padding: var(--sp-3) var(--sp-6);
+  background: var(--c-surface);
+  border-bottom: 1px solid var(--c-border);
+}
+
+/* Logo and name */
+
+.menu-brand {
+  grid-area: brand;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  padding: var(--sp-1) var(--sp-2) var(--sp-1) 0;
+  border-radius: var(--radius-sm);
+  color: var(--c-text);
+  font-size: var(--fs-md);
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  text-decoration: none;
+
+  &:focus-visible {
+    outline: 2px solid var(--c-accent);
+    outline-offset: 2px;
+  }
+}
+
+.menu-logo {
+  flex: none;
+  width: 26px;
+  height: 26px;
+}
+
+/* Command bar (disabled for now) */
+
+.menu-command {
+  grid-area: command;
+  position: relative;
+  justify-self: center;
+  width: 100%;
+  max-width: 520px;
+
+  & .icon {
+    position: absolute;
+    top: 0;
+    left: var(--sp-4);
+    height: var(--control-h);
+    line-height: var(--control-h);
+    color: var(--c-text-faint);
+    pointer-events: none;
+  }
+
+  & input {
+    padding-left: calc(var(--sp-4) + var(--icon-size) + var(--sp-3));
+    background: var(--c-bg);
+  }
+
+  & input:disabled {
+    cursor: not-allowed;
+  }
+}
+
+/* Workplace: warehouse, role, device */
+
+.menu-context {
+  grid-area: context;
+  display: flex;
+  gap: var(--sp-4);
+  min-width: 0;
+
+  & yawms-combobox {
+    width: 220px;
+  }
+
+  & .combo-list {
+    min-width: 280px;
+  }
+}
+
+/* Settings */
+
+.menu-button {
+  grid-area: settings;
+  display: grid;
+  place-items: center;
+  width: var(--control-h);
+  height: var(--control-h);
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: var(--radius);
+  color: var(--c-text-muted);
+  cursor: pointer;
+
+  &:hover {
+    background: var(--c-surface-2);
+    color: var(--c-text);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--c-accent);
+    outline-offset: 1px;
+  }
+
+  &[aria-disabled="true"] {
+    color: var(--c-text-faint);
+    cursor: default;
+  }
+
+  &[aria-disabled="true"]:hover {
+    background: none;
+    color: var(--c-text-faint);
+  }
+}
+
+/* User menu */
+
+.menu-user {
+  grid-area: user;
+  position: relative;
+}
+
+.menu-user-button {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  height: var(--control-h);
+  padding: 0 var(--sp-3) 0 var(--sp-4);
+  background: none;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  color: var(--c-text);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+
+  & > .icon:first-child {
+    color: var(--c-accent);
+  }
+
+  &:hover,
+  &[aria-expanded="true"] {
+    background: var(--c-surface-2);
+    border-color: var(--c-border);
+  }
+
+  &[aria-expanded="true"] .menu-caret {
+    transform: rotate(180deg);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--c-accent);
+    outline-offset: 1px;
+  }
+}
+
+.menu-user-name {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.menu-caret {
+  color: var(--c-text-muted);
+  transition: transform var(--transition);
+}
+
+.menu-popup {
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + var(--sp-2));
+  right: 0;
+  min-width: 220px;
+  max-width: min(320px, calc(100vw - 2 * var(--sp-4)));
+  background: var(--c-surface-3);
+  border: 1px solid var(--c-border-strong);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+.menu-popup-head {
+  padding: var(--sp-4) var(--sp-5);
+  border-bottom: 1px solid var(--c-border-strong);
+
+  & p {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+}
+
+.menu-popup-name {
+  font-weight: 650;
+}
+
+.menu-popup-user {
+  color: var(--c-text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+}
+
+.menu-items {
+  margin: 0;
+  padding: var(--sp-2);
+  list-style: none;
+
+  & [role="menuitem"] {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-4);
+    width: 100%;
+    min-height: calc(var(--control-h) + 2px);
+    padding: var(--sp-2) var(--sp-4);
+    background: none;
+    border: 0;
+    border-radius: var(--radius-sm);
+    color: var(--c-text);
+    font: inherit;
+    text-align: left;
+    text-decoration: none;
+    cursor: pointer;
+
+    &:hover,
+    &:focus {
+      outline: none;
+      background: var(--c-accent-soft);
+    }
+
+    &:disabled {
+      cursor: default;
+      opacity: 0.6;
+    }
+
+    & .icon {
+      color: var(--c-text-muted);
+    }
+  }
+}
+
+/* Notice line below the bar: confirmations (.info) and errors */
+
+.menu-notice {
+  position: sticky;
+  z-index: 19;
+  top: calc(var(--control-h) + 2 * var(--sp-3) + 1px);
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  margin: var(--sp-4) var(--sp-6) 0;
+
+  & .icon {
+    flex: none;
+  }
+
+  & .link-button {
+    color: inherit;
+    font-weight: 600;
+    text-decoration: underline;
+  }
+}
+
+.menu-notice-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.menu-notice-close {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: inherit;
+  cursor: pointer;
+
+  &:hover {
+    background: rgb(255 255 255 / 0.08);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--c-accent);
+  }
+}
+
+/* Skip link: visible only when focused with the keyboard */
+
+.skip-link {
+  position: absolute;
+  z-index: 40;
+  top: var(--sp-2);
+  left: var(--sp-2);
+  padding: var(--sp-3) var(--sp-5);
+  background: var(--c-accent);
+  border-radius: var(--radius);
+  color: var(--c-on-accent);
+  font-weight: 650;
+  text-decoration: none;
+  transform: translateY(-200%);
+
+  &:focus {
+    transform: none;
+  }
+}
+
+@media (max-width: 1100px) {
+  .menu {
+    grid-template-columns: auto 1fr auto auto;
+    grid-template-areas:
+      "brand context settings user"
+      "command command command command";
+  }
+
+  .menu-context {
+    justify-self: end;
+  }
+
+  .menu-command {
+    max-width: none;
+  }
+
+  /* The bar is two rows high now; the notice sticks below it. */
+  .menu-notice {
+    position: static;
+  }
+}
+
+@media (max-width: 720px) {
+  .menu {
+    grid-template-areas:
+      "brand . settings user"
+      "context context context context"
+      "command command command command";
+    gap: var(--sp-4);
+    padding: var(--sp-3) var(--sp-4);
+  }
+
+  .menu-context {
+    justify-self: stretch;
+
+    & yawms-combobox {
+      flex: 1 1 0;
+      width: auto;
+      min-width: 0;
+    }
+
+    & .combo-list {
+      min-width: 0;
+    }
+  }
+
+  .menu-user-name {
+    max-width: 30vw;
+  }
+
+  .menu-notice {
+    margin: var(--sp-4) var(--sp-4) 0;
+  }
+}
+
+@media (max-width: 480px) {
+  .menu-name,
+  .menu-user-name {
+    display: none;
+  }
+}

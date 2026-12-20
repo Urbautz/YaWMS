@@ -1,37 +1,19 @@
 /*
- * The login page and the pages of a logged-in session (password.html,
- * select.html, home.html). Uses only the tokens from tokens.css, which
- * esbuild inlines here, like the other @imports.
+ * The card pages: login, and the steps after login (password.html,
+ * select.html). Uses only the tokens from tokens.css; esbuild inlines the
+ * @imports.
  */
 
 @import "../styles/tokens.css";
 @import "../styles/fonts.css";
 @import "../styles/icons.css";
+@import "../styles/base.css";
 @import "../components/combobox.css";
-
-*,
-*::before,
-*::after {
-  box-sizing: border-box;
-}
-
-[hidden] {
-  display: none !important;
-}
-
-html,
-body {
-  height: 100%;
-  margin: 0;
-}
 
 body {
   background:
     radial-gradient(ellipse 60% 45% at 50% 0%, var(--c-accent-soft), transparent 70%),
     var(--c-bg);
-  color: var(--c-text);
-  font: var(--fs-base) / var(--lh) var(--font-sans);
-  -webkit-font-smoothing: antialiased;
 }
 
 .login {
@@ -84,19 +66,21 @@ body {
   flex: none;
   width: 36px;
   height: 36px;
+}
 
-  & rect {
-    fill: var(--c-accent-soft);
-    stroke: var(--c-accent);
-    stroke-width: 1.5;
-  }
+/* Page heading below the brand (password.html, select.html) */
 
-  & path {
-    fill: none;
-    stroke: var(--c-accent);
-    stroke-width: 1.75;
-    stroke-linecap: round;
-  }
+.page-title {
+  margin: 0 0 var(--sp-2);
+  font-size: var(--fs-md);
+  font-weight: 650;
+}
+
+.page-intro {
+  margin: 0 0 var(--sp-6);
+  color: var(--c-text-muted);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
 }
 
 /* Form */
@@ -105,6 +89,10 @@ body {
   display: flex;
   flex-direction: column;
   gap: var(--sp-6);
+
+  & .primary {
+    margin-top: var(--sp-2);
+  }
 }
 
 .field {
@@ -121,45 +109,10 @@ body {
   }
 }
 
-input {
-  width: 100%;
-  height: var(--control-h);
-  padding: 0 var(--sp-4);
-  background: var(--c-surface-2);
-  border: 1px solid var(--c-border-strong);
-  border-radius: var(--radius);
-  color: var(--c-text);
-  font: inherit;
-  transition: border-color var(--transition), box-shadow var(--transition);
-
-  &:hover {
-    border-color: var(--c-text-faint);
-  }
-
-  &:focus {
-    outline: none;
-    border-color: var(--c-accent);
-    box-shadow: 0 0 0 3px var(--c-accent-ring);
-  }
-
-  &[aria-invalid="true"] {
-    border-color: var(--c-danger);
-  }
-
-  &[aria-invalid="true"]:focus {
-    box-shadow: 0 0 0 3px var(--c-danger-soft);
-  }
-
-  &:disabled {
-    opacity: 0.6;
-  }
-}
-
-/* Keep autofilled fields dark */
-input:-webkit-autofill {
-  -webkit-text-fill-color: var(--c-text);
-  -webkit-box-shadow: 0 0 0 100px var(--c-surface-2) inset;
-  caret-color: var(--c-text);
+.field-hint {
+  margin: 0;
+  color: var(--c-text-faint);
+  font-size: var(--fs-sm);
 }
 
 .password {
@@ -206,135 +159,6 @@ input:-webkit-autofill {
   font-size: var(--fs-sm);
 }
 
-.message {
-  margin: 0;
-  padding: var(--sp-3) var(--sp-4);
-  background: var(--c-danger-soft);
-  border: 1px solid color-mix(in srgb, var(--c-danger) 40%, transparent);
-  border-radius: var(--radius);
-  color: var(--c-danger);
-}
-
-/* Primary button */
-
-.primary {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--sp-3);
-  height: calc(var(--control-h) + 2px);
-  margin-top: var(--sp-2);
-  padding: 0 var(--sp-6);
-  background: var(--c-accent);
-  border: 0;
-  border-radius: var(--radius);
-  color: var(--c-on-accent);
-  font: inherit;
-  font-weight: 650;
-  cursor: pointer;
-  transition: background var(--transition);
-
-  &:hover {
-    background: var(--c-accent-hover);
-  }
-
-  &:active {
-    background: var(--c-accent-active);
-  }
-
-  &:focus-visible {
-    outline: 2px solid var(--c-accent);
-    outline-offset: 2px;
-  }
-
-  &:disabled {
-    cursor: default;
-  }
-
-  /* While signing in: hide the label and show a spinner */
-  &[aria-busy="true"] {
-    color: transparent;
-    background: var(--c-accent-active);
-
-    &::after {
-      content: "";
-      position: absolute;
-      inset: 0;
-      width: 14px;
-      height: 14px;
-      margin: auto;
-      border: 2px solid var(--c-on-accent);
-      border-right-color: transparent;
-      border-radius: 50%;
-      animation: spin 0.7s linear infinite;
-    }
-  }
-}
-
-/* "Logged in as" (home.html) */
-
-.signed-in {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-5);
-  margin-bottom: var(--sp-7);
-  padding: var(--sp-5);
-  background: var(--c-surface-2);
-  border: 1px solid var(--c-border);
-  border-radius: var(--radius);
-
-  & > .icon {
-    color: var(--c-accent);
-    font-size: 32px;
-  }
-
-  & p {
-    margin: 0;
-  }
-}
-
-.signed-in-label {
-  color: var(--c-text-muted);
-  font-size: var(--fs-xs);
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-
-.signed-in-name {
-  font-size: var(--fs-md);
-  font-weight: 650;
-  overflow-wrap: anywhere;
-}
-
-.signed-in-user {
-  color: var(--c-text-muted);
-  font-family: var(--font-mono);
-  font-size: var(--fs-sm);
-}
-
-/* Page heading below the brand (password.html, select.html) */
-
-.page-title {
-  margin: 0 0 var(--sp-2);
-  font-size: var(--fs-md);
-  font-weight: 650;
-}
-
-.page-intro {
-  margin: 0 0 var(--sp-6);
-  color: var(--c-text-muted);
-  font-size: var(--fs-sm);
-  overflow-wrap: anywhere;
-}
-
-.field-hint {
-  margin: 0;
-  color: var(--c-text-faint);
-  font-size: var(--fs-sm);
-}
-
 /* Secondary actions below a form: Cancel, Sign out */
 
 .page-actions {
@@ -344,154 +168,10 @@ input:-webkit-autofill {
   margin-top: var(--sp-6);
 }
 
-.link-button {
-  padding: var(--sp-1) var(--sp-2);
-  background: none;
-  border: 0;
-  border-radius: var(--radius-sm);
-  color: var(--c-text-muted);
-  font: inherit;
-  font-size: var(--fs-sm);
-  text-decoration: none;
-  cursor: pointer;
-
-  &:hover {
-    color: var(--c-text);
-    text-decoration: underline;
-  }
-
-  &:focus-visible {
-    outline: 2px solid var(--c-accent);
-    outline-offset: 2px;
-  }
-
-  &:disabled {
-    cursor: default;
-    opacity: 0.6;
-  }
-}
-
-/* Secondary buttons (home.html) */
-
-.button-row {
-  display: flex;
-  gap: var(--sp-4);
-
-  & > * {
-    flex: 1;
-  }
-}
-
-.secondary {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--sp-3);
-  height: calc(var(--control-h) + 2px);
-  padding: 0 var(--sp-5);
-  background: var(--c-surface-2);
-  border: 1px solid var(--c-border-strong);
-  border-radius: var(--radius);
-  color: var(--c-text);
-  font: inherit;
-  font-weight: 600;
-  text-decoration: none;
-  cursor: pointer;
-  transition: border-color var(--transition), background var(--transition);
-
-  &:hover {
-    background: var(--c-surface-3);
-    border-color: var(--c-text-faint);
-  }
-
-  &:focus-visible {
-    outline: 2px solid var(--c-accent);
-    outline-offset: 2px;
-  }
-
-  &:disabled {
-    cursor: default;
-    opacity: 0.6;
-  }
-
-  & .icon {
-    color: var(--c-text-muted);
-    font-size: var(--icon-size);
-  }
-}
-
-/* Chosen workplace (home.html) */
-
-.workplace {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-4);
-  margin: 0 0 var(--sp-7);
-
-  & dt {
-    display: flex;
-    align-items: center;
-    gap: var(--sp-2);
-    color: var(--c-text-muted);
-    font-size: var(--fs-xs);
-    font-weight: 600;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-
-    & .icon {
-      font-size: var(--icon-size-sm);
-    }
-  }
-
-  & dd {
-    margin: var(--sp-1) 0 0;
-    overflow-wrap: anywhere;
-  }
-}
-
-.wp-code {
-  margin-right: var(--sp-2);
-  color: var(--c-accent);
-  font-family: var(--font-mono);
-  font-size: var(--fs-sm);
-  font-weight: 600;
-}
-
-.visually-hidden {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-
-/* The busy spinner replaces the button's content, icon included. */
-.primary[aria-busy="true"] .icon {
-  visibility: hidden;
-}
-
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
 .login-foot {
   margin: 0;
   color: var(--c-text-faint);
   font-size: var(--fs-xs);
-}
-
-@media (pointer: coarse) {
-  input {
-    font-size: 16px;
-  }
-
-  .primary,
-  .secondary {
-    font-size: var(--fs-md);
-  }
 }
 
 @media (max-width: 480px) {
@@ -502,15 +182,5 @@ input:-webkit-autofill {
 
   .login-card {
     padding: var(--sp-6);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  * {
-    transition: none !important;
-  }
-
-  .primary[aria-busy="true"]::after {
-    animation-duration: 2s;
   }
 }

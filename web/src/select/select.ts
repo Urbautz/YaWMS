@@ -5,26 +5,18 @@
 // session's choice, else the user's last one); POST /api/session/selection
 // stores the choice in the session and as the user's last choice.
 
-import { type ComboOption, YawmsCombobox } from "../components/combobox.ts";
-import { api, errorCode, wireSignOut } from "../core/api.ts";
+import { YawmsCombobox } from "../components/combobox.ts";
+import { errorCode, wireSignOut } from "../core/api.ts";
 import { byId } from "../core/dom.ts";
-
-interface CodeName {
-  code: string;
-  name: string;
-}
-interface RoleOption extends CodeName {
-  deviceTypes: string[];
-}
-interface DeviceOption extends CodeName {
-  deviceType: string;
-}
-interface Options {
-  warehouses: CodeName[];
-  roles: RoleOption[];
-  devices: DeviceOption[];
-  selected: { warehouse: string; role: string; device: string };
-}
+import {
+  type DeviceOption,
+  type Field,
+  type Options,
+  devicesFor as devicesOf,
+  loadOptions,
+  saveSelection,
+  toComboOptions as toOptions,
+} from "../core/session.ts";
 
 /** All user-visible strings of this page's script, ready for the i18n catalog. */
 const messages = {
@@ -43,8 +35,6 @@ const messages = {
   unavailable: "The service is temporarily unavailable. Please try again.",
 } as const;
 
-type Field = keyof typeof messages.required;
-
 const form = byId("select-form", HTMLFormElement);
 const boxes: Record<Field, YawmsCombobox> = {
   warehouse: byId("warehouse-box", YawmsCombobox),
@@ -57,8 +47,6 @@ const submit = byId("submit", HTMLButtonElement);
 const message = byId("page-message", HTMLElement);
 
 let options: Options | undefined;
-
-const toOptions = (list: CodeName[]): ComboOption[] => list.map((o) => ({ value: o.code, label: o.name }));
 
 function show(text: string, field?: Field): void {
   message.textContent = text;
@@ -76,8 +64,7 @@ function clear(): void {
 
 /** Devices the chosen role may operate (the server filters the same way). */
 function devicesFor(role: string): DeviceOption[] {
-  const types = options?.roles.find((r) => r.code === role)?.deviceTypes ?? [];
-  return options?.devices.filter((d) => types.includes(d.deviceType)) ?? [];
+  return devicesOf(options, role);
 }
 
 /** Shows the device field if the chosen role operates devices. */
@@ -95,7 +82,7 @@ function updateDevices(): void {
 async function load(): Promise<void> {
   let res;
   try {
-    res = await api<Options>("GET", "/api/session/options");
+    res = await loadOptions();
   } catch {
     return show(messages.network);
   }
@@ -160,7 +147,7 @@ async function save(): Promise<void> {
   setBusy(true);
   let res;
   try {
-    res = await api<{ field?: Field; reason?: string }>("POST", "/api/session/selection", {
+    res = await saveSelection({
       warehouse: boxes.warehouse.value,
       role: boxes.role.value,
       device: needsDevice ? boxes.device.value : "",

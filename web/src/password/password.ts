@@ -1,5 +1,7 @@
-// "Change your password" (password.html): POST /api/password, then on to
-// the next step (choosing the workplace), which the server picks for "/".
+// "Change your password" (password.html): POST /api/password. Then, if the
+// change was required, on to the next step (choosing the workplace), which
+// the server picks for "/"; else back to the app, which confirms the change
+// (main menu, ?password=changed).
 //
 // The server checks the rules again; the checks here only save a round trip.
 
@@ -28,6 +30,7 @@ const confirm = byId("confirm-password", HTMLInputElement);
 const submit = byId("submit", HTMLButtonElement);
 const message = byId("page-message", HTMLElement);
 const minLength = Number(form.dataset.minLength) || 1;
+const required = form.dataset.required === "true";
 
 const inputs = [current, next, confirm];
 const show = (text: string, ...invalid: HTMLInputElement[]): void => {
@@ -70,7 +73,7 @@ async function change(): Promise<void> {
     return show(messages.network);
   }
   if (res.ok) {
-    location.assign("/");
+    location.assign(required ? "/" : "/?password=changed");
     return;
   }
   setBusy(false);

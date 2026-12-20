@@ -22,6 +22,25 @@ yawms-combobox {
   cursor: pointer;
 }
 
+/* Leading icon (attribute icon) */
+.combo-lead {
+  position: absolute;
+  top: 0;
+  left: var(--sp-4);
+  height: var(--control-h);
+  line-height: var(--control-h);
+  color: var(--c-text-faint);
+  pointer-events: none;
+}
+
+.combo-has-icon .combo-input {
+  padding-left: calc(var(--sp-4) + var(--icon-size) + var(--sp-3));
+}
+
+.combo-has-icon:focus-within .combo-lead {
+  color: var(--c-accent);
+}
+
 .combo-input:focus + .combo-icon,
 .combo-icon:hover {
   color: var(--c-text);

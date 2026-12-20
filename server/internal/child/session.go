@@ -17,10 +17,11 @@ import (
 
 // A logged-in session (docs/PROCESS_MODEL.md §5). Its pages:
 //
-//	GET /        password.html while the password must be changed,
-//	             else select.html until warehouse and role are chosen,
-//	             else home.html (for now: who is logged in, and the choice)
-//	GET /select  select.html, to change the choice
+//	GET /          password.html while the password must be changed,
+//	               else select.html until warehouse and role are chosen,
+//	               else home.html: the app, with the main menu
+//	GET /select    select.html, to choose again
+//	GET /password  password.html, to change the password voluntarily
 //
 // and a small JSON API for them. It is interim: it moves to GraphQL once
 // that exists (docs/TECH_STACK.md §4). Mum has already checked that changes
@@ -84,9 +85,11 @@ func (st sessionState) actor() string { return "user:" + st.username }
 func (h *handler) serveSession(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/":
-		h.page(w, r, false)
+		h.page(w, r, "")
 	case "/select":
-		h.page(w, r, true)
+		h.page(w, r, "select.html")
+	case "/password":
+		h.page(w, r, "password.html")
 	case "/api/password":
 		h.changePassword(w, r)
 	case "/api/session/options":
@@ -102,7 +105,8 @@ func (h *handler) serveSession(w http.ResponseWriter, r *http.Request) {
 type pageData struct {
 	Username    string
 	DisplayName string
-	MinLength   int // password.html
+	MinLength   int  // password.html
+	Required    bool // password.html: the change is required (mustChangePassword), not voluntary
 	Warehouse   *store.CodeName
 	Role        *store.CodeName
 	Device      *store.CodeName
@@ -116,15 +120,17 @@ func (d pageData) Name() string {
 	return d.Username
 }
 
-func (h *handler) page(w http.ResponseWriter, r *http.Request, selectPage bool) {
+// page serves the page of the session's current step, or want ("" for
+// home.html) once the required steps are done.
+func (h *handler) page(w http.ResponseWriter, r *http.Request, want string) {
 	if !allowMethods(w, r, http.MethodGet, http.MethodHead) {
 		return
 	}
 	st, db := h.snapshot()
-	data := pageData{Username: st.username, DisplayName: st.displayName}
+	data := pageData{Username: st.username, DisplayName: st.displayName, Required: st.mustChangePassword}
 	name := "home.html"
 	switch {
-	case st.mustChangePassword:
+	case st.mustChangePassword || want == "password.html":
 		name = "password.html"
 		ctx, cancel := context.WithTimeout(r.Context(), apiTimeout)
 		defer cancel()
@@ -135,7 +141,7 @@ func (h *handler) page(w http.ResponseWriter, r *http.Request, selectPage bool) 
 			return
 		}
 		data.MinLength = min
-	case selectPage || st.selection == nil:
+	case want == "select.html" || st.selection == nil:
 		name = "select.html"
 	}
 	if sel := st.selection; sel != nil {

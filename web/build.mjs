@@ -3,10 +3,12 @@
 //
 //   public/**                  copied as is (HTML, favicon, text font + its OFL license)
 //   src/login/login.ts   ->    dist/assets/login.js   (bundled ES module)
-//   src/login/login.css  ->    dist/assets/login.css  (bundled, @imports inlined; used by all pages)
+//   src/login/login.css  ->    dist/assets/login.css  (bundled, @imports inlined; the card pages:
+//                              login, password, select)
+//   src/app/app.css      ->    dist/assets/app.css    (the app pages: main menu and content)
 //   src/password/password.ts -> dist/assets/password.js
 //   src/select/select.ts ->    dist/assets/select.js
-//   src/home/home.ts     ->    dist/assets/home.js
+//   src/home/home.ts     ->    dist/assets/home.js    (home page, with the main menu)
 //   material-icons (npm) ->    dist/assets/fonts/     (icon font + its Apache-2.0 license)
 //
 // Type checking is separate: npm run build runs tsc --noEmit first.
@@ -33,6 +35,7 @@ const options = {
   entryPoints: [
     { in: "src/login/login.ts", out: "assets/login" },
     { in: "src/login/login.css", out: "assets/login" },
+    { in: "src/app/app.css", out: "assets/app" },
     { in: "src/password/password.ts", out: "assets/password" },
     { in: "src/select/select.ts", out: "assets/select" },
     { in: "src/home/home.ts", out: "assets/home" },

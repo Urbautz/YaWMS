@@ -1,6 +1,7 @@
 {{/*
   Shared parts of the pages of a logged-in session (password.html,
-  select.html, home.html). These are Go html/templates; the session's Child
+  select.html, home.html): "head" and "brand" for the card pages, "app-head"
+  and "menu" for the app pages. These are Go html/templates; the session's Child
   parses them together (server/internal/child).
 */}}
 
@@ -15,12 +16,97 @@
 <link rel="stylesheet" href="/assets/login.css">
 {{end}}
 
+{{/* <head> of the app pages (home.html): app.css instead of login.css */}}
+{{define "app-head"}}
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#161a1e">
+<title>{{.}} · YaWMS</title>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/assets/fonts/material-icons.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/assets/app.css">
+{{end}}
+
+{{define "logo"}}
+<svg class="logo {{.}}" viewBox="0 0 32 32" aria-hidden="true">
+  <rect x="1" y="1" width="30" height="30" rx="7"/>
+  <path d="M8 22h16M8 16h16M8 10h16M11 7v18M21 7v18"/>
+</svg>
+{{end}}
+
+{{/*
+  The main menu of the app pages, filled with pageData (.Name, .Username,
+  .DisplayName, .Warehouse, .Role, .Device). Its script is
+  src/components/menu.ts; the page's script calls initMainMenu().
+*/}}
+{{define "menu"}}
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="menu" id="main-menu">
+  <a class="menu-brand" href="/" aria-label="YaWMS, home">
+    {{template "logo" "menu-logo"}}
+    <span class="menu-name" aria-hidden="true">YaWMS</span>
+  </a>
+
+  <div class="menu-command" role="search">
+    <span class="icon" aria-hidden="true" translate="no">search</span>
+    <input id="command" type="search" aria-label="Command bar" placeholder="Search or run a command (coming soon)" disabled>
+  </div>
+
+  <div class="menu-context" role="group" aria-label="Workplace">
+    <yawms-combobox id="menu-warehouse" input-id="menu-warehouse-input" icon="warehouse" label="Warehouse"
+      {{- with .Warehouse}} initial-value="{{.Code}}" initial-label="{{.Name}}"{{end}}></yawms-combobox>
+    <yawms-combobox id="menu-role" input-id="menu-role-input" icon="badge" label="Role"
+      {{- with .Role}} initial-value="{{.Code}}" initial-label="{{.Name}}"{{end}}></yawms-combobox>
+    <yawms-combobox id="menu-device" input-id="menu-device-input" icon="devices" label="Device"
+      {{- with .Device}} initial-value="{{.Code}}" initial-label="{{.Name}}"{{else}} hidden{{end}}></yawms-combobox>
+  </div>
+
+  <button type="button" class="menu-button" id="menu-settings" aria-label="Settings" aria-disabled="true" title="Settings (coming soon)">
+    <span class="icon" aria-hidden="true" translate="no">settings</span>
+  </button>
+
+  <div class="menu-user">
+    <button type="button" class="menu-user-button" id="user-button" aria-haspopup="menu" aria-expanded="false" aria-controls="user-menu">
+      <span class="icon" aria-hidden="true" translate="no">account_circle</span>
+      <span class="menu-user-name">{{.Name}}</span>
+      <span class="icon icon-sm menu-caret" aria-hidden="true" translate="no">expand_more</span>
+    </button>
+    <div class="menu-popup" id="user-popup" hidden>
+      <div class="menu-popup-head">
+        <p class="menu-popup-name">{{.Name}}</p>
+        {{- if .DisplayName}}
+        <p class="menu-popup-user">{{.Username}}</p>
+        {{- end}}
+      </div>
+      <ul class="menu-items" id="user-menu" role="menu" aria-labelledby="user-button">
+        <li role="none">
+          <a role="menuitem" tabindex="-1" href="/password">
+            <span class="icon" aria-hidden="true" translate="no">password</span>Change password
+          </a>
+        </li>
+        <li role="none">
+          <button role="menuitem" tabindex="-1" type="button" id="logout">
+            <span class="icon" aria-hidden="true" translate="no">logout</span>Sign out
+          </button>
+        </li>
+      </ul>
+    </div>
+  </div>
+</header>
+<div class="menu-notice message" id="menu-notice" role="status" hidden>
+  <span class="icon" aria-hidden="true" translate="no">info</span>
+  <span class="menu-notice-text" id="menu-notice-text"></span>
+  <button type="button" class="link-button" id="menu-notice-action" hidden></button>
+  <button type="button" class="menu-notice-close" id="menu-notice-close" aria-label="Close">
+    <span class="icon icon-sm" aria-hidden="true" translate="no">close</span>
+  </button>
+</div>
+{{end}}
+
 {{define "brand"}}
 <header class="login-brand">
-  <svg class="login-logo" viewBox="0 0 32 32" aria-hidden="true">
-    <rect x="1" y="1" width="30" height="30" rx="7"/>
-    <path d="M8 22h16M8 16h16M8 10h16M11 7v18M21 7v18"/>
-  </svg>
+  {{template "logo" "login-logo"}}
   <div>
     <p class="brand-name">YaWMS</p>
     <p>Warehouse Management</p>

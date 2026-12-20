@@ -1,0 +1,57 @@
+/*
+ * The app pages (home.html): the main menu on top, the content below.
+ * Uses only the tokens from tokens.css; esbuild inlines the @imports.
+ */
+
+@import "../styles/tokens.css";
+@import "../styles/fonts.css";
+@import "../styles/icons.css";
+@import "../styles/base.css";
+@import "../components/combobox.css";
+@import "../components/menu.css";
+
+.app {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+
+.app-main {
+  flex: 1;
+  padding: var(--sp-7) var(--sp-6);
+
+  &:focus {
+    outline: none;
+  }
+}
+
+/* Home: welcome */
+
+.welcome {
+  max-width: 520px;
+  margin: 12vh auto 0;
+  text-align: center;
+
+  & h1 {
+    margin: var(--sp-5) 0 var(--sp-3);
+    font-size: var(--fs-lg);
+    font-weight: 650;
+    overflow-wrap: anywhere;
+  }
+
+  & p {
+    margin: 0;
+    color: var(--c-text-muted);
+  }
+}
+
+.welcome-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  background: var(--c-accent-soft);
+  border-radius: 50%;
+  color: var(--c-accent);
+  font-size: 28px;
+}

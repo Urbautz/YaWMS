@@ -112,7 +112,7 @@ Sign in as **`admin`** with the password from `YAWMS_ADMIN_INITIAL_PASSWORD` (or
 
 1. **Change the password.** `admin` must set a new password at the first login: enter the current one and a new one with at least 5 characters (`passwordMinLength` in `base.config`).
 2. **Choose your workplace:** warehouse, role and, if the role operates devices and devices of those types exist, a device. Type into a field to search by code or name. YaWMS remembers your choice and preselects it at the next login.
-3. For now the page after that shows who is logged in and where, with **Change** (to choose again) and **Sign out**.
+3. Then you see the app with its **main menu** on top: logo, command bar (not active yet), your warehouse, role and device (change them right there, the change is saved at once), settings (no function yet), and your name, which opens **Change password** and **Sign out**.
 
 All processes log to this terminal. Leave it open while YaWMS runs.
 

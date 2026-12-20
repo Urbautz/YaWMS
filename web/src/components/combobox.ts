@@ -13,7 +13,13 @@
 // Markup: <label for="warehouse">…</label>
 //         <yawms-combobox input-id="warehouse" placeholder="…"></yawms-combobox>
 // Set .options, read .value (the chosen option's value, "" if none); a
-// "change" event fires when the choice changes.
+// "change" event fires when the choice changes (not when .value is set).
+//
+// Optional attributes:
+//   icon="warehouse"        a Material Icons name shown before the text
+//   label="Warehouse"       the input's accessible name, where no <label> points to it
+//   initial-value="WH1"     the choice to show until .options are set (e.g. rendered
+//   initial-label="…"       by the server, so the field is not empty while options load)
 
 export interface ComboOption {
   /** The code, e.g. "WH1". */
@@ -59,6 +65,8 @@ export class YawmsCombobox extends HTMLElement {
     input.setAttribute("aria-autocomplete", "list");
     input.setAttribute("aria-expanded", "false");
     input.setAttribute("aria-controls", this.#listId);
+    const label = this.getAttribute("label");
+    if (label) input.setAttribute("aria-label", label);
 
     const icon = document.createElement("span");
     icon.className = "icon combo-icon";
@@ -72,6 +80,17 @@ export class YawmsCombobox extends HTMLElement {
     list.setAttribute("role", "listbox");
     list.hidden = true;
 
+    const lead = this.getAttribute("icon");
+    if (lead) {
+      const el = document.createElement("span");
+      el.className = "icon combo-lead";
+      el.setAttribute("aria-hidden", "true");
+      el.translate = false;
+      el.textContent = lead;
+      this.classList.add("combo-has-icon");
+      this.append(el);
+    }
+
     this.append(input, icon, list);
     this.#input = input;
     this.#list = list;
@@ -81,6 +100,9 @@ export class YawmsCombobox extends HTMLElement {
     input.addEventListener("input", () => this.#open(input.value));
     input.addEventListener("keydown", (ev) => this.#onKey(ev));
     input.addEventListener("blur", () => this.#commit());
+    // The input's own "change" (fired on blur after typing) must not bubble:
+    // listeners get only this element's "change", when the choice changes.
+    input.addEventListener("change", (ev) => ev.stopPropagation());
     icon.addEventListener("mousedown", (ev) => {
       ev.preventDefault();
       if (input.disabled) return;
@@ -95,6 +117,12 @@ export class YawmsCombobox extends HTMLElement {
       const opt = li && this.#shown[Number(li.dataset.index)];
       if (opt) this.#choose(opt);
     });
+
+    const initial = this.getAttribute("initial-value");
+    if (initial && this.#options.length === 0) {
+      this.#options = [{ value: initial, label: this.getAttribute("initial-label") ?? "" }];
+      this.#value = initial;
+    }
     this.#showValue();
   }
 
@@ -126,6 +154,13 @@ export class YawmsCombobox extends HTMLElement {
     if (on) this.#close();
   }
 
+  /** Focuses the field and opens the list with all options. */
+  openList(): void {
+    if (!this.#input || this.#input.disabled) return;
+    this.#input.focus();
+    this.#open("");
+  }
+
   /** The inner input, e.g. to focus it or mark it invalid. */
   get input(): HTMLInputElement {
     return this.#input;
@@ -139,6 +174,7 @@ export class YawmsCombobox extends HTMLElement {
     if (!this.#input) return;
     const opt = this.#options.find((o) => o.value === this.#value);
     this.#input.value = opt ? this.#text(opt) : "";
+    this.#input.title = this.#input.value; // the full text, where the field cuts it off
   }
 
   #matches(query: string): ComboOption[] {

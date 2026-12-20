@@ -45,7 +45,7 @@ Exit codes: `0` ok · `1` runtime error (e.g. MongoDB unreachable, or the databa
 
 ### Running the whole system
 
-`yawms dad` starts **Mum**, which serves HTTP on `YAWMS_HTTP_ADDR` (default `http://127.0.0.1:8080`). Every browser session gets its own **Child** process. The Child serves the web front end from `web/dist` (embedded into the binary): while the session is not logged in, that is the login page. Sign in as `admin` (password: `YAWMS_ADMIN_INITIAL_PASSWORD`, default `wms`). After login the user changes the password if `mustChangePassword` is set, then chooses warehouse, role and device (PROCESS_MODEL.md §5); the page after that shows who is logged in and where. A private window or `curl` without cookies gets a new session and a new Child. Logged-in sessions are stored in `sys.session`, so restarting YaWMS keeps them.
+`yawms dad` starts **Mum**, which serves HTTP on `YAWMS_HTTP_ADDR` (default `http://127.0.0.1:8080`). Every browser session gets its own **Child** process. The Child serves the web front end from `web/dist` (embedded into the binary): while the session is not logged in, that is the login page. Sign in as `admin` (password: `YAWMS_ADMIN_INITIAL_PASSWORD`, default `wms`). After login the user changes the password if `mustChangePassword` is set, then chooses warehouse, role and device (PROCESS_MODEL.md §5); then the app opens, with the main menu on top. A private window or `curl` without cookies gets a new session and a new Child. Logged-in sessions are stored in `sys.session`, so restarting YaWMS keeps them.
 
 Login from the command line (the cookie jar keeps the session):
 

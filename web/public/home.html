@@ -1,67 +1,23 @@
 <!DOCTYPE html>
 <!--
-  Page of a logged-in session once warehouse and role are chosen; for now it
-  shows who is logged in and where. Go html/template, filled by the
-  session's Child: .Name, .Username, .DisplayName, .Warehouse, .Role,
-  .Device (code and name each; .Device may be missing).
+  The app: main menu on top, content below. For now the content is only a
+  welcome. Go html/template, filled by the session's Child with pageData
+  (.Name, .Username, .DisplayName, .Warehouse, .Role, .Device); the menu is
+  the "menu" partial (partials.html).
 -->
 <html lang="en">
 <head>
-{{template "head" "Home"}}
+{{template "app-head" "Home"}}
 <script type="module" src="/assets/home.js"></script>
 </head>
-<body>
-<main class="login">
-  <section class="login-card" aria-labelledby="home-title">
-    {{template "brand"}}
-    <h1 id="home-title" class="visually-hidden">Home</h1>
-
-    <div class="signed-in">
-      <span class="icon icon-lg" aria-hidden="true" translate="no">account_circle</span>
-      <div>
-        <p class="signed-in-label">Logged in as</p>
-        <p class="signed-in-name">{{.Name}}</p>
-        {{- if .DisplayName}}
-        <p class="signed-in-user">{{.Username}}</p>
-        {{- end}}
-      </div>
-    </div>
-
-    <dl class="workplace">
-      {{- with .Warehouse}}
-      <div>
-        <dt><span class="icon" aria-hidden="true" translate="no">warehouse</span>Warehouse</dt>
-        <dd><span class="wp-code">{{.Code}}</span> {{.Name}}</dd>
-      </div>
-      {{- end}}
-      {{- with .Role}}
-      <div>
-        <dt><span class="icon" aria-hidden="true" translate="no">badge</span>Role</dt>
-        <dd><span class="wp-code">{{.Code}}</span> {{.Name}}</dd>
-      </div>
-      {{- end}}
-      {{- with .Device}}
-      <div>
-        <dt><span class="icon" aria-hidden="true" translate="no">devices</span>Device</dt>
-        <dd><span class="wp-code">{{.Code}}</span> {{.Name}}</dd>
-      </div>
-      {{- end}}
-    </dl>
-
-    <p class="message" id="home-message" role="alert" hidden></p>
-
-    <div class="button-row">
-      <a class="secondary" href="/select">
-        <span class="icon" aria-hidden="true" translate="no">swap_horiz</span>
-        Change
-      </a>
-      <button type="button" class="secondary" id="logout">
-        <span class="icon" aria-hidden="true" translate="no">logout</span>
-        Sign out
-      </button>
-    </div>
+<body class="app">
+{{template "menu" .}}
+<main class="app-main" id="main" tabindex="-1">
+  <section class="welcome" aria-labelledby="welcome-title">
+    <span class="icon welcome-icon" aria-hidden="true" translate="no">inventory_2</span>
+    <h1 id="welcome-title">Welcome, {{.Name}}</h1>
+    <p>The functions of YaWMS will appear here as they are built. You will reach them through the command bar above.</p>
   </section>
-  {{template "foot"}}
 </main>
 </body>
 </html>

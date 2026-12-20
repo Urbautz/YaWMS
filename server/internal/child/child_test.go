@@ -84,6 +84,7 @@ func TestControlProtocol(t *testing.T) {
 	for _, a := range []struct{ path, ctype string }{
 		{"/assets/login.js", "javascript"},
 		{"/assets/login.css", "text/css"},
+		{"/assets/app.css", "text/css"},
 		{"/assets/favicon.svg", "image/svg+xml"},
 		{"/assets/fonts/material-icons.woff2", "font/woff2"},
 		{"/assets/fonts/ChocolateClassicalSans-Regular.ttf", "font/ttf"},
