@@ -1,23 +1,95 @@
 <!DOCTYPE html>
 <!--
-  The app: main menu on top, content below. For now the content is only a
-  welcome. Go html/template, filled by the session's Child with pageData
-  (.Name, .Username, .DisplayName, .Warehouse, .Role, .Device); the menu is
-  the "menu" partial (partials.html).
+  The app: main menu on top, then the tab rail on the left and the work area
+  on the right, and the message bar at the bottom. Go html/template, filled
+  by the session's Child with pageData (.Name, .Username, .DisplayName,
+  .Warehouse, .Role, .Device); the menu and the message bar are partials
+  (partials.html). The tabs are managed by src/components/tabs.ts.
 -->
 <html lang="en">
 <head>
-{{template "app-head" "Home"}}
+{{template "app-head" "YaWMS"}}
 <script type="module" src="/assets/home.js"></script>
 </head>
 <body class="app">
 {{template "menu" .}}
-<main class="app-main" id="main" tabindex="-1">
-  <section class="welcome" aria-labelledby="welcome-title">
-    <span class="icon welcome-icon" aria-hidden="true" translate="no">inventory_2</span>
-    <h1 id="welcome-title">Welcome, {{.Name}}</h1>
-    <p>The functions of YaWMS will appear here as they are built. You will reach them through the command bar above.</p>
-  </section>
-</main>
+
+<div class="workspace">
+  <nav class="tabrail" aria-label="Open tabs">
+    <ul class="tablist" id="tablist" role="tablist" aria-orientation="vertical"></ul>
+    <button type="button" class="tab-new" id="tab-new">
+      <span class="icon" aria-hidden="true" translate="no">add</span>
+      <span class="tab-new-label">New tab</span>
+    </button>
+  </nav>
+
+  <main class="workarea" id="main" tabindex="-1">
+    <!-- one role="tabpanel" per open tab, added by tabs.ts -->
+    <section class="workarea-empty" id="tab-empty" hidden>
+      <span class="icon empty-icon" aria-hidden="true" translate="no">tab_unselected</span>
+      <h1>No open tabs</h1>
+      <p>Open a new tab to start working.</p>
+      <button type="button" class="primary" id="tab-empty-new">
+        <span class="icon" aria-hidden="true" translate="no">add</span>New tab
+      </button>
+    </section>
+  </main>
+</div>
+
+{{template "messagebar"}}
+
+<!--
+  The new tab page, copied by tabs.ts into each new tab and filled by
+  src/components/newtab.ts: main menu, favorites and dashboard side by side.
+-->
+<template id="tab-start">
+  <div class="newtab">
+    <h1 class="visually-hidden">New tab</h1>
+    <section class="nt-section nt-menu">
+      <h2 class="nt-heading"><span class="icon" aria-hidden="true" translate="no">menu</span>Menu</h2>
+      <div class="nt-filter-field">
+        <label class="visually-hidden nt-filter-label">Find in the menu</label>
+        <span class="icon icon-sm" aria-hidden="true" translate="no">search</span>
+        <input type="search" class="nt-filter" placeholder="Find in the menu" autocomplete="off" spellcheck="false" disabled>
+      </div>
+      <div class="nt-menu-body" aria-live="polite"></div>
+    </section>
+    <section class="nt-section nt-favorites">
+      <h2 class="nt-heading"><span class="icon" aria-hidden="true" translate="no">star</span>Favorites</h2>
+      <div class="nt-placeholder">
+        <span class="icon" aria-hidden="true" translate="no">star_outline</span>
+        <p>Your favorite functions will be pinned here, for quick access.</p>
+      </div>
+    </section>
+    <section class="nt-section nt-dashboard">
+      <h2 class="nt-heading"><span class="icon" aria-hidden="true" translate="no">dashboard</span>Dashboard</h2>
+      <div class="nt-placeholder">
+        <span class="icon" aria-hidden="true" translate="no">insights</span>
+        <p>Tiles with the key figures of your warehouse will appear here.</p>
+      </div>
+    </section>
+  </div>
+</template>
+
+<!-- A function of the main menu, filled by src/components/funcview.ts -->
+<template id="tab-function">
+  <div class="fn">
+    <nav class="fn-crumbs" aria-label="Breadcrumb">
+      <ol>
+        <li><button type="button" class="link-button fn-back"><span class="icon icon-sm" aria-hidden="true" translate="no">arrow_back</span>Menu</button></li>
+        <li class="fn-area" hidden></li>
+        <li class="fn-current" aria-current="page" hidden></li>
+      </ol>
+    </nav>
+    <header class="fn-head">
+      <span class="icon empty-icon fn-icon" aria-hidden="true" translate="no"></span>
+      <div>
+        <h1 class="fn-title" tabindex="-1"></h1>
+        <p class="fn-description" hidden></p>
+      </div>
+    </header>
+    <div class="fn-content" aria-live="polite"></div>
+  </div>
+</template>
 </body>
 </html>

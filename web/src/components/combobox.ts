@@ -21,6 +21,8 @@
 //   initial-value="WH1"     the choice to show until .options are set (e.g. rendered
 //   initial-label="…"       by the server, so the field is not empty while options load)
 
+import { fold, matchesAll } from "../core/text.ts";
+
 export interface ComboOption {
   /** The code, e.g. "WH1". */
   value: string;
@@ -35,10 +37,6 @@ const messages = {
 
 let nextId = 0;
 
-/** Lowercase, without accents, for matching. */
-function fold(s: string): string {
-  return s.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
-}
 
 export class YawmsCombobox extends HTMLElement {
   #input!: HTMLInputElement;
@@ -178,12 +176,7 @@ export class YawmsCombobox extends HTMLElement {
   }
 
   #matches(query: string): ComboOption[] {
-    const words = fold(query).split(/\s+/).filter(Boolean);
-    if (words.length === 0) return this.#options;
-    return this.#options.filter((o) => {
-      const hay = fold(`${o.value} ${o.label}`);
-      return words.every((w) => hay.includes(w));
-    });
+    return this.#options.filter((o) => matchesAll(query, o.value, o.label));
   }
 
   #open(query: string): void {

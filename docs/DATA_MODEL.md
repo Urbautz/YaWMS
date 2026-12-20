@@ -129,7 +129,7 @@ History indexes: `docId_version_unique`, `changedAt`, `changedBy_changedAt`.
 | `base.config` | yes | 3 |
 | `base.devicetype` | yes | 3 |
 | `base.device` | yes | 2 |
-| `base.role` | yes | 2 |
+| `base.role` | yes | 3 |
 | `base.user` | yes, `passwordHash` excluded | 5 |
 | `base.warehouse` | yes | 2 |
 | `sys.process` | no (runtime state) | 1 |
@@ -218,8 +218,29 @@ The database enforces the shape of `warehouses` and `companies`: either exactly 
 |-------|------|-------|
 | `code` | string | Unique, e.g. `ADMIN` |
 | `name`, `description` | string | `description` optional |
-| `permissions` | string[] | Access rights. **The model is still to be defined**; for now e.g. `inventory.read`, `inventory.*`, `*` |
+| `permissions` | string[] | Access rights, each `*` or `<resource>:<right>` (see *Permissions* below), at most 100 characters |
 | `allowedDeviceTypes` | string[] | Device type codes that users with this role may operate |
+
+#### Permissions
+
+Access is granted per **menu point** of the main menu. The menu is defined in code (`server/internal/auth/menu.go`): areas (Base, Topology, Yard, Inbound, Inventory, Outbound, Workflow), each with menu points such as `base.user`. A permission is
+
+| Form | Meaning |
+|------|---------|
+| `*` | everything (the `ADMIN` role) |
+| `<menu point>:<right>` | one right on one menu point, e.g. `base.user:write` |
+| `<area>.*:<right>` | the right on all menu points of an area, e.g. `base.*:read` |
+| `*:<right>` | the right on all menu points, e.g. `*:history` |
+
+The rights are `read` (see the list and the details), `history` (see the change history) and `write` (create, change, deactivate), plus **detailed rights** that a menu point may define under them, such as `write.password` on `base.user`. `*` as the right means all rights. Rules:
+
+- A right includes its detailed rights: `write` includes `write.password`.
+- **Any** right on a menu point includes `read`: nobody can work with what they cannot see. So `base.user:write.password` alone shows the user list and allows setting passwords, nothing more.
+- The menu shows only the menu points the role may read, with the rights it holds.
+
+Detailed rights so far: `base.user` has `write.password` (set passwords of other users) and `write.access` (assign roles, warehouses and companies); `base.role` has `write.permissions` (change access rights).
+
+What counts is the role chosen for the session (`sys.session`), not every role of the user. A role that is no longer assigned to the user, or no longer exists, grants nothing. The validator checks only the format (`auth.PermissionPattern`, kept equal to the schema by a test); unknown menu points simply match nothing. The upgrade to v3 removed entries in the earlier format (e.g. `inventory.read`).
 
 ### `base.devicetype`
 | Field | Type | Notes |

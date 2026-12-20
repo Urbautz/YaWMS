@@ -16,8 +16,8 @@
     "validatorSha256": "658a81821c6ae6d991c3bb322647edcc6d82a6c55a846eadab103e1b6fdb0855"
   },
   "base.role": {
-    "version": 2,
-    "validatorSha256": "2550f90c9bd5cede11a7c034557127189220cfdb6f195d8a70ccbe001cfc30e9"
+    "version": 3,
+    "validatorSha256": "bb5034ee31f03478f98c684960065b14a63a8a0720bdad4a6731fb72836215ff"
   },
   "base.schema": {
     "version": 2,

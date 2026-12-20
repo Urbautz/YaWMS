@@ -112,7 +112,10 @@ Sign in as **`admin`** with the password from `YAWMS_ADMIN_INITIAL_PASSWORD` (or
 
 1. **Change the password.** `admin` must set a new password at the first login: enter the current one and a new one with at least 5 characters (`passwordMinLength` in `base.config`).
 2. **Choose your workplace:** warehouse, role and, if the role operates devices and devices of those types exist, a device. Type into a field to search by code or name. YaWMS remembers your choice and preselects it at the next login.
-3. Then you see the app with its **main menu** on top: logo, command bar (not active yet), your warehouse, role and device (change them right there, the change is saved at once), settings (no function yet), and your name, which opens **Change password** and **Sign out**.
+3. Then you see the app:
+   - the **main menu** on top: logo, command bar (not active yet), your warehouse, role and device (change them right there, the change is saved at once), settings (no function yet), and your name, which opens **Change password** and **Sign out**;
+   - the **tabs** on the left (**New tab** opens one, ✕ or the Delete key closes one) and the **work area** of the selected tab on the right. A new tab shows the **menu** (Base, Topology, Yard, Inbound, Inventory, Outbound, Workflow; type to filter), **Favorites** and the **Dashboard** (both still empty). A menu point opens in the same tab, or with Ctrl+click or the middle button in a new one. You see only the menu points your role may read; `admin` (role `ADMIN`) sees all. So far only Base has menu points, and they only show which function they will be. The browser's **Back** button goes back within the tab (from a function to the menu) instead of leaving YaWMS; **F5** or **Ctrl+R** reloads the tabs' content, **Shift+F5** the whole page;
+   - the **message bar** at the bottom: green for ok, red for errors, with the time; the button on its right lists the earlier messages.
 
 All processes log to this terminal. Leave it open while YaWMS runs.
 
@@ -126,13 +129,13 @@ Press **Ctrl+C** in the server's terminal, or run this from a second terminal:
 
 ### After a change
 
-Rebuild what changed, web first, then the server, because the binary contains the web files:
+Run `build.ps1` in the repository's root folder. It builds the web front end, then the server, because the binary contains the web files:
 
 ```powershell
-cd web; npm run build; cd ..\server
-go build -o bin\yawms.exe ./cmd/yawms
-.\bin\yawms.exe dad
+.\build.ps1
 ```
+
+It always builds `server\bin\yawms.exe`, the one binary everybody runs. It also works while YaWMS is running: Windows does not allow overwriting a running `.exe`, so the running file is moved aside (`server\bin\yawms-old-<time>.exe`, deleted by a later build) and the new one takes its place. The running YaWMS keeps its code until you restart it (`.\bin\yawms.exe stop`, then `.\bin\yawms.exe dad`); until then, the Children it starts for new sessions already run the new build. `.\build.ps1 -SkipWeb` builds only the server.
 
 ### Troubleshooting
 

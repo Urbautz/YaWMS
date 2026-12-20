@@ -9,8 +9,7 @@
  */
 
 .menu {
-  position: sticky;
-  top: 0;
+  position: relative;
   z-index: 20;
   display: grid;
   grid-template-columns: auto minmax(160px, 1fr) auto auto auto;
@@ -255,55 +254,6 @@
   }
 }
 
-/* Notice line below the bar: confirmations (.info) and errors */
-
-.menu-notice {
-  position: sticky;
-  z-index: 19;
-  top: calc(var(--control-h) + 2 * var(--sp-3) + 1px);
-  display: flex;
-  align-items: center;
-  gap: var(--sp-4);
-  margin: var(--sp-4) var(--sp-6) 0;
-
-  & .icon {
-    flex: none;
-  }
-
-  & .link-button {
-    color: inherit;
-    font-weight: 600;
-    text-decoration: underline;
-  }
-}
-
-.menu-notice-text {
-  flex: 1;
-  min-width: 0;
-}
-
-.menu-notice-close {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  background: none;
-  border: 0;
-  border-radius: var(--radius-sm);
-  color: inherit;
-  cursor: pointer;
-
-  &:hover {
-    background: rgb(255 255 255 / 0.08);
-  }
-
-  &:focus-visible {
-    outline: 2px solid var(--c-accent);
-  }
-}
-
 /* Skip link: visible only when focused with the keyboard */
 
 .skip-link {
@@ -339,11 +289,6 @@
   .menu-command {
     max-width: none;
   }
-
-  /* The bar is two rows high now; the notice sticks below it. */
-  .menu-notice {
-    position: static;
-  }
 }
 
 @media (max-width: 720px) {
@@ -372,10 +317,6 @@
 
   .menu-user-name {
     max-width: 30vw;
-  }
-
-  .menu-notice {
-    margin: var(--sp-4) var(--sp-4) 0;
   }
 }
 

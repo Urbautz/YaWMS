@@ -12,8 +12,8 @@
 //                   (WAI-ARIA menu button: Enter, Space or the arrow keys open
 //                   it, arrow keys / Home / End move, Escape closes)
 //
-// Below the bar, a notice line shows confirmations and errors. After a saved
-// change, document receives a "yawms:selection" event with the new
+// Confirmations and errors go to the message bar (messagebar.ts). After a
+// saved change, document receives a "yawms:selection" event with the new
 // Selection as detail, so the page can reload what depends on it.
 
 import { errorCode, wireSignOut } from "../core/api.ts";
@@ -28,12 +28,14 @@ import {
   toComboOptions,
 } from "../core/session.ts";
 import { YawmsCombobox } from "./combobox.ts";
+import { messageBar } from "./messagebar.ts";
 
 /** All user-visible strings of the menu, ready for the i18n catalog. */
 const messages = {
   saved: (where: string) => `Now working in ${where}.`,
   chooseDevice: (role: string) => `Choose a device to work as ${role}.`,
   cancel: "Cancel",
+  cancelled: "Change cancelled.",
   passwordChanged: "Your password has been changed.",
   unavailable: {
     warehouse: "Your warehouse is no longer available to you. Please choose another one.",
@@ -48,7 +50,6 @@ const messages = {
 
 /** Wires up the main menu of the current page. Call once. */
 export function initMainMenu(): void {
-  notice = createNotice();
   initUserMenu();
   initWorkplace();
   // Confirmation after a voluntary password change (password.ts).
@@ -56,56 +57,8 @@ export function initMainMenu(): void {
   if (url.searchParams.get("password") === "changed") {
     url.searchParams.delete("password");
     history.replaceState(history.state, "", url);
-    notice.info(messages.passwordChanged, 5000);
+    messageBar.ok(messages.passwordChanged);
   }
-}
-
-// --- Notice line below the bar ---
-
-interface Notice {
-  info(msg: string, hideAfterMs?: number, action?: { label: string; run: () => void }): void;
-  error(msg: string): void;
-  hide(): void;
-}
-
-let notice: Notice;
-
-function createNotice(): Notice {
-  const box = byId("menu-notice", HTMLElement);
-  const text = byId("menu-notice-text", HTMLElement);
-  const action = byId("menu-notice-action", HTMLButtonElement);
-  const close = byId("menu-notice-close", HTMLButtonElement);
-  const icon = box.querySelector<HTMLElement>(".icon");
-  let timer = 0;
-  let onAction: (() => void) | undefined;
-
-  const hide = (): void => {
-    clearTimeout(timer);
-    box.hidden = true;
-    onAction = undefined;
-  };
-  const show = (kind: "info" | "error", msg: string, hideAfterMs = 0, act?: { label: string; run: () => void }): void => {
-    clearTimeout(timer);
-    box.classList.toggle("info", kind === "info");
-    if (icon) icon.textContent = kind === "info" ? "info" : "error";
-    text.textContent = msg;
-    action.hidden = !act;
-    action.textContent = act?.label ?? "";
-    onAction = act?.run;
-    box.hidden = false;
-    if (hideAfterMs > 0) timer = window.setTimeout(hide, hideAfterMs);
-  };
-  action.addEventListener("click", () => {
-    const run = onAction;
-    hide();
-    run?.();
-  });
-  close.addEventListener("click", hide);
-  return {
-    info: (msg: string, hideAfterMs = 0, act?: { label: string; run: () => void }) => show("info", msg, hideAfterMs, act),
-    error: (msg: string) => show("error", msg),
-    hide,
-  };
 }
 
 // --- User menu ---
@@ -166,7 +119,7 @@ function initUserMenu(): void {
 
   wireSignOut(byId("logout", HTMLButtonElement), (msg) => {
     close(false);
-    notice.error(msg);
+    messageBar.error(msg);
   });
 }
 
@@ -219,14 +172,14 @@ function initWorkplace(): void {
     } catch {
       setBusy(false);
       revert();
-      return notice.error(messages.network);
+      return messageBar.error(messages.network);
     }
     setBusy(false);
     if (res.ok) {
       saved = sel;
       for (const f of fields) boxes[f].input.removeAttribute("aria-invalid");
       const where = [sel.warehouse, sel.role, sel.device].filter(Boolean).join(" · ");
-      notice.info(messages.saved(where), 4000);
+      messageBar.ok(messages.saved(where));
       document.dispatchEvent(new CustomEvent<Selection>("yawms:selection", { detail: sel }));
       return;
     }
@@ -234,13 +187,13 @@ function initWorkplace(): void {
     const code = errorCode(res);
     if (code === "invalidSelection") {
       // The choices changed meanwhile (e.g. a device was deactivated).
-      notice.error(messages.unavailable[res.body?.field ?? "warehouse"]);
+      messageBar.error(messages.unavailable[res.body?.field ?? "warehouse"]);
       void load();
     } else if (res.status === 401 || res.status === 403 || code === "passwordChangeRequired") {
-      notice.error(messages.sessionEnded);
+      messageBar.error(messages.sessionEnded);
       setTimeout(() => location.assign("/"), 1500);
     } else {
-      notice.error(messages.saveFailed);
+      messageBar.error(messages.saveFailed);
     }
   };
 
@@ -259,13 +212,19 @@ function initWorkplace(): void {
     } else if (!sel.device) {
       // The role needs a device: ask for it before saving anything.
       boxes.device.input.setAttribute("aria-invalid", "true");
-      notice.info(messages.chooseDevice(nameOf("role", role)), 0, { label: messages.cancel, run: revert });
+      messageBar.info(messages.chooseDevice(nameOf("role", role)), {
+        label: messages.cancel,
+        run: () => {
+          revert();
+          messageBar.info(messages.cancelled);
+        },
+      });
       boxes.device.openList();
       return;
     }
     if (sel.warehouse === saved.warehouse && sel.role === saved.role && sel.device === saved.device) {
       for (const f of fields) boxes[f].input.removeAttribute("aria-invalid");
-      notice.hide();
+      messageBar.clearAction(); // nothing to cancel any more
       return;
     }
     void save(sel);
@@ -277,15 +236,15 @@ function initWorkplace(): void {
     try {
       res = await loadOptions();
     } catch {
-      return notice.error(messages.network);
+      return messageBar.error(messages.network);
     }
     if (!res.ok || !res.body) {
       if (res.status === 401 || res.status === 403) {
-        notice.error(messages.sessionEnded);
+        messageBar.error(messages.sessionEnded);
         setTimeout(() => location.assign("/"), 1500);
         return;
       }
-      return notice.error(messages.loadFailed);
+      return messageBar.error(messages.loadFailed);
     }
     options = res.body;
     saved = options.selected;
@@ -296,7 +255,7 @@ function initWorkplace(): void {
     const gone = fields.find((f) => saved[f] !== "" && boxes[f].value === "");
     if (gone) {
       boxes[gone].input.setAttribute("aria-invalid", "true");
-      notice.error(messages.unavailable[gone]);
+      messageBar.error(messages.unavailable[gone]);
     }
   };
   void load();

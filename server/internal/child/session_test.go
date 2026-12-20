@@ -31,6 +31,7 @@ type fakeBackend struct {
 	minLength int
 	options   store.SelectionOptions
 	saved     *store.Selection
+	roles     map[string][]string // permissions by role code
 	actor     string
 	fail      error // returned by every call if set
 	closed    bool
@@ -95,6 +96,19 @@ func (f *fakeBackend) Options(_ context.Context, u store.User) (store.SelectionO
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.options, f.fail
+}
+
+func (f *fakeBackend) RolePermissions(_ context.Context, role string) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fail != nil {
+		return nil, f.fail
+	}
+	p, ok := f.roles[role]
+	if !ok {
+		return nil, store.ErrNotFound
+	}
+	return p, nil
 }
 
 func (f *fakeBackend) SaveSelection(_ context.Context, id string, userID bson.ObjectID, sel store.Selection, actor string) error {
@@ -295,10 +309,12 @@ func TestSessionFlow(t *testing.T) {
 
 	// 3. Home: the app with the main menu, showing the choice; the menu
 	// changes it (POST /api/session/selection) and offers /password.
-	body := c.expect("GET", "/", "", http.StatusOK, "Welcome, Anna &lt;Admin&gt;", `id="main-menu"`, `/assets/app.css`, `/assets/home.js`,
+	body := c.expect("GET", "/", "", http.StatusOK, "Anna &lt;Admin&gt;", `id="main-menu"`, `/assets/app.css`, `/assets/home.js`,
 		`id="menu-warehouse" input-id="menu-warehouse-input" icon="warehouse" label="Warehouse" initial-value="WH1" initial-label="Lager München">`,
 		`initial-value="PICK" initial-label="Picker">`, `initial-value="FL-1" initial-label="Forklift 1">`,
-		`<p class="menu-popup-user">anna</p>`, `href="/password"`, `id="logout"`)
+		`<p class="menu-popup-user">anna</p>`, `href="/password"`, `id="logout"`,
+		// tab rail, work area, message bar, and the start page of a new tab
+		`id="tablist" role="tablist"`, `id="tab-new"`, `<main class="workarea" id="main"`, `id="msgbar"`, `<template id="tab-start">`, `<template id="tab-function">`)
 	if strings.Contains(body, "{{") || strings.Contains(body, "login.css") {
 		t.Errorf("home: unexpanded template or card styles: %q", body)
 	}
@@ -314,7 +330,7 @@ func TestSessionFlow(t *testing.T) {
 		// a role without devices: the device field starts hidden
 		`id="menu-device" input-id="menu-device-input" icon="devices" label="Device" hidden>`)
 	c.expect("POST", "/api/password", `{"currentPassword":"äöüßx","newPassword":"again-pw"}`, http.StatusNoContent)
-	c.expect("GET", "/", "", http.StatusOK, "Welcome") // a voluntary change leaves the choice as it is
+	c.expect("GET", "/", "", http.StatusOK, `id="tablist"`) // a voluntary change leaves the choice as it is
 
 	c.expect("GET", "/nope", "", http.StatusNotFound)
 	c.expect("GET", "/api/nope", "", http.StatusNotFound)
@@ -347,7 +363,7 @@ func TestNoPasswordChange(t *testing.T) {
 	useBackend(t, f, nil)
 	c := startChild(t)
 	c.bindUser(f)
-	c.expect("GET", "/", "", http.StatusOK, "Welcome", `initial-value="WH1" initial-label="Lager München">`)
+	c.expect("GET", "/", "", http.StatusOK, `id="tablist"`, `initial-value="WH1" initial-label="Lager München">`)
 
 	// The user was deactivated meanwhile.
 	f.mu.Lock()
@@ -409,4 +425,63 @@ func TestBindFails(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestMenuAPI: the main menu follows the permissions of the session's role.
+func TestMenuAPI(t *testing.T) {
+	f := newFake()
+	f.user.Roles = []string{"PICK", "ADMIN"}
+	f.roles = map[string][]string{
+		"PICK":  {"base.user:write.password", "base.warehouse:read"},
+		"ADMIN": {"*"},
+	}
+	useBackend(t, f, nil)
+	c := startChild(t)
+	c.bindUser(f)
+
+	c.expect("GET", "/api/menu", "", http.StatusConflict, `"passwordChangeRequired"`)
+	c.expect("POST", "/api/password", `{"currentPassword":"initial-pw","newPassword":"new-pw-1"}`, http.StatusNoContent)
+	c.expect("GET", "/api/menu", "", http.StatusConflict, `"selectionRequired"`)
+	c.expect("POST", "/api/menu", "{}", http.StatusMethodNotAllowed)
+
+	c.expect("POST", "/api/session/selection", `{"warehouse":"WH1","role":"PICK","device":"FL-1"}`, http.StatusNoContent)
+	var m menuResponse
+	if err := json.Unmarshal([]byte(c.expect("GET", "/api/menu", "", http.StatusOK, `"role":"PICK"`)), &m); err != nil {
+		t.Fatal(err)
+	}
+	if m.Areas[0].ID != "base" || len(m.Areas[0].Items) != 2 {
+		t.Fatalf("PICK menu: %+v", m.Areas[0])
+	}
+	var rights []string
+	for _, r := range m.Areas[0].Items[1].Rights { // base.user comes after base.warehouse
+		rights = append(rights, r.Name)
+	}
+	if m.Areas[0].Items[0].ID != "base.warehouse" || m.Areas[0].Items[1].ID != "base.user" || strings.Join(rights, ",") != "read,write.password" {
+		t.Errorf("PICK items: %+v", m.Areas[0].Items)
+	}
+
+	// The chosen role counts, not all roles of the user.
+	c.expect("POST", "/api/session/selection", `{"warehouse":"WH1","role":"ADMIN"}`, http.StatusNoContent)
+	body := c.expect("GET", "/api/menu", "", http.StatusOK, `"role":"ADMIN"`, `"id":"base.config"`, `"write.permissions"`)
+	if strings.Count(body, `"name":"write"`) != 7 {
+		t.Errorf("ADMIN should have write on all 7 Base items: %s", body)
+	}
+
+	// A role taken away from the user, or deleted, grants nothing.
+	for _, change := range []func(){
+		func() { f.user.Roles = []string{"PICK"} },
+		func() { f.user.Roles = []string{"PICK", "ADMIN"}; delete(f.roles, "ADMIN") },
+	} {
+		f.mu.Lock()
+		change()
+		f.mu.Unlock()
+		if body := c.expect("GET", "/api/menu", "", http.StatusOK); strings.Contains(body, `"id":"base"`) {
+			t.Errorf("menu without a valid role shows Base: %s", body)
+		}
+	}
+
+	f.mu.Lock()
+	f.fail = errors.New("down")
+	f.mu.Unlock()
+	c.expect("GET", "/api/menu", "", http.StatusServiceUnavailable, `"unavailable"`)
 }

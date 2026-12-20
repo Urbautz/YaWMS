@@ -10,6 +10,8 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
+
+	"github.com/Urbautz/YaWMS/server/internal/auth"
 )
 
 // UpgradeFunc migrates existing data of one collection. It runs when Dad
@@ -30,6 +32,7 @@ type UpgradeFunc func(ctx context.Context, s *Store, from int) error
 var upgrades = map[string]UpgradeFunc{
 	CollConfig:    upgradeConfig,
 	CollUser:      upgradeUser,
+	CollRole:      upgradeRole,
 	CollCompany:   requireAddress(CollCompany, 2),
 	CollWarehouse: requireAddress(CollWarehouse, 2),
 }
@@ -126,6 +129,41 @@ func upgradeUser(ctx context.Context, s *Store, from int) error {
 		}
 		if _, err := s.UpdateVersioned(ctx, CollUser, lookup(u, "_id"), versionOf(u), set, ActorDad); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// upgradeRole v3: permissions get a format (auth.PermissionPattern). Entries
+// in another format never meant anything (there was no permission model),
+// so they are removed, versioned, with a note in the log of the change.
+func upgradeRole(ctx context.Context, s *Store, from int) error {
+	if from >= 3 {
+		return nil
+	}
+	cur, err := s.db.Collection(CollRole).Find(ctx, bson.D{},
+		options.Find().SetProjection(bson.D{e("permissions", 1), e("version", 1)}))
+	if err != nil {
+		return err
+	}
+	var roles []bson.D
+	if err := cur.All(ctx, &roles); err != nil {
+		return err
+	}
+	for _, r := range roles {
+		perms, _ := lookup(r, "permissions").(bson.A)
+		keep := bson.A{}
+		for _, p := range perms {
+			if str, ok := p.(string); ok && auth.ValidPermission(str) {
+				keep = append(keep, str)
+			}
+		}
+		if len(keep) == len(perms) {
+			continue
+		}
+		if _, err := s.UpdateVersioned(ctx, CollRole, lookup(r, "_id"), versionOf(r),
+			bson.D{e("permissions", keep)}, ActorDad); err != nil {
+			return fmt.Errorf("role %v: %w", lookup(r, "_id"), err)
 		}
 	}
 	return nil

@@ -1,0 +1,231 @@
+/*
+ * Message bar at the bottom of the app pages (messagebar.ts). Colour-coded
+ * by data-kind (ok, error, info, none); data-fresh highlights a new message.
+ * Errors stay highlighted until the next message.
+ */
+
+.msgbar {
+  --msg-color: var(--c-text-faint);
+  --msg-bg: var(--c-surface);
+
+  position: relative;
+  z-index: 15;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  min-height: 28px;
+  padding: var(--sp-1) var(--sp-3) var(--sp-1) var(--sp-5);
+  background: var(--c-surface);
+  border-top: 1px solid var(--c-border);
+  font-size: var(--fs-sm);
+  transition: background 600ms ease, border-color 600ms ease;
+
+  &[data-kind="ok"] {
+    --msg-color: var(--c-accent);
+    --msg-bg: var(--c-accent-soft);
+  }
+
+  &[data-kind="error"] {
+    --msg-color: var(--c-danger);
+    --msg-bg: var(--c-danger-soft);
+  }
+
+  &[data-kind="info"] {
+    --msg-color: var(--c-text-muted);
+    --msg-bg: var(--c-surface-3);
+  }
+
+  /* A new message, and an error until the next one: tinted */
+  &[data-fresh],
+  &[data-kind="error"] {
+    background: linear-gradient(var(--msg-bg), var(--msg-bg)), var(--c-surface);
+    border-top-color: color-mix(in srgb, var(--msg-color) 50%, transparent);
+  }
+}
+
+.msgbar-icon {
+  color: var(--msg-color);
+  font-size: var(--icon-size-sm);
+}
+
+.msgbar-text {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--c-text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+
+  .msgbar[data-kind="none"] & {
+    color: var(--c-text-faint);
+  }
+
+  .msgbar[data-kind="error"] & {
+    color: var(--c-danger);
+  }
+}
+
+.msgbar-time {
+  flex: none;
+  color: var(--c-text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.msgbar-action {
+  flex: none;
+  padding: var(--sp-1) var(--sp-4);
+  background: none;
+  border: 1px solid var(--c-border-strong);
+  border-radius: var(--radius-sm);
+  color: var(--c-text);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--c-surface-2);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--c-accent);
+    outline-offset: 1px;
+  }
+}
+
+.msgbar-button {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sp-2);
+  height: 22px;
+  padding: 0 var(--sp-3);
+  background: none;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--c-text-muted);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+
+  &:hover,
+  &[aria-expanded="true"] {
+    background: var(--c-surface-2);
+    color: var(--c-text);
+  }
+
+  &:disabled {
+    cursor: default;
+    opacity: 0.5;
+  }
+
+  &:disabled:hover {
+    background: none;
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--c-accent);
+    outline-offset: 1px;
+  }
+}
+
+/* History, above the bar on the right */
+
+.msgbar-log {
+  position: absolute;
+  right: var(--sp-3);
+  bottom: calc(100% + var(--sp-2));
+  width: min(440px, calc(100vw - 2 * var(--sp-3)));
+  max-height: min(360px, 60vh);
+  display: flex;
+  flex-direction: column;
+  background: var(--c-surface-3);
+  border: 1px solid var(--c-border-strong);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+.msgbar-log-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--sp-3) var(--sp-5);
+  border-bottom: 1px solid var(--c-border-strong);
+
+  & h2 {
+    margin: 0;
+    font-size: var(--fs-sm);
+    font-weight: 650;
+  }
+}
+
+.msgbar-list {
+  margin: 0;
+  padding: var(--sp-2);
+  overflow-y: auto;
+  list-style: none;
+
+  & li {
+    display: flex;
+    align-items: baseline;
+    gap: var(--sp-4);
+    padding: var(--sp-2) var(--sp-3);
+    border-radius: var(--radius-sm);
+
+    & .icon {
+      align-self: center;
+    }
+
+    & time {
+      flex: none;
+      margin-left: auto;
+      color: var(--c-text-faint);
+      font-variant-numeric: tabular-nums;
+    }
+  }
+
+  & li[data-kind="ok"] .icon {
+    color: var(--c-accent);
+  }
+
+  & li[data-kind="error"] {
+    & .icon,
+    & .msgbar-list-text {
+      color: var(--c-danger);
+    }
+  }
+
+  & li[data-kind="info"] .icon {
+    color: var(--c-text-muted);
+  }
+}
+
+.msgbar-list-text {
+  overflow-wrap: anywhere;
+}
+
+.msgbar-list-empty {
+  color: var(--c-text-faint);
+}
+
+@media (pointer: coarse) {
+  .msgbar {
+    min-height: 36px;
+  }
+
+  .msgbar-button {
+    height: 32px;
+  }
+}
+
+@media (max-width: 480px) {
+  .msgbar-time {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .msgbar {
+    transition: none;
+  }
+}

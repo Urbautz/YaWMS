@@ -1,0 +1,107 @@
+// Package auth holds the access rights model: permissions, the menu points
+// they apply to (menu.go), and the checks.
+//
+// A permission, as stored in base.role permissions, is
+//
+//	"*"                   everything
+//	<resource>:<right>    one right on a resource
+//
+// where <resource> is a menu point ("base.user"), all menu points of an area
+// ("base.*") or all menu points ("*"), and <right> is
+//
+//	read        see the list and the details
+//	history     see the change history
+//	write       create, change and deactivate
+//	<right>.<detail>   a detailed part of a right, e.g. write.password
+//	*           every right
+//
+// Rules:
+//   - A right includes its detailed rights: write grants write.password.
+//   - Any right on a menu point includes read on it: nobody can work with
+//     what they cannot see.
+//
+// Examples: "base.user:write.password" (only set passwords), "base.*:read"
+// (read all of Base), "*:history" (every history), "*" (the ADMIN role).
+package auth
+
+import (
+	"regexp"
+	"strings"
+)
+
+// The standard rights of every menu point.
+const (
+	Read    = "read"
+	History = "history"
+	Write   = "write"
+)
+
+// PermissionPattern is the format of one permission. The schema of
+// base.role (server/schema/collections/base.role.json) uses the same pattern;
+// a test keeps them equal.
+const PermissionPattern = `^(\*|(\*|[a-z][a-zA-Z0-9]{0,39}\.(\*|[a-z][a-zA-Z0-9]{0,39})):(\*|[a-z][a-zA-Z0-9]{0,39}(\.[a-z][a-zA-Z0-9]{0,39}){0,3}))$`
+
+// MaxPermissionLength is the longest permission, in bytes.
+const MaxPermissionLength = 100
+
+var permissionRE = regexp.MustCompile(PermissionPattern)
+
+// ValidPermission reports whether p has the permission format.
+func ValidPermission(p string) bool {
+	return len(p) <= MaxPermissionLength && permissionRE.MatchString(p)
+}
+
+// grant is a parsed permission.
+type grant struct {
+	resource string // "*", "base.*" or "base.user"
+	right    string // "*", "read", "write.password", ...
+}
+
+// Permissions is what a principal may do: the parsed permissions of its role.
+type Permissions struct {
+	grants []grant
+}
+
+// NewPermissions parses permissions; invalid ones are skipped (the schema
+// keeps them out of the database).
+func NewPermissions(perms []string) Permissions {
+	var p Permissions
+	for _, s := range perms {
+		if !ValidPermission(s) {
+			continue
+		}
+		if s == "*" {
+			p.grants = append(p.grants, grant{"*", "*"})
+			continue
+		}
+		res, right, _ := strings.Cut(s, ":")
+		p.grants = append(p.grants, grant{res, right})
+	}
+	return p
+}
+
+// Allows reports whether the permissions grant right on resource (a menu
+// point such as "base.user"). Any right on the resource includes read.
+func (p Permissions) Allows(resource, right string) bool {
+	for _, g := range p.grants {
+		if !g.coversResource(resource) {
+			continue
+		}
+		if right == Read || g.coversRight(right) {
+			return true
+		}
+	}
+	return false
+}
+
+func (g grant) coversResource(resource string) bool {
+	if g.resource == "*" || g.resource == resource {
+		return true
+	}
+	area, ok := strings.CutSuffix(g.resource, ".*")
+	return ok && strings.HasPrefix(resource, area+".")
+}
+
+func (g grant) coversRight(right string) bool {
+	return g.right == "*" || g.right == right || strings.HasPrefix(right, g.right+".")
+}

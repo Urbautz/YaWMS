@@ -1,7 +1,7 @@
 {{/*
   Shared parts of the pages of a logged-in session (password.html,
-  select.html, home.html): "head" and "brand" for the card pages, "app-head"
-  and "menu" for the app pages. These are Go html/templates; the session's Child
+  select.html, home.html): "head" and "brand" for the card pages, "app-head",
+  "menu" and "messagebar" for the app pages. These are Go html/templates; the session's Child
   parses them together (server/internal/child).
 */}}
 
@@ -94,14 +94,35 @@
     </div>
   </div>
 </header>
-<div class="menu-notice message" id="menu-notice" role="status" hidden>
-  <span class="icon" aria-hidden="true" translate="no">info</span>
-  <span class="menu-notice-text" id="menu-notice-text"></span>
-  <button type="button" class="link-button" id="menu-notice-action" hidden></button>
-  <button type="button" class="menu-notice-close" id="menu-notice-close" aria-label="Close">
-    <span class="icon icon-sm" aria-hidden="true" translate="no">close</span>
+{{end}}
+
+{{/*
+  The message bar at the bottom of the app pages: the latest message,
+  colour-coded (ok, error, info), and the history of the messages of this
+  page. Its script is src/components/messagebar.ts.
+*/}}
+{{define "messagebar"}}
+<footer class="msgbar" id="msgbar" data-kind="none">
+  <span class="icon msgbar-icon" id="msgbar-icon" aria-hidden="true" translate="no">radio_button_unchecked</span>
+  <p class="msgbar-text" id="msgbar-text">Ready</p>
+  <time class="msgbar-time" id="msgbar-time"></time>
+  <button type="button" class="msgbar-action" id="msgbar-action" hidden></button>
+  <button type="button" class="msgbar-button" id="msgbar-history" aria-expanded="false" aria-controls="msgbar-log" disabled>
+    <span class="icon icon-sm" aria-hidden="true" translate="no">history</span>
+    <span class="visually-hidden">Message history,</span>
+    <span id="msgbar-count">0</span>
   </button>
-</div>
+  <section class="msgbar-log" id="msgbar-log" aria-label="Message history" hidden>
+    <header class="msgbar-log-head">
+      <h2>Messages</h2>
+      <button type="button" class="link-button" id="msgbar-clear">Clear</button>
+    </header>
+    <ol class="msgbar-list" id="msgbar-list"></ol>
+  </section>
+  <!-- screen reader announcements: errors at once, the rest politely -->
+  <p class="visually-hidden" id="msgbar-status" role="status"></p>
+  <p class="visually-hidden" id="msgbar-alert" role="alert"></p>
+</footer>
 {{end}}
 
 {{define "brand"}}

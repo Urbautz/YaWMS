@@ -1,0 +1,173 @@
+package auth
+
+import (
+	"encoding/json"
+	"os"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestValidPermission(t *testing.T) {
+	for _, p := range []string{
+		"*", "*:read", "*:*", "base.*:read", "base.*:*", "base.user:read", "base.user:write.password",
+		"base.devicetype:history", "inbound.goodsReceipt:write.post", "base.user:write.a.b.c",
+	} {
+		if !ValidPermission(p) {
+			t.Errorf("%q: want valid", p)
+		}
+	}
+	for _, p := range []string{
+		"", "**", "base", "base.user", "base.user:", ":read", "Base.user:read", "base.user:Read",
+		"base:read", "base.user.x:read", "base.*.x:read", "base.user:write.", "base.user:write.*",
+		"base.user:write.a.b.c.d", "inventory.read", "inventory.*", "base.user :read", "base.user:read ",
+		"base.u_ser:read", strings.Repeat("a", 41) + ".b:read",
+	} {
+		if ValidPermission(p) {
+			t.Errorf("%q: want invalid", p)
+		}
+	}
+}
+
+func TestAllows(t *testing.T) {
+	p := NewPermissions([]string{
+		"base.user:write.password", // detailed right only
+		"base.role:history",
+		"base.*:read",
+		"inbound.*:write",
+		"broken", // ignored
+	})
+	for _, c := range []struct {
+		resource, right string
+		want            bool
+	}{
+		{"base.user", Read, true},
+		{"base.user", "write.password", true},
+		{"base.user", Write, false},
+		{"base.user", "write.access", false},
+		{"base.user", History, false},
+		{"base.role", History, true},
+		{"base.role", Read, true},
+		{"base.role", Write, false},
+		{"base.warehouse", Read, true},
+		{"base.warehouse", Write, false},
+		{"inbound.goodsReceipt", Write, true},
+		{"inbound.goodsReceipt", "write.post", true}, // write includes its details
+		{"inbound.goodsReceipt", Read, true},         // any right includes read
+		{"inbound.goodsReceipt", History, false},
+		{"outbound.order", Read, false},
+		{"baseline.x", Read, false}, // "base.*" is not a string prefix match
+	} {
+		if got := p.Allows(c.resource, c.right); got != c.want {
+			t.Errorf("Allows(%s, %s) = %v, want %v", c.resource, c.right, got, c.want)
+		}
+	}
+
+	all := NewPermissions([]string{"*"})
+	readAll := NewPermissions([]string{"*:read"})
+	none := NewPermissions(nil)
+	for _, a := range Menu {
+		for _, it := range a.Items {
+			for _, r := range it.Rights() {
+				if !all.Allows(it.ID, r.Name) {
+					t.Errorf("* does not allow %s:%s", it.ID, r.Name)
+				}
+				if readAll.Allows(it.ID, r.Name) != (r.Name == Read) {
+					t.Errorf("*:read and %s:%s", it.ID, r.Name)
+				}
+				if none.Allows(it.ID, r.Name) {
+					t.Errorf("no permissions allow %s:%s", it.ID, r.Name)
+				}
+			}
+		}
+	}
+}
+
+// TestMenu checks the catalog: unique ids in the right format, every right
+// a valid permission, detailed rights below a standard right.
+func TestMenu(t *testing.T) {
+	seen := map[string]bool{}
+	areaRE := regexp.MustCompile(`^[a-z][a-zA-Z0-9]{0,39}$`)
+	for _, a := range Menu {
+		if !areaRE.MatchString(a.ID) || seen[a.ID] || a.Title == "" || a.Icon == "" {
+			t.Errorf("area %+v: bad or duplicate id, or missing title/icon", a)
+		}
+		seen[a.ID] = true
+		for _, it := range a.Items {
+			if !strings.HasPrefix(it.ID, a.ID+".") || seen[it.ID] || it.Title == "" || it.Icon == "" {
+				t.Errorf("item %s: id must start with %s., be unique, and have title, icon and description", it.ID, a.ID)
+			}
+			seen[it.ID] = true
+			names := map[string]bool{}
+			for _, r := range it.Rights() {
+				if !ValidPermission(it.ID+":"+r.Name) || names[r.Name] || r.Title == "" {
+					t.Errorf("%s: right %q invalid, duplicate or untitled", it.ID, r.Name)
+				}
+				names[r.Name] = true
+			}
+			for _, d := range it.Details {
+				base, _, _ := strings.Cut(d.Name, ".")
+				if !slices.Contains([]string{Read, History, Write}, base) || !strings.Contains(d.Name, ".") {
+					t.Errorf("%s: detailed right %q must be below read, history or write", it.ID, d.Name)
+				}
+			}
+		}
+	}
+	if _, ok := ItemByID("base.user"); !ok {
+		t.Error("ItemByID(base.user) not found")
+	}
+}
+
+func TestMenuFor(t *testing.T) {
+	m := MenuFor(NewPermissions([]string{"base.user:write.password", "base.config:read"}))
+	b, _ := json.Marshal(m)
+	got := string(b)
+	for _, want := range []string{
+		`"id":"base.user"`, `"rights":[{"name":"read","title":"Read"},{"name":"write.password","title":"Set passwords of other users"}]`,
+		`"id":"base.config"`, `{"id":"topology","title":"Topology","icon":"account_tree","items":[],"planned":true}`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("menu lacks %s:\n%s", want, got)
+		}
+	}
+	for _, unwanted := range []string{`"base.role"`, `"base.warehouse"`, `"Details"`, `"write.access"`} {
+		if strings.Contains(got, unwanted) {
+			t.Errorf("menu contains %s:\n%s", unwanted, got)
+		}
+	}
+	// Nothing granted: Base is left out, the planned areas stay.
+	if m := MenuFor(NewPermissions(nil)); len(m) != len(Menu)-1 || m[0].ID != "topology" {
+		t.Errorf("empty permissions: %+v", m)
+	}
+	if m := MenuFor(NewPermissions([]string{"*"})); len(m[0].Items) != len(Menu[0].Items) {
+		t.Errorf("*: %d items, want %d", len(m[0].Items), len(Menu[0].Items))
+	}
+}
+
+// TestSchemaPattern: base.role permissions use PermissionPattern.
+func TestSchemaPattern(t *testing.T) {
+	b, err := os.ReadFile("../../schema/collections/base.role.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var f struct {
+		JSONSchema struct {
+			Properties struct {
+				Permissions struct {
+					Items struct {
+						Pattern   string `json:"pattern"`
+						MaxLength int    `json:"maxLength"`
+					} `json:"items"`
+				} `json:"permissions"`
+			} `json:"properties"`
+		} `json:"jsonSchema"`
+	}
+	if err := json.Unmarshal(b, &f); err != nil {
+		t.Fatal(err)
+	}
+	items := f.JSONSchema.Properties.Permissions.Items
+	if items.Pattern != PermissionPattern || items.MaxLength != MaxPermissionLength {
+		t.Errorf("base.role permissions: pattern %q maxLength %d, want %q %d", items.Pattern, items.MaxLength, PermissionPattern, MaxPermissionLength)
+	}
+}

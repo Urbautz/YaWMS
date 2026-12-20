@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"mime"
 	"net/http"
+	"slices"
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 
+	"github.com/Urbautz/YaWMS/server/internal/auth"
 	"github.com/Urbautz/YaWMS/server/internal/proc"
 	"github.com/Urbautz/YaWMS/server/internal/store"
 )
@@ -33,9 +35,13 @@ import (
 //	GET  /api/session/options    → {"warehouses", "roles", "devices", "selected": {"warehouse", "role", "device"}}
 //	POST /api/session/selection  {"warehouse", "role", "device"} → 204
 //	                             422 {"error": "invalidSelection", "field", "reason"}
+//	GET  /api/menu               → {"role", "areas": [{"id", "title", "icon", "planned",
+//	                             "items": [{"id", "title", "icon", "description", "rights": [{"name", "title"}]}]}]}
+//	                             the main menu as the session's role sees it (auth.MenuFor)
 //
-// Until the password is changed, the selection API answers 409
-// {"error": "passwordChangeRequired"}.
+// Until the password is changed, the selection and menu API answer 409
+// {"error": "passwordChangeRequired"}; the menu also needs a selection (409
+// {"error": "selectionRequired"}).
 
 const (
 	apiTimeout        = 10 * time.Second
@@ -96,6 +102,8 @@ func (h *handler) serveSession(w http.ResponseWriter, r *http.Request) {
 		h.options(w, r)
 	case "/api/session/selection":
 		h.saveSelection(w, r)
+	case "/api/menu":
+		h.menu(w, r)
 	default:
 		http.NotFound(w, r)
 	}
@@ -270,6 +278,50 @@ func (h *handler) saveSelection(w http.ResponseWriter, r *http.Request) {
 	}
 	h.log.Info("selection", "user", st.username, "warehouse", sel.Warehouse.Code, "role", sel.Role.Code, "device", device)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+type menuResponse struct {
+	Role  string          `json:"role"`
+	Areas []auth.UserArea `json:"areas"`
+}
+
+// menu answers the main menu with the rights of the session's role: the
+// role chosen for this session, not all roles of the user. A role that is no
+// longer assigned to the user, or no longer exists, grants nothing.
+func (h *handler) menu(w http.ResponseWriter, r *http.Request) {
+	if !allowMethods(w, r, http.MethodGet) {
+		return
+	}
+	st, db := h.snapshot()
+	switch {
+	case st.mustChangePassword:
+		writeJSONError(w, http.StatusConflict, "passwordChangeRequired")
+		return
+	case st.selection == nil:
+		writeJSONError(w, http.StatusConflict, "selectionRequired")
+		return
+	}
+	role := st.selection.Role.Code
+	ctx, cancel := context.WithTimeout(r.Context(), apiTimeout)
+	defer cancel()
+	u, err := db.User(ctx, st.userID)
+	if err == nil && !u.Active {
+		writeJSONError(w, http.StatusForbidden, "userInactive")
+		return
+	}
+	var perms []string
+	if err == nil && slices.Contains(u.Roles, role) {
+		perms, err = db.RolePermissions(ctx, role)
+		if errors.Is(err, store.ErrNotFound) {
+			perms, err = nil, nil
+		}
+	}
+	if err != nil {
+		h.log.Error("cannot read the permissions", "user", st.username, "role", role, "err", err)
+		writeJSONError(w, http.StatusServiceUnavailable, "unavailable")
+		return
+	}
+	writeJSON(w, http.StatusOK, menuResponse{Role: role, Areas: auth.MenuFor(auth.NewPermissions(perms))})
 }
 
 type userOptions struct {

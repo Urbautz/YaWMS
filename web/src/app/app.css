@@ -1,6 +1,8 @@
 /*
- * The app pages (home.html): the main menu on top, the content below.
- * Uses only the tokens from tokens.css; esbuild inlines the @imports.
+ * The app page (home.html): main menu on top, tab rail and work area in the
+ * middle, message bar at the bottom. The page itself does not scroll; the
+ * work area does. Uses only the tokens from tokens.css; esbuild inlines the
+ * @imports.
  */
 
 @import "../styles/tokens.css";
@@ -9,49 +11,27 @@
 @import "../styles/base.css";
 @import "../components/combobox.css";
 @import "../components/menu.css";
+@import "../components/tabs.css";
+@import "../components/newtab.css";
+@import "../components/messagebar.css";
 
 .app {
-  display: flex;
-  flex-direction: column;
-  min-height: 100%;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
 }
 
-.app-main {
-  flex: 1;
-  padding: var(--sp-7) var(--sp-6);
-
-  &:focus {
-    outline: none;
-  }
+.workspace {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  min-height: 0;
 }
 
-/* Home: welcome */
-
-.welcome {
-  max-width: 520px;
-  margin: 12vh auto 0;
-  text-align: center;
-
-  & h1 {
-    margin: var(--sp-5) 0 var(--sp-3);
-    font-size: var(--fs-lg);
-    font-weight: 650;
-    overflow-wrap: anywhere;
+@media (max-width: 720px) {
+  .workspace {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
   }
-
-  & p {
-    margin: 0;
-    color: var(--c-text-muted);
-  }
-}
-
-.welcome-icon {
-  display: inline-grid;
-  place-items: center;
-  width: 56px;
-  height: 56px;
-  background: var(--c-accent-soft);
-  border-radius: 50%;
-  color: var(--c-accent);
-  font-size: 28px;
 }

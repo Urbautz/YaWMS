@@ -22,6 +22,8 @@ type backend interface {
 	ChangePassword(ctx context.Context, userID bson.ObjectID, current, next, actor string) error
 	SetPasswordChanged(ctx context.Context, sessionID string) error
 	Options(ctx context.Context, u store.User) (store.SelectionOptions, error)
+	// RolePermissions returns store.ErrNotFound for an unknown role.
+	RolePermissions(ctx context.Context, role string) ([]string, error)
 	// SaveSelection records sel in the session and as the user's lastSelection.
 	SaveSelection(ctx context.Context, sessionID string, userID bson.ObjectID, sel store.Selection, actor string) error
 	Close()
@@ -69,6 +71,10 @@ func (b *dbBackend) SetPasswordChanged(ctx context.Context, sessionID string) er
 
 func (b *dbBackend) Options(ctx context.Context, u store.User) (store.SelectionOptions, error) {
 	return store.LoadSelectionOptions(ctx, b.db, u)
+}
+
+func (b *dbBackend) RolePermissions(ctx context.Context, role string) ([]string, error) {
+	return store.RolePermissions(ctx, b.db, role)
 }
 
 func (b *dbBackend) SaveSelection(ctx context.Context, sessionID string, userID bson.ObjectID, sel store.Selection, actor string) error {

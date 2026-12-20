@@ -1,0 +1,320 @@
+/*
+ * The new tab page (newtab.ts) and a function's tab (funcview.ts).
+ * The three sections of the new tab page sit side by side; they wrap by the
+ * width of the work area (container queries), not of the window, since the
+ * tab rail takes part of it.
+ */
+
+.workarea {
+  container: workarea / inline-size;
+}
+
+.newtab {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr) minmax(0, 1.4fr);
+  gap: var(--sp-5);
+  align-items: start;
+  max-width: 1600px;
+}
+
+@container workarea (max-width: 1000px) {
+  .newtab {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .nt-dashboard {
+    grid-column: 1 / -1;
+  }
+}
+
+@container workarea (max-width: 640px) {
+  .newtab {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.nt-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  min-width: 0;
+  padding: var(--sp-5);
+  background: var(--c-surface);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-lg);
+}
+
+.nt-heading {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  margin: 0;
+  font-size: var(--fs-md);
+  font-weight: 650;
+
+  & .icon {
+    color: var(--c-accent);
+  }
+}
+
+/* Filter of the menu */
+
+.nt-filter-field {
+  position: relative;
+
+  & .icon {
+    position: absolute;
+    top: 50%;
+    left: var(--sp-4);
+    color: var(--c-text-faint);
+    transform: translateY(-50%);
+    pointer-events: none;
+  }
+}
+
+.nt-filter {
+  width: 100%;
+  padding-left: calc(var(--sp-4) + var(--icon-size-sm) + var(--sp-3));
+}
+
+.nt-status {
+  margin: 0;
+  color: var(--c-text-muted);
+  font-size: var(--fs-sm);
+}
+
+/* Areas: disclosure buttons, each with its menu points */
+
+.nt-areas,
+.nt-items {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.nt-areas {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+
+.nt-area-head {
+  margin: 0;
+  font-size: inherit;
+  font-weight: inherit;
+}
+
+.nt-area-toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  width: 100%;
+  height: var(--control-h);
+  padding: 0 var(--sp-3);
+  background: none;
+  border: 0;
+  border-radius: var(--radius);
+  color: var(--c-text);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--c-surface-2);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--c-accent);
+    outline-offset: -2px;
+  }
+
+  &[aria-expanded="true"] .nt-chevron {
+    transform: rotate(180deg);
+  }
+}
+
+.nt-area-icon {
+  color: var(--c-accent);
+}
+
+.nt-area-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nt-count {
+  color: var(--c-text-faint);
+  font-size: var(--fs-xs);
+  font-weight: 400;
+}
+
+.nt-chevron {
+  color: var(--c-text-faint);
+  transition: transform var(--transition);
+}
+
+.nt-badge {
+  flex: none;
+  padding: 1px var(--sp-2);
+  border: 1px solid var(--c-border-strong);
+  border-radius: var(--radius-sm);
+  color: var(--c-text-muted);
+  font-size: var(--fs-xs);
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.nt-area-body {
+  padding: var(--sp-1) 0 var(--sp-3) calc(var(--sp-3) + var(--icon-size) / 2);
+}
+
+.nt-empty {
+  margin: 0;
+  padding: var(--sp-2) var(--sp-4);
+  border-left: 1px solid var(--c-border);
+  color: var(--c-text-faint);
+  font-size: var(--fs-sm);
+}
+
+.nt-items {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border-left: 1px solid var(--c-border);
+}
+
+.nt-item {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  width: 100%;
+  min-height: var(--control-h);
+  padding: 0 var(--sp-3) 0 var(--sp-4);
+  background: none;
+  border: 0;
+  border-radius: 0 var(--radius) var(--radius) 0;
+  color: var(--c-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--c-surface-2);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--c-accent);
+    outline-offset: -2px;
+  }
+}
+
+.nt-item-icon {
+  color: var(--c-accent);
+}
+
+.nt-item-title {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Favorites and dashboard: placeholders for now */
+
+.nt-placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-3);
+  min-height: 180px;
+  padding: var(--sp-6) var(--sp-5);
+  border: 1px dashed var(--c-border-strong);
+  border-radius: var(--radius);
+  color: var(--c-text-faint);
+  text-align: center;
+
+  & .icon {
+    font-size: var(--icon-size-lg);
+  }
+
+  & p {
+    max-width: 32ch;
+    margin: 0;
+    font-size: var(--fs-sm);
+  }
+}
+
+.nt-dashboard .nt-placeholder {
+  min-height: 260px;
+}
+
+/* A function's tab */
+
+.fn {
+  max-width: 760px;
+}
+
+.fn-crumbs ol {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  margin: 0 0 var(--sp-6);
+  padding: 0;
+  color: var(--c-text-muted);
+  font-size: var(--fs-sm);
+  list-style: none;
+
+  & li + li::before {
+    content: "›";
+    margin-right: var(--sp-2);
+    color: var(--c-text-faint);
+  }
+
+  & [aria-current] {
+    color: var(--c-text);
+  }
+}
+
+.fn-back {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-left: calc(-1 * var(--sp-2));
+}
+
+.fn-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-5);
+  margin-bottom: var(--sp-6);
+
+  & .empty-icon {
+    flex: none;
+  }
+
+  & h1 {
+    margin: var(--sp-1) 0 var(--sp-2);
+    font-size: var(--fs-lg);
+    font-weight: 650;
+    overflow-wrap: anywhere;
+
+    &:focus {
+      outline: none;
+    }
+  }
+
+  & p {
+    margin: 0;
+    color: var(--c-text-muted);
+  }
+}
+
+.fn-denied .fn-icon {
+  background: var(--c-danger-soft);
+  color: var(--c-danger);
+}
