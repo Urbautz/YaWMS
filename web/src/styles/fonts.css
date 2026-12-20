@@ -1,0 +1,18 @@
+/*
+ * Text font: Chocolate Classical Sans
+ * (https://github.com/MoonlitOwen/ChocolateSans), SIL Open Font License 1.1.
+ * The license text ships next to the font as
+ * /assets/fonts/OFL-ChocolateClassicalSans.txt.
+ *
+ * The file lives in public/assets/fonts/ and is about 12 MB (it covers CJK),
+ * so pages render at once with the system font and swap when it has loaded.
+ * It is the first family in --font-sans (tokens.css).
+ */
+
+@font-face {
+  font-family: "Chocolate Classical Sans";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/assets/fonts/ChocolateClassicalSans-Regular.ttf") format("truetype");
+}

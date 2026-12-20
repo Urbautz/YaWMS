@@ -7,6 +7,7 @@
 <meta name="theme-color" content="#0e1113">
 <title>Sign in · YaWMS</title>
 <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/assets/fonts/material-icons.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/assets/login.css">
 <script type="module" src="/assets/login.js"></script>
 </head>
@@ -37,16 +38,7 @@
           <input id="password" name="password" type="password" required maxlength="1024"
                  autocomplete="current-password" aria-describedby="caps-hint">
           <button type="button" class="reveal" id="reveal" aria-controls="password" aria-pressed="false" aria-label="Show password">
-            <svg class="icon-show" viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.88 0"/>
-              <circle cx="12" cy="12" r="3"/>
-            </svg>
-            <svg class="icon-hide" viewBox="0 0 24 24" aria-hidden="true" hidden>
-              <path d="M10.73 5.08a10.74 10.74 0 0 1 11.2 6.57 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-1.44 2.49"/>
-              <path d="M14.08 14.16a3 3 0 0 1-4.24-4.24"/>
-              <path d="M17.48 17.5a10.75 10.75 0 0 1-15.42-5.15 1 1 0 0 1 0-.7 10.75 10.75 0 0 1 4.45-5.14"/>
-              <path d="m2 2 20 20"/>
-            </svg>
+            <span class="icon" aria-hidden="true" translate="no">visibility</span>
           </button>
         </div>
         <p class="hint" id="caps-hint" hidden>Caps Lock is on.</p>

@@ -1,5 +1,159 @@
 # YaWMS
-Yet Another WMS
+Yet Another WMS: a warehouse management system. One Go binary plus MongoDB; the web front end is built in and served by the binary.
+
+## Getting started
+
+The commands are for Windows PowerShell. On Linux or macOS, use the same commands with `/` instead of `\` and `yawms` instead of `yawms.exe`.
+
+### 1. Install the requirements
+
+| Tool | Version | Needed for | Install (Windows) | Check |
+|------|---------|------------|-------------------|-------|
+| Git | any | getting the source | `winget install Git.Git` | `git --version` |
+| Go | 1.27 or newer | building the server | `winget install GoLang.Go` | `go version` |
+| Node.js with npm | 26 LTS | building the web front end (not needed at runtime) | `winget install OpenJS.NodeJS.LTS` | `node --version`, `npm --version` |
+| MongoDB | 8.0 or newer | the database; must run as a **replica set** (step 3) | `winget install MongoDB.Server` | `Get-Service MongoDB` |
+| mongosh | current | setting up the replica set once | `winget install MongoDB.Shell` | `mongosh --version` |
+
+Open a new terminal after installing, so the tools are on the `PATH`.
+
+### 2. Get the source
+
+```powershell
+git clone https://github.com/Urbautz/YaWMS.git
+cd YaWMS
+```
+
+### 3. Run MongoDB as a replica set
+
+YaWMS uses transactions and change streams, and both work only on a replica set. A single node is enough. Do this once, in an **administrator** PowerShell:
+
+1. Open `C:\Program Files\MongoDB\Server\<version>\bin\mongod.cfg` (Linux: `/etc/mongod.conf`) and add:
+   ```yaml
+   replication:
+     replSetName: rs0
+   ```
+2. Restart MongoDB: `Restart-Service MongoDB` (Linux: `sudo systemctl restart mongod`).
+3. Start the replica set:
+   ```powershell
+   mongosh "mongodb://127.0.0.1:27017/?directConnection=true" --eval "rs.initiate({_id: 'rs0', members: [{_id: 0, host: '127.0.0.1:27017'}]})"
+   ```
+4. Check it: `mongosh "mongodb://127.0.0.1:27017/?replicaSet=rs0" --eval "rs.status().ok"` prints `1`.
+
+Existing databases are kept. To run MongoDB with authentication, see [DEV_SETUP.md](docs/DEV_SETUP.md#optional-enable-authentication-locally).
+
+You don't need to create the database or any collections: YaWMS creates everything on its first start.
+
+### 4. Configure YaWMS (`.env`)
+
+Copy the example file in the repository root:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Then edit `.env`. `.env.example` explains every variable; these are the ones to look at:
+
+| Variable | What to enter | Example |
+|----------|---------------|---------|
+| `YAWMS_MONGO_URI` | **Required.** Connection string of your MongoDB, including `replicaSet=rs0`. With authentication, URL-encode the password (`@` becomes `%40`). | `mongodb://127.0.0.1:27017/?replicaSet=rs0` or `mongodb://yawms:<password>@127.0.0.1:27017/?authSource=admin&replicaSet=rs0` |
+| `YAWMS_MONGO_DB` | Name of the database YaWMS uses (case-sensitive). It is created if it does not exist. | `YaWMS` |
+| `YAWMS_ADMIN_INITIAL_PASSWORD` | Password for the `admin` user, used only when that user is first created. If unset it is `wms`, which is publicly known: **set it before the first start** on anything but a local test machine. | a long random password |
+| `YAWMS_HTTP_ADDR` | Address and port the web server listens on. `127.0.0.1` = this machine only; `:8080` = all network interfaces (e.g. for handhelds). | `127.0.0.1:8080` |
+| `YAWMS_ENV` | `development` or `production`. Production uses JSON logs and refuses the test tooling that can purge the database. | `development` |
+| `YAWMS_LOG_LEVEL` | `debug`, `info`, `warn` or `error`. | `info` |
+
+All other variables have sensible defaults. A minimal `.env` for a local setup:
+
+```ini
+YAWMS_ENV=development
+YAWMS_MONGO_URI=mongodb://127.0.0.1:27017/?replicaSet=rs0
+YAWMS_MONGO_DB=YaWMS
+YAWMS_HTTP_ADDR=127.0.0.1:8080
+```
+
+`.env` is git-ignored: never commit it. Variables set in the real environment override `.env`.
+
+### 5. Build the web front end
+
+The server binary embeds the built web front end, so build it **first**. The server does not compile without it.
+
+```powershell
+cd web
+npm ci            # install the build tools and icons (once, and after package.json changes)
+npm run build     # type check the TypeScript, then bundle everything into web\dist
+cd ..
+```
+
+### 6. Build the server
+
+```powershell
+cd server
+go build -o bin\yawms.exe ./cmd/yawms
+```
+
+Test the database connection and configuration. This changes nothing:
+
+```powershell
+.\bin\yawms.exe dad -check
+```
+
+Its log line `MongoDB server` should show `topology="replica set rs0"`. If it shows `standalone` or cannot connect, check `YAWMS_MONGO_URI` and step 3.
+
+### 7. Start the server
+
+```powershell
+.\bin\yawms.exe dad
+```
+
+On the first start YaWMS creates the database schema and the initial data (including the `admin` user), then starts the web server. Open **http://127.0.0.1:8080** (or the address from `YAWMS_HTTP_ADDR`) in a browser: you see the login page.
+
+> Login itself is not implemented yet: signing in reports "Sign-in is not available on this server yet."
+
+All processes log to this terminal. Leave it open while YaWMS runs.
+
+### 8. Stop the server
+
+Press **Ctrl+C** in the server's terminal, or run this from a second terminal:
+
+```powershell
+.\bin\yawms.exe stop
+```
+
+### After a change
+
+Rebuild what changed, web first, then the server, because the binary contains the web files:
+
+```powershell
+cd web; npm run build; cd ..\server
+go build -o bin\yawms.exe ./cmd/yawms
+.\bin\yawms.exe dad
+```
+
+### Troubleshooting
+
+| Message | Cause and fix |
+|---------|---------------|
+| `pattern dist: no matching files found` (when building the server) | The web front end isn't built yet: do step 5. |
+| `MongoDB runs standalone; YaWMS needs a replica set ...` | MongoDB isn't running as a replica set, or `YAWMS_MONGO_URI` lacks `replicaSet=rs0`: see step 3. |
+| `listen: ... address already in use` / `Only one usage of each socket address` | Another program uses the port: change `YAWMS_HTTP_ADDR`, e.g. to `127.0.0.1:8081`. |
+| `another instance is running` | YaWMS is already running: stop it with `.\bin\yawms.exe stop` first. |
+| `database schema is newer than this YaWMS binary` | A newer YaWMS version has already updated this database. Use that version (or a newer one). An older database is fine: `yawms dad` updates it on start. |
+
+More details, tests and development tools (resetting a test database, integration tests): [docs/DEV_SETUP.md](docs/DEV_SETUP.md).
+
+## License
+
+YaWMS's own code and documentation are released into the public domain under the [Unlicense](LICENSE).
+
+It includes third-party components that keep their own licenses (details in [LICENSE](LICENSE)):
+
+| Component | Used for | License | Copyright |
+|-----------|----------|---------|-----------|
+| [Material Icons](https://github.com/google/material-design-icons), via the npm package [material-icons](https://github.com/marella/material-icons) | Icon font | [Apache License 2.0](LICENSES/Apache-2.0.txt) | Google |
+| [Chocolate Classical Sans](https://github.com/MoonlitOwen/ChocolateSans) | Text font | [SIL Open Font License 1.1](LICENSES/OFL-1.1.txt) | The Chocolate Classical Sans Project Authors |
+
+Both fonts are embedded unmodified in the `yawms` binary, together with their license texts (served at `/assets/fonts/`). If you redistribute YaWMS or a build of it, keep those license texts with it.
 
 ## Documentation
 
@@ -7,16 +161,3 @@ Yet Another WMS
 - [Process Model](docs/PROCESS_MODEL.md): Dad / Mum / Child runtime processes, supervision, job queue
 - [Data Model](docs/DATA_MODEL.md): collections, validation, how Dad maintains the schema
 - [Development Setup](docs/DEV_SETUP.md): prerequisites, `.env`, running the server, local MongoDB replica set
-
-## Quick start
-
-```powershell
-Copy-Item .env.example .env        # then adjust .env
-cd web
-npm ci; npm run build              # build the web front end (embedded into the binary)
-cd ..\server
-go run ./cmd/yawms dad -check      # test the MongoDB connection
-go build -o bin/yawms.exe ./cmd/yawms
-.\bin\yawms.exe dad                # run YaWMS: http://127.0.0.1:8080
-.\bin\yawms.exe stop               # stop it (or Ctrl+C)
-```

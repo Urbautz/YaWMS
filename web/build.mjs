@@ -1,9 +1,10 @@
 // Builds the web front end into dist/, which the yawms binary embeds
 // (web/embed.go):
 //
-//   public/**                  copied as is (HTML, icons)
+//   public/**                  copied as is (HTML, favicon, text font + its OFL license)
 //   src/login/login.ts   ->    dist/assets/login.js   (bundled ES module)
 //   src/login/login.css  ->    dist/assets/login.css  (bundled, @imports inlined)
+//   material-icons (npm) ->    dist/assets/fonts/     (icon font + its Apache-2.0 license)
 //
 // Type checking is separate: npm run build runs tsc --noEmit first.
 //
@@ -12,8 +13,14 @@
 //   node build.mjs --watch   development build, rebuilt on every change in src/
 //                            (public/ is copied once at start)
 
-import { cpSync, rmSync } from "node:fs";
+import { cpSync, mkdirSync, rmSync } from "node:fs";
 import * as esbuild from "esbuild";
+
+// Icon font: only the filled style ("Material Icons") and only WOFF2, which
+// every target browser supports. The license travels with the font, so every
+// build (and the binary that embeds it) carries it.
+const iconFont = "node_modules/material-icons/iconfont/material-icons.woff2";
+const iconLicense = "node_modules/material-icons/LICENSE";
 
 const watch = process.argv.includes("--watch");
 const dev = watch || process.argv.includes("--dev");
@@ -32,11 +39,17 @@ const options = {
   minify: !dev,
   sourcemap: dev ? "linked" : false,
   legalComments: "none",
+  // Absolute URLs in CSS (e.g. the icon font) point at files that are already
+  // in dist/, so esbuild leaves them alone.
+  external: ["/assets/*"],
   logLevel: "info",
 };
 
 rmSync("dist", { recursive: true, force: true });
 cpSync("public", "dist", { recursive: true });
+mkdirSync("dist/assets/fonts", { recursive: true });
+cpSync(iconFont, "dist/assets/fonts/material-icons.woff2");
+cpSync(iconLicense, "dist/assets/fonts/LICENSE-material-icons.txt");
 
 if (watch) {
   const ctx = await esbuild.context(options);

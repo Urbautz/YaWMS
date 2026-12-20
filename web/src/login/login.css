@@ -1,6 +1,8 @@
 /* Login page. Uses only the tokens from tokens.css, which esbuild inlines here. */
 
 @import "../styles/tokens.css";
+@import "../styles/fonts.css";
+@import "../styles/icons.css";
 
 *,
 *::before,
@@ -186,14 +188,8 @@ input:-webkit-autofill {
     outline-offset: -4px;
   }
 
-  & svg {
-    width: 16px;
-    height: 16px;
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 2;
-    stroke-linecap: round;
-    stroke-linejoin: round;
+  & .icon {
+    font-size: var(--icon-size);
   }
 }
 

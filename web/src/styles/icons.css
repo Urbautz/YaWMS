@@ -1,0 +1,51 @@
+/*
+ * Icons: Google's Material Icons font (filled style), from the npm package
+ * material-icons. Apache License 2.0; the license text ships next to the font
+ * as /assets/fonts/LICENSE-material-icons.txt.
+ *
+ * Usage: <span class="icon" aria-hidden="true" translate="no">visibility</span>
+ * The text is the icon's name (a font ligature); in TypeScript use the
+ * MaterialIcon type from "material-icons" for it. Browse the names at
+ * https://marella.github.io/material-icons/demo/
+ *
+ * build.mjs copies the font to dist/assets/fonts/.
+ */
+
+@font-face {
+  font-family: "Material Icons";
+  font-style: normal;
+  font-weight: 400;
+  font-display: block; /* never flash the icon names as text */
+  src: url("/assets/fonts/material-icons.woff2") format("woff2");
+}
+
+.icon {
+  display: inline-block;
+  flex: none;
+  width: 1em;
+  height: 1em;
+  overflow: hidden;
+  font-family: "Material Icons";
+  font-size: var(--icon-size);
+  font-style: normal;
+  font-weight: normal;
+  line-height: 1;
+  letter-spacing: normal;
+  text-transform: none;
+  white-space: nowrap;
+  word-wrap: normal;
+  direction: ltr;
+  user-select: none;
+  font-feature-settings: "liga";
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+.icon-sm {
+  font-size: var(--icon-size-sm);
+}
+
+.icon-lg {
+  font-size: var(--icon-size-lg);
+}

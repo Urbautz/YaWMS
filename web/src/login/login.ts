@@ -11,6 +11,8 @@
 //   429            too many attempts
 //   anything else  service unavailable
 
+import type { MaterialIcon } from "material-icons";
+
 /** All user-visible strings of this page's script, ready for the i18n catalog. */
 const messages = {
   missing: "Enter your username and password.",
@@ -56,8 +58,12 @@ const submit = byId("login-submit", HTMLButtonElement);
 const message = byId("login-message", HTMLElement);
 const reveal = byId("reveal", HTMLButtonElement);
 const capsHint = byId("caps-hint", HTMLElement);
-const iconShow = query(reveal, ".icon-show", SVGElement);
-const iconHide = query(reveal, ".icon-hide", SVGElement);
+const revealIcon = query(reveal, ".icon", HTMLElement);
+
+/** Sets the icon shown by an .icon element (a Material Icons ligature name). */
+function setIcon(el: HTMLElement, name: MaterialIcon): void {
+  el.textContent = name;
+}
 
 let busy = false;
 
@@ -160,8 +166,7 @@ reveal.addEventListener("click", () => {
   password.type = show ? "text" : "password";
   reveal.setAttribute("aria-pressed", String(show));
   reveal.setAttribute("aria-label", show ? messages.hidePassword : messages.showPassword);
-  iconShow.toggleAttribute("hidden", show);
-  iconHide.toggleAttribute("hidden", !show);
+  setIcon(revealIcon, show ? "visibility_off" : "visibility");
   password.focus();
 });
 

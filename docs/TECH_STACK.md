@@ -1,6 +1,8 @@
 # YaWMS – Tech Stack
 
-> Status: **Draft v0.4** · Last updated: 2026-12-19
+> Status: **Draft v0.5** · Last updated: 2026-12-20
+>
+> v0.5: Icons are Google's Material Icons font (npm `material-icons`, Apache-2.0) instead of an SVG sprite. Text font is Chocolate Classical Sans (OFL-1.1). Both are font assets only, with no runtime code; see §9 and the License section of the README.
 >
 > v0.4: Tenancy clarified: one operator with many warehouses, serving many 3PL clients (stock-owning companies). Users are scoped to warehouses and companies.
 >
@@ -133,16 +135,17 @@ Resolvers stay thin: they call into `internal/domain` and keep no business logic
 | Routing | In-house hash/History-API router | |
 | State | Module-level stores with a small observable/event API | No state library. |
 | Styling | Plain CSS with **custom properties** (design tokens) and native CSS nesting | No CSS framework or preprocessor. Light and dark theme via tokens. |
-| Icons | Inline SVG sprite; icons are copied into the repo from an MIT/ISC set (e.g. Lucide) | No icon-font dependency. |
+| Icons | **Material Icons** icon font (filled style) from the npm package `material-icons` (Apache-2.0) | Only `material-icons.woff2` is shipped; the build copies it and its license to `dist/assets/fonts/`. Markup: `<span class="icon" aria-hidden="true" translate="no">name</span>` (`src/styles/icons.css`). In TypeScript, icon names are typed with the package's `MaterialIcon` type, so a misspelled name fails the type check. |
+| Text font | **Chocolate Classical Sans** (OFL-1.1), self-hosted from `public/assets/fonts/`, with the system font stack as fallback | `font-display: swap`: pages render at once with the system font. The file is ~12 MB (it covers CJK); a Latin-only WOFF2 subset would be far smaller if download size matters on handhelds. Only a Regular weight exists, so bold text is synthesized. |
 | i18n | In-house `t(key, params)` with JSON message catalogs; the `Intl` API formats numbers, dates and units | **Ships English only**, but every string is externalized from day one. |
 | Build | **esbuild** (dev dependency) + `tsc --noEmit` for type checking | esbuild is a single binary with no transitive dependencies. Its serve mode provides the dev server. |
 | Lint/format | **Biome** (dev dependency) | One tool instead of ESLint + Prettier and their plugin trees. |
 | Unit tests | **`node:test`** (built into Node.js; runs TS natively through type stripping) | |
-| Runtime deps | **None** | Anything at runtime needs an approved exception (see §9). |
+| Runtime deps | **No runtime code**; font assets only (`material-icons`) | Anything at runtime needs an approved exception (see §9). |
 
 ### 5.1 Design guidelines (information density)
 
-- Base font size **13px**, system font stack, and `font-variant-numeric: tabular-nums` for numbers.
+- Base font size **13px**, Chocolate Classical Sans with the system font stack as fallback, and `font-variant-numeric: tabular-nums` for numbers.
 - Table row height about **26–28px**. Compact form controls (about 28px), with labels inline or above in small caps.
 - An 8-step spacing scale starting at **2px**, so most gaps are 4–8px instead of 16–24px.
 - Persistent left navigation that can collapse to icons, and a dense header with a warehouse selector, global search and a scan input.
@@ -166,7 +169,7 @@ web/
   build.mjs      esbuild script
 ```
 
-**Current state:** only the login page exists: `public/login.html`, `src/login/login.ts`, `src/login/login.css` and the shared `src/styles/tokens.css`. The theme is dark with a light-green accent (`--c-accent`). `build.mjs` bundles them into `web/dist/` (git-ignored), which is the `go:embed` target. `web/` is also a tiny Go module (`web/embed.go`, required by `server/go.mod` through a `replace` directive), because `go:embed` cannot reach outside the server module. The session Child serves `dist/`: the login page at `/` while the session is not logged in, and `dist/assets/` under `/assets/`. Biome is not set up yet.
+**Current state:** only the login page exists: `public/login.html`, `src/login/login.ts`, `src/login/login.css` and the shared `src/styles/` (`tokens.css`, `fonts.css`, `icons.css`). Fonts are in `dist/assets/fonts/`, each with its license text. The theme is dark with a light-green accent (`--c-accent`). `build.mjs` bundles them into `web/dist/` (git-ignored), which is the `go:embed` target. `web/` is also a tiny Go module (`web/embed.go`, required by `server/go.mod` through a `replace` directive), because `go:embed` cannot reach outside the server module. The session Child serves `dist/`: the login page at `/` while the session is not logged in, and `dist/assets/` under `/assets/`. Biome is not set up yet.
 
 ### 5.3 Data grid (`<yawms-grid>`)
 
@@ -271,6 +274,8 @@ A new third-party dependency (Go module or npm package) is accepted only if **al
 | `typescript` | web | dev | Type checking |
 | `esbuild` | web | dev | Bundling, dev server |
 | `@biomejs/biome` | web | dev | Lint and format |
+| `material-icons` (Apache-2.0) | web | runtime (font asset, no code) | Material Icons font, self-hosted; its `MaterialIcon` type checks icon names |
+| Chocolate Classical Sans (OFL-1.1) | web | runtime (font asset, checked in) | Text font; not an npm package, the file lives in `web/public/assets/fonts/` |
 | `golangci-lint` | server | dev tool | Lint |
 
 Transitive dependencies are accepted as part of the dependency that brings them in:

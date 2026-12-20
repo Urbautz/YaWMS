@@ -19,6 +19,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"mime"
 	"net"
 	"net/http"
 	"os"
@@ -227,8 +228,18 @@ func setSecurityHeaders(w http.ResponseWriter) {
 }
 
 // assetPrefix is the URL path under which the front end's files in
-// web/public/assets are served.
+// web/dist/assets are served.
 const assetPrefix = "/assets/"
+
+// Font types are missing from Go's built-in MIME table, and the OS tables
+// it falls back to differ between machines.
+func init() {
+	for ext, typ := range map[string]string{".woff2": "font/woff2", ".ttf": "font/ttf", ".txt": "text/plain; charset=utf-8"} {
+		if err := mime.AddExtensionType(ext, typ); err != nil {
+			panic(err)
+		}
+	}
+}
 
 var (
 	loginPage = mustRead(web.Public, "login.html")

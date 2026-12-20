@@ -85,6 +85,11 @@ func TestControlProtocol(t *testing.T) {
 		{"/assets/login.js", "javascript"},
 		{"/assets/login.css", "text/css"},
 		{"/assets/favicon.svg", "image/svg+xml"},
+		{"/assets/fonts/material-icons.woff2", "font/woff2"},
+		{"/assets/fonts/ChocolateClassicalSans-Regular.ttf", "font/ttf"},
+		// Third-party licenses ship with the fonts they cover.
+		{"/assets/fonts/LICENSE-material-icons.txt", "text/plain"},
+		{"/assets/fonts/OFL-ChocolateClassicalSans.txt", "text/plain"},
 	} {
 		res, _ := getPath(a.path, "s1", "tok")
 		if res.StatusCode != http.StatusOK || !strings.Contains(res.Header.Get("Content-Type"), a.ctype) {

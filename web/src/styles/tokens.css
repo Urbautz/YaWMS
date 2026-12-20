@@ -33,7 +33,7 @@
   --c-warning: #f2c46d;
 
   /* Type: 13px base for information density */
-  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-sans: "Chocolate Classical Sans", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-mono: ui-monospace, "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
   --fs-xs: 11px;
   --fs-sm: 12px;
@@ -51,6 +51,11 @@
   --sp-6: 16px;
   --sp-7: 24px;
   --sp-8: 32px;
+
+  /* Icons (Material Icons font, see icons.css) */
+  --icon-size-sm: 16px;
+  --icon-size: 18px;
+  --icon-size-lg: 24px;
 
   /* Controls */
   --control-h: 30px;
