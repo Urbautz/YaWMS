@@ -3,7 +3,8 @@
 //
 //   public/**                  copied as is (HTML, favicon, text font + its OFL license)
 //   src/login/login.ts   ->    dist/assets/login.js   (bundled ES module)
-//   src/login/login.css  ->    dist/assets/login.css  (bundled, @imports inlined)
+//   src/login/login.css  ->    dist/assets/login.css  (bundled, @imports inlined; also used by home.html)
+//   src/home/home.ts     ->    dist/assets/home.js
 //   material-icons (npm) ->    dist/assets/fonts/     (icon font + its Apache-2.0 license)
 //
 // Type checking is separate: npm run build runs tsc --noEmit first.
@@ -30,6 +31,7 @@ const options = {
   entryPoints: [
     { in: "src/login/login.ts", out: "assets/login" },
     { in: "src/login/login.css", out: "assets/login" },
+    { in: "src/home/home.ts", out: "assets/home" },
   ],
   outdir: "dist",
   bundle: true,

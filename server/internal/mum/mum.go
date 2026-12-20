@@ -12,7 +12,9 @@
 // Shutdown (stop requested, or Ctrl+C): stop accepting requests, drain open
 // requests, stop the Children, release the lease.
 //
-// Still to come: login, sessions in MongoDB, API keys, the warm pool of
+// Login and logout: login.go.
+//
+// Still to come: sessions in MongoDB, API keys, the warm pool of
 // spare Children, /readyz and /metrics.
 package mum
 
@@ -121,6 +123,9 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger, opts Options
 		return fmt.Errorf("listen: %w", err)
 	}
 	f := newFront(opts.Executable, sc.MaxChildren.Mum, log)
+	f.findUser = func(ctx context.Context, username string) (store.LoginUser, error) {
+		return store.FindLoginUser(ctx, db, username)
+	}
 	srv := &http.Server{
 		Handler:           f,
 		ReadHeaderTimeout: 10 * time.Second,

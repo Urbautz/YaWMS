@@ -4,21 +4,22 @@
 // page: the session is then logged in, so its Child serves the app instead
 // of this page.
 //
-// Expected answers from /login:
+// Answers from /login (Mum, server/internal/mum/login.go):
 //   2xx            logged in
-//   400, 401, 403  wrong username or password
-//   404, 405, 501  login is not available on this server (yet)
+//   400, 401       wrong username or password
+//   404, 405, 501  login is not available on this server
 //   429            too many attempts
 //   anything else  service unavailable
 
 import type { MaterialIcon } from "material-icons";
+import { byId, query } from "../core/dom.ts";
 
 /** All user-visible strings of this page's script, ready for the i18n catalog. */
 const messages = {
   missing: "Enter your username and password.",
   invalid: "Wrong username or password.",
   tooMany: "Too many attempts. Please wait a moment and try again.",
-  notAvailable: "Sign-in is not available on this server yet.",
+  notAvailable: "Sign-in is not available on this server.",
   unavailable: "The service is temporarily unavailable. Please try again.",
   network: "Cannot reach the server. Check your connection and try again.",
   showPassword: "Show password",
@@ -31,24 +32,6 @@ type ErrorKey = Exclude<keyof typeof messages, "showPassword" | "hidePassword">;
 interface LoginRequest {
   username: string;
   password: string;
-}
-
-/** Returns the element with the given id, checking that it exists and has the expected type. */
-function byId<T extends Element>(id: string, type: abstract new () => T): T {
-  const el = document.getElementById(id);
-  if (!(el instanceof type)) {
-    throw new Error(`login page: #${id} is missing or not a ${type.name}`);
-  }
-  return el;
-}
-
-/** Returns the first descendant of root matching selector, which must exist. */
-function query<T extends Element>(root: ParentNode, selector: string, type: abstract new () => T): T {
-  const el = root.querySelector(selector);
-  if (!(el instanceof type)) {
-    throw new Error(`login page: ${selector} is missing or not a ${type.name}`);
-  }
-  return el;
 }
 
 const form = byId("login-form", HTMLFormElement);
@@ -119,7 +102,6 @@ function errorFor(status: number): ErrorKey {
   switch (status) {
     case 400:
     case 401:
-    case 403:
       return "invalid";
     case 404:
     case 405:

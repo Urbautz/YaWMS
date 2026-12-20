@@ -127,6 +127,64 @@ func TestControlProtocol(t *testing.T) {
 	}
 }
 
+// TestLoggedInSession: a Child bound with a user serves the "logged in as"
+// page instead of the login page.
+func TestLoggedInSession(t *testing.T) {
+	dir, err := os.MkdirTemp("", "yw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	go func() {
+		_ = Run(context.Background(), &config.Config{RuntimeDir: dir}, slog.New(slog.DiscardHandler), "t3", inR, outW)
+		outW.Close()
+	}()
+	t.Cleanup(func() { inW.Close() }) // EOF stops the Child
+	out := bufio.NewScanner(outR)
+	enc := json.NewEncoder(inW)
+	ready := read(t, out)
+
+	// A user without an id is refused, and the Child stays unbound.
+	if err := enc.Encode(proc.Message{Type: proc.MsgBind, Kind: proc.KindSession, PrincipalID: "s1", Token: "tok", Username: "anna"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := enc.Encode(proc.Message{Type: proc.MsgBind, Kind: proc.KindSession, PrincipalID: "s1", Token: "tok",
+		UserID: "u1", Username: "anna", DisplayName: "Anna <Admin>"}); err != nil {
+		t.Fatal(err)
+	}
+	if m := read(t, out); m.Type != proc.MsgBound {
+		t.Fatalf("after bind: %+v, want bound", m)
+	}
+
+	client := &http.Client{Transport: &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", ready.Socket)
+		},
+	}}
+	req, _ := http.NewRequest(http.MethodGet, "http://child/", nil)
+	req.Header.Set(proc.HeaderPrincipal, "s1")
+	req.Header.Set(proc.HeaderToken, "tok")
+	res, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	b, _ := io.ReadAll(res.Body)
+	body := string(b)
+	if res.StatusCode != http.StatusOK || !strings.Contains(body, "Logged in as") {
+		t.Fatalf("status %d, body %q", res.StatusCode, body)
+	}
+	if !strings.Contains(body, "Anna &lt;Admin&gt;") || !strings.Contains(body, ">anna<") {
+		t.Errorf("user not shown (escaped): %q", body)
+	}
+	if strings.Contains(body, `id="login-form"`) {
+		t.Error("logged-in session got the login page")
+	}
+}
+
 // TestParentGone: EOF on the control channel stops the Child at once.
 func TestParentGone(t *testing.T) {
 	dir, err := os.MkdirTemp("", "yw")

@@ -28,6 +28,12 @@ type Message struct {
 	PrincipalID string `json:"principalId,omitempty"` // bind, bound
 	Token       string `json:"token,omitempty"`       // bind; secret, never log it
 	GraceMs     int64  `json:"graceMs,omitempty"`     // shutdown
+
+	// bind of a logged-in session: the user. All empty for a session that
+	// is not logged in, whose Child serves only the login page.
+	UserID      string `json:"userId,omitempty"`
+	Username    string `json:"username,omitempty"`
+	DisplayName string `json:"displayName,omitempty"`
 }
 
 // Headers Mum adds to every request it forwards to a Child (§8.2). Mum

@@ -108,7 +108,7 @@ Its log line `MongoDB server` should show `topology="replica set rs0"`. If it sh
 
 On the first start YaWMS creates the database schema and the initial data (including the `admin` user), then starts the web server. Open **http://127.0.0.1:8080** (or the address from `YAWMS_HTTP_ADDR`) in a browser: you see the login page.
 
-> Login itself is not implemented yet: signing in reports "Sign-in is not available on this server yet."
+Sign in as **`admin`** with the password from `YAWMS_ADMIN_INITIAL_PASSWORD` (or `wms` if you didn't set one before the first start). For now the page after login only shows who is logged in, with a **Sign out** button. After 5 wrong passwords for a username (or 20 from one address), login is refused for 15 minutes.
 
 All processes log to this terminal. Leave it open while YaWMS runs.
 

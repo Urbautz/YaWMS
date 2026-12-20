@@ -2,10 +2,11 @@
 // serves HTTP on a Unix domain socket for exactly one principal, which its
 // parent binds it to over the control channel (stdin/stdout, §8.1).
 //
-// A session Child serves the web front end (module web). While its session
-// has no logged-in user it answers "/" with the login page. Login itself is
-// not implemented yet, so for now that is always the case.
-// Still to come: login, GraphQL, loading the principal from MongoDB, job Children.
+// A session Child serves the web front end (module web). The bind message
+// says whether its session is logged in: if not, "/" is the login page (Mum
+// handles the login itself, then binds a new Child for the user); if so, "/"
+// is the app, for now a page that shows who is logged in.
+// Still to come: GraphQL, loading the user from MongoDB, job Children.
 package child
 
 import (
@@ -50,7 +51,7 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger, id string, i
 	}
 	defer os.Remove(socket)
 
-	h := &handler{id: id, pid: os.Getpid(), log: log}
+	h := &handler{id: id, log: log}
 	srv := &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second, ErrorLog: slog.NewLogLogger(log.Handler(), slog.LevelWarn)}
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- srv.Serve(ln) }()
@@ -83,7 +84,7 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger, id string, i
 					log.Error("bind refused", "err", err)
 					continue
 				}
-				log.Info("Child bound", "kind", m.Kind, "principal", m.PrincipalID)
+				log.Info("Child bound", "kind", m.Kind, "principal", m.PrincipalID, "user", m.Username)
 				if err := enc.Encode(proc.Message{Type: proc.MsgBound, PrincipalID: m.PrincipalID}); err != nil {
 					_ = srv.Close()
 					return fmt.Errorf("control channel: %w", err)
@@ -132,16 +133,22 @@ func shutdown(srv *http.Server, grace time.Duration, log *slog.Logger) error {
 // handler serves the requests of the bound principal and rejects all others.
 type handler struct {
 	id  string
-	pid int
 	log *slog.Logger
 
 	mu        sync.RWMutex
 	kind      string
 	principal string
 	token     string
-	user      string // the session's logged-in user; empty until login exists
+	user      sessionUser // zero if the session is not logged in
 
 	requests atomic.Int64
+}
+
+// sessionUser is the logged-in user of a session Child, from the bind message.
+type sessionUser struct {
+	ID          string
+	Username    string
+	DisplayName string
 }
 
 func (h *handler) bind(m proc.Message) error {
@@ -156,7 +163,11 @@ func (h *handler) bind(m proc.Message) error {
 	if h.principal != "" {
 		return fmt.Errorf("already bound to %s", h.principal)
 	}
+	if (m.UserID == "") != (m.Username == "") {
+		return errors.New("bind with an incomplete user")
+	}
 	h.kind, h.principal, h.token = m.Kind, m.PrincipalID, m.Token
+	h.user = sessionUser{ID: m.UserID, Username: m.Username, DisplayName: m.DisplayName}
 	return nil
 }
 
@@ -205,14 +216,14 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	if user == "" {
+	if user.Username == "" {
 		w.Header().Set("Content-Length", strconv.Itoa(len(loginPage)))
 		_, _ = w.Write(loginPage)
 		return
 	}
-	_ = helloPage.Execute(w, map[string]any{
-		"ChildID": h.id, "PID": h.pid, "Session": principal, "User": user, "N": n,
-	})
+	if err := homePage.Execute(w, user); err != nil {
+		h.log.Error("home page", "err", err)
+	}
 }
 
 // setSecurityHeaders sets the headers every response of the web front end
@@ -243,7 +254,10 @@ func init() {
 
 var (
 	loginPage = mustRead(web.Public, "login.html")
-	assets    = http.StripPrefix(strings.TrimSuffix(assetPrefix, "/"), http.FileServerFS(mustSub(web.Public, "assets")))
+	// homePage is the page of a logged-in session, for now only "logged in as".
+	// It is an html/template filled with the sessionUser.
+	homePage = template.Must(template.ParseFS(web.Public, "home.html"))
+	assets   = http.StripPrefix(strings.TrimSuffix(assetPrefix, "/"), http.FileServerFS(mustSub(web.Public, "assets")))
 )
 
 func mustRead(fsys fs.FS, name string) []byte {
@@ -261,15 +275,3 @@ func mustSub(fsys fs.FS, dir string) fs.FS {
 	}
 	return sub
 }
-
-// helloPage stands in for the app until there is one: the page a logged-in session gets.
-var helloPage = template.Must(template.New("hello").Parse(`<!DOCTYPE html>
-<html lang="en">
-<head><meta charset="utf-8"><title>YaWMS</title></head>
-<body>
-<h1>Hello, {{.User}}!</h1>
-<p>Served by Child <code>{{.ChildID}}</code> (pid {{.PID}}) for session <code>{{.Session}}</code>.</p>
-<p>Request {{.N}} served by this Child.</p>
-</body>
-</html>
-`))

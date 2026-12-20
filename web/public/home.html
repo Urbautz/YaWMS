@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<!--
+  Page of a logged-in session; for now it only shows who is logged in.
+  This is a Go html/template: the session's Child fills it with the user
+  (.Username, .DisplayName) and escapes the values.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0e1113">
+<title>YaWMS</title>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/assets/fonts/material-icons.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/assets/login.css">
+<script type="module" src="/assets/home.js"></script>
+</head>
+<body>
+<main class="login">
+  <section class="login-card" aria-labelledby="home-title">
+    <header class="login-brand">
+      <svg class="login-logo" viewBox="0 0 32 32" aria-hidden="true">
+        <rect x="1" y="1" width="30" height="30" rx="7"/>
+        <path d="M8 22h16M8 16h16M8 10h16M11 7v18M21 7v18"/>
+      </svg>
+      <div>
+        <h1 id="home-title">YaWMS</h1>
+        <p>Warehouse Management</p>
+      </div>
+    </header>
+
+    <div class="signed-in">
+      <span class="icon icon-lg" aria-hidden="true" translate="no">account_circle</span>
+      <div>
+        <p class="signed-in-label">Logged in as</p>
+        <p class="signed-in-name">{{if .DisplayName}}{{.DisplayName}}{{else}}{{.Username}}{{end}}</p>
+        {{- if .DisplayName}}
+        <p class="signed-in-user">{{.Username}}</p>
+        {{- end}}
+      </div>
+    </div>
+
+    <p class="message" id="home-message" role="alert" hidden></p>
+
+    <button type="button" class="primary" id="logout">
+      <span class="icon" aria-hidden="true" translate="no">logout</span>
+      Sign out
+    </button>
+  </section>
+  <p class="login-foot">YaWMS · Yet Another WMS</p>
+</main>
+</body>
+</html>

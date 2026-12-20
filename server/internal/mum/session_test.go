@@ -12,7 +12,8 @@ import (
 
 func TestSessionLookupAndExpiry(t *testing.T) {
 	f := newFront("unused", 10, slog.New(slog.DiscardHandler))
-	s, token := f.newSession()
+	s := f.newSession(nil)
+	token := s.token
 
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	if f.lookup(req) != nil {
@@ -46,7 +47,7 @@ func TestSessionLookupAndExpiry(t *testing.T) {
 func TestChildLimit(t *testing.T) {
 	f := newFront("unused", 1, slog.New(slog.DiscardHandler))
 	f.starting = 1 // one Child is being started
-	s, _ := f.newSession()
+	s := f.newSession(nil)
 	if _, err := f.childOf(context.Background(), s); !errors.Is(err, errChildLimit) {
 		t.Fatalf("err = %v, want errChildLimit", err)
 	}

@@ -37,15 +37,18 @@ type child struct {
 	log       *slog.Logger
 }
 
-// startChild starts a Child, waits until it serves, and binds it to principal.
-// onExit runs once the process has exited, also if startChild fails.
-func startChild(ctx context.Context, exe, kind, principal string, log *slog.Logger, onExit func(*child)) (*child, error) {
+// startChild starts a Child, waits until it serves, and binds it with bind
+// (Kind, PrincipalID and, for a logged-in session, the user; startChild sets
+// Type and Token). onExit runs once the process has exited, also if
+// startChild fails.
+func startChild(ctx context.Context, exe string, bind proc.Message, log *slog.Logger, onExit func(*child)) (*child, error) {
 	c := &child{
 		id:        proc.NewID(6),
-		principal: principal,
+		principal: bind.PrincipalID,
 		token:     proc.NewID(32),
 		done:      make(chan struct{}),
 	}
+	bind.Type, bind.Token = proc.MsgBind, c.token
 	c.log = log.With("child", c.id)
 	c.cmd = exec.Command(exe, "child", "-id", c.id)
 	c.cmd.Stderr = os.Stderr // the Child's log, tagged with role=child and its id
@@ -107,7 +110,7 @@ func startChild(ctx context.Context, exe, kind, principal string, log *slog.Logg
 		return nil, err
 	}
 	c.socket = ready.Socket
-	if err := c.send(proc.Message{Type: proc.MsgBind, Kind: kind, PrincipalID: principal, Token: c.token}); err != nil {
+	if err := c.send(bind); err != nil {
 		c.kill()
 		return nil, err
 	}
@@ -115,7 +118,8 @@ func startChild(ctx context.Context, exe, kind, principal string, log *slog.Logg
 		c.kill()
 		return nil, err
 	}
-	c.log.Info("Child started", "childPid", c.cmd.Process.Pid, "kind", kind, "principal", principal)
+	c.log.Info("Child started", "childPid", c.cmd.Process.Pid, "kind", bind.Kind,
+		"principal", bind.PrincipalID, "user", bind.Username)
 	return c, nil
 }
 

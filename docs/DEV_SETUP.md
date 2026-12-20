@@ -45,7 +45,14 @@ Exit codes: `0` ok · `1` runtime error (e.g. MongoDB unreachable, or the databa
 
 ### Running the whole system
 
-`yawms dad` starts **Mum**, which serves HTTP on `YAWMS_HTTP_ADDR` (default `http://127.0.0.1:8080`). Every browser session gets its own **Child** process. The Child serves the web front end from `web/dist` (embedded into the binary): while the session is not logged in, that is the login page. Login itself is not implemented yet, so signing in reports "Sign-in is not available on this server yet." A private window or `curl` without cookies gets a new session and a new Child.
+`yawms dad` starts **Mum**, which serves HTTP on `YAWMS_HTTP_ADDR` (default `http://127.0.0.1:8080`). Every browser session gets its own **Child** process. The Child serves the web front end from `web/dist` (embedded into the binary): while the session is not logged in, that is the login page. Sign in as `admin` (password: `YAWMS_ADMIN_INITIAL_PASSWORD`, default `wms`); the page after login shows who is logged in, with a Sign out button. A private window or `curl` without cookies gets a new session and a new Child.
+
+Login from the command line (the cookie jar keeps the session):
+
+```powershell
+curl.exe -c jar.txt -b jar.txt -H "Content-Type: application/json" -d '{\"username\":\"admin\",\"password\":\"wms\"}' http://127.0.0.1:8080/login
+curl.exe -b jar.txt http://127.0.0.1:8080/
+```
 
 ### Web front end
 

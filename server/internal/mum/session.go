@@ -10,18 +10,30 @@ import (
 	"time"
 
 	"github.com/Urbautz/YaWMS/server/internal/proc"
+	"github.com/Urbautz/YaWMS/server/internal/store"
 )
 
 // SessionCookie is the name of the cookie that carries the session token.
 const SessionCookie = "yawms_session"
 
-// session is one browser session. There is no login yet: every client
-// without a valid session cookie gets a new session.
+// user is the logged-in user of a session.
+type user struct {
+	id          string
+	username    string
+	displayName string
+}
+
+// session is one browser session. Every client without a valid session
+// cookie gets a new, anonymous session (user nil), whose Child serves the
+// login page. A login replaces it with a new session for the user, with a
+// new token (login.go).
 //
-// Sessions live in Mum's memory for now, so a Mum restart starts new ones.
-// They move to MongoDB together with login (docs/PROCESS_MODEL.md §4).
+// Sessions live in Mum's memory for now, so a Mum restart logs everybody out.
+// They move to MongoDB later (docs/PROCESS_MODEL.md §4).
 type session struct {
 	id       string // public id: in logs and in the Child binding; not secret
+	token    string // the cookie value; secret, never log it
+	user     *user  // nil until logged in; never changes
 	lastSeen atomic.Int64
 
 	mu      sync.Mutex // serializes starting the session's Child
@@ -31,13 +43,18 @@ type session struct {
 
 func (s *session) touch() { s.lastSeen.Store(time.Now().UnixNano()) }
 
-// front is Mum's HTTP front door: it maps each request's session to the
-// session's Child and forwards the request to it.
+// front is Mum's HTTP front door: it handles login and logout, and maps each
+// other request's session to the session's Child and forwards the request to it.
 type front struct {
 	exe         string
 	maxChildren int
 	log         *slog.Logger
 	stopping    atomic.Bool
+
+	// findUser reads a user for login (store.FindLoginUser in production).
+	findUser func(ctx context.Context, username string) (store.LoginUser, error)
+	attempts *limiter      // failed logins per username and per client
+	hashing  chan struct{} // slots for concurrent password checks
 
 	mu       sync.Mutex
 	sessions map[string]*session // by token (the cookie value, secret)
@@ -50,8 +67,13 @@ func newFront(exe string, maxChildren int, log *slog.Logger) *front {
 		exe:         exe,
 		maxChildren: maxChildren,
 		log:         log,
-		sessions:    map[string]*session{},
-		children:    map[*child]struct{}{},
+		findUser: func(context.Context, string) (store.LoginUser, error) {
+			return store.LoginUser{}, errors.New("no user store")
+		},
+		attempts: newLimiter(),
+		hashing:  make(chan struct{}, maxConcurrentHashes),
+		sessions: map[string]*session{},
+		children: map[*child]struct{}{},
 	}
 }
 
@@ -70,19 +92,19 @@ func (f *front) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "The service is shutting down.", http.StatusServiceUnavailable)
 		return
 	}
+	switch r.URL.Path {
+	case "/login":
+		f.login(w, r)
+		return
+	case "/logout":
+		f.logout(w, r)
+		return
+	}
 
 	s := f.lookup(r)
 	if s == nil {
-		var token string
-		s, token = f.newSession()
-		http.SetCookie(w, &http.Cookie{
-			Name:     SessionCookie,
-			Value:    token,
-			Path:     "/",
-			HttpOnly: true,
-			Secure:   r.TLS != nil,
-			SameSite: http.SameSiteLaxMode,
-		})
+		s = f.newSession(nil)
+		setSessionCookie(w, r, s.token)
 		f.log.Info("new session", "session", s.id, "remote", r.RemoteAddr)
 	}
 	s.touch()
@@ -90,10 +112,10 @@ func (f *front) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	c, err := f.childOf(r.Context(), s)
 	if err != nil {
 		if errors.Is(err, errSessionExpired) {
-			// It expired while this request was on its way; the next request starts a new session.
-			http.SetCookie(w, &http.Cookie{Name: SessionCookie, Path: "/", MaxAge: -1})
+			// It ended while this request was on its way; the next request starts a new session.
+			clearSessionCookie(w)
 			w.Header().Set("Retry-After", "1")
-			http.Error(w, "Your session has expired. Please reload the page.", http.StatusServiceUnavailable)
+			http.Error(w, "Your session has ended. Please reload the page.", http.StatusServiceUnavailable)
 			return
 		}
 		if errors.Is(err, errChildLimit) {
@@ -112,6 +134,21 @@ func (f *front) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	c.proxy.ServeHTTP(w, r)
 }
 
+func setSessionCookie(w http.ResponseWriter, r *http.Request, token string) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     SessionCookie,
+		Value:    token,
+		Path:     "/",
+		HttpOnly: true,
+		Secure:   r.TLS != nil,
+		SameSite: http.SameSiteLaxMode,
+	})
+}
+
+func clearSessionCookie(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{Name: SessionCookie, Path: "/", MaxAge: -1})
+}
+
 // lookup returns the request's session, or nil if it has no valid session cookie.
 func (f *front) lookup(r *http.Request) *session {
 	ck, err := r.Cookie(SessionCookie)
@@ -123,14 +160,33 @@ func (f *front) lookup(r *http.Request) *session {
 	return f.sessions[ck.Value]
 }
 
-func (f *front) newSession() (*session, string) {
-	token := proc.NewID(32)
-	s := &session{id: proc.NewID(6)}
+// newSession creates a session for u, or an anonymous one if u is nil.
+func (f *front) newSession(u *user) *session {
+	s := &session{id: proc.NewID(6), token: proc.NewID(32), user: u}
 	s.touch()
 	f.mu.Lock()
-	f.sessions[token] = s
+	f.sessions[s.token] = s
 	f.mu.Unlock()
-	return s, token
+	return s
+}
+
+// endSession removes s and stops its Child in the background. Requests
+// that already hold s get errSessionExpired instead of a new Child.
+func (f *front) endSession(s *session, grace time.Duration) {
+	f.mu.Lock()
+	if f.sessions[s.token] == s {
+		delete(f.sessions, s.token)
+	}
+	f.mu.Unlock()
+	go func() {
+		s.mu.Lock()
+		c := s.child
+		s.child, s.expired = nil, true
+		s.mu.Unlock()
+		if c != nil {
+			c.shutdown(grace)
+		}
+	}()
 }
 
 // childOf returns the session's Child, starting one if it has none or if
@@ -157,7 +213,11 @@ func (f *front) childOf(ctx context.Context, s *session) (*child, error) {
 	f.starting++
 	f.mu.Unlock()
 
-	c, err := startChild(ctx, f.exe, proc.KindSession, s.id, f.log, f.removeChild)
+	bind := proc.Message{Kind: proc.KindSession, PrincipalID: s.id}
+	if s.user != nil {
+		bind.UserID, bind.Username, bind.DisplayName = s.user.id, s.user.username, s.user.displayName
+	}
+	c, err := startChild(ctx, f.exe, bind, f.log, f.removeChild)
 
 	f.mu.Lock()
 	f.starting--
@@ -181,31 +241,33 @@ func (f *front) removeChild(c *child) {
 	f.mu.Unlock()
 }
 
-// expireIdle ends sessions without a request for longer than idle, and stops their Children.
+// expireIdle ends sessions without a request for longer than idle, and stops
+// their Children. It also forgets old failed login attempts.
 func (f *front) expireIdle(idle time.Duration, grace time.Duration) {
+	f.attempts.prune()
+
 	cutoff := time.Now().Add(-idle).UnixNano()
 	var expired []*session
 	f.mu.Lock()
-	for token, s := range f.sessions {
+	for _, s := range f.sessions {
 		if s.lastSeen.Load() < cutoff {
-			delete(f.sessions, token)
 			expired = append(expired, s)
 		}
 	}
 	f.mu.Unlock()
 
 	for _, s := range expired {
-		f.log.Info("session expired", "session", s.id, "idleTimeout", idle)
-		go func() {
-			s.mu.Lock()
-			c := s.child
-			s.child, s.expired = nil, true
-			s.mu.Unlock()
-			if c != nil {
-				c.shutdown(grace)
-			}
-		}()
+		f.log.Info("session expired", "session", s.id, "user", s.username(), "idleTimeout", idle)
+		f.endSession(s, grace)
 	}
+}
+
+// username returns the session's username, or "" if it is not logged in (for logs).
+func (s *session) username() string {
+	if s.user == nil {
+		return ""
+	}
+	return s.user.username
 }
 
 // stopChildren shuts all Children down in parallel and waits until they have exited.

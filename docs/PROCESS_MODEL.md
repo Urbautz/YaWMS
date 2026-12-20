@@ -53,7 +53,7 @@ The cost is more memory and more database connections than a single process woul
 
 At startup the Launcher starts **Dad**. Dad finds no Mum and starts one. From then on the two keep each other alive.
 
-**Implemented so far:** Dad ⇄ Mum supervision with heartbeats and leases (§6), `yawms stop`, and Mum's HTTP front door with one session Child per browser session, reached through the reverse proxy. There is no login yet: every client without a session cookie gets a new session, and the Child answers with the login page (from `web/public`, embedded), whose `POST /login` is not served yet. Not yet implemented: the Launcher (`yawms start`), login and API keys, sessions in MongoDB, the warm pool, job Children, `/readyz`, `/metrics`.
+**Implemented so far:** Dad ⇄ Mum supervision with heartbeats and leases (§6), `yawms stop`, and Mum's HTTP front door with one session Child per browser session, reached through the reverse proxy. Login with local accounts (password, argon2id) and logout (§4). Not yet implemented: the Launcher (`yawms start`), OIDC and API keys, sessions in MongoDB, the warm pool, job Children, `/readyz`, `/metrics`.
 
 ---
 
@@ -91,7 +91,16 @@ Dad does **not** serve HTTP or run business logic itself.
 5. **Request forwarding.** Every authenticated `/graphql` request (HTTP and WebSocket) is reverse-proxied to the principal's Child using stdlib `httputil.ReverseProxy`. If the Child has died, Mum binds a new one and the request is retried once if it is safe to retry (§8.3).
 6. **Warm pool.** Mum keeps `YAWMS_WARM_CHILDREN` (default 2) unbound Children started and sleeping, ready to be bound.
 
-**Current state** (`server/internal/mum`): Mum listens on `YAWMS_HTTP_ADDR` and serves `/healthz` itself. For any other request it looks up the session by the `yawms_session` cookie (HttpOnly, SameSite=Lax). An unknown or missing cookie creates a new session. Mum starts a Child for the session on its first request, or again if the Child has died, then forwards the request to that Child. Sessions are held in Mum's memory until login exists, so a Mum restart starts new sessions. A session idle for `YAWMS_SESSION_IDLE_TIMEOUT` expires and its Child is stopped. When `maxChildren.mum` Children are running, a new session gets `503`.
+**Current state** (`server/internal/mum`): Mum listens on `YAWMS_HTTP_ADDR` and serves `/healthz`, `/login` and `/logout` itself. For any other request it looks up the session by the `yawms_session` cookie (HttpOnly, SameSite=Lax). An unknown or missing cookie creates a new, **anonymous** session. Mum starts a Child for the session on its first request, or again if the Child has died, then forwards the request to that Child. An anonymous session's Child serves only the login page. A session idle for `YAWMS_SESSION_IDLE_TIMEOUT` expires and its Child is stopped. When `maxChildren.mum` Children are running, a new session gets `503`.
+
+**Login** (`login.go`): `POST /login` with JSON `{username, password}`.
+- Only same-origin JSON requests are accepted (Go's `http.CrossOriginProtection`, plus `Content-Type: application/json`, which an HTML form on another site cannot send).
+- Mum reads the user from `base.user` (the username is trimmed and lowercased) and verifies the argon2id hash. At most 4 checks run at once, because each needs 64 MiB.
+- An unknown user, a wrong password and an inactive user all get the same `401`. They take the same time too: for an unknown user Mum checks a dummy hash. So neither the answer nor its timing shows which usernames exist.
+- Failed attempts are limited per username (5) and per client address (20) within 15 minutes (`429` with `Retry-After`). A successful login clears the username's count.
+- On success Mum creates a **new** session with a new token, bound to the user, and ends the anonymous session and its Child. A token known before login is worthless afterwards (no session fixation), and a Child that served anonymous requests never serves a user. The next request starts a Child bound to the user (`bind` carries `userId`, `username`, `displayName`).
+- `POST /logout` (same rules) ends the session and its Child.
+- Sessions are held in Mum's memory, so a Mum restart logs everybody out. `mustChangePassword` is reported in the login answer but not enforced yet.
 
 ---
 
@@ -171,7 +180,7 @@ The Child's **stdin/stdout** pipes carry newline-delimited JSON (stdlib `encodin
 
 | Direction | Messages |
 |-----------|----------|
-| parent → Child | `bind{kind, principalId, token}` · `run{jobId}` · `ping` · `shutdown{graceMs}` |
+| parent → Child | `bind{kind, principalId, token, userId?, username?, displayName?}` · `run{jobId}` · `ping` · `shutdown{graceMs}` |
 | Child → parent | `ready{socket}` · `bound{principalId}` · `busy` · `sleeping` · `pong{rssBytes, goroutines, inFlight}` · `done{jobId, ok}` |
 
 Implemented: `ready`, `bind`, `bound`, `shutdown`. The start sequence is: spawn → `ready{socket}` (serving, unbound) → `bind` → `bound` → Mum forwards requests. The `token` travels only over the pipe, never on the command line, where other users could read it.
