@@ -1,0 +1,69 @@
+/*
+ * YaWMS design tokens (docs/TECH_STACK.md §5.1). Every page and component
+ * uses these custom properties instead of literal colours and sizes.
+ * Dark theme only for now; a light theme would override the colour tokens.
+ */
+:root {
+  color-scheme: dark;
+
+  /* Surfaces, from the page background up to raised controls */
+  --c-bg: #0e1113;
+  --c-surface: #161a1e;
+  --c-surface-2: #1d2227;
+  --c-surface-3: #252b31;
+  --c-border: #2c333a;
+  --c-border-strong: #3a434c;
+
+  /* Text */
+  --c-text: #e4e8eb;
+  --c-text-muted: #98a2ab;
+  --c-text-faint: #6b7680;
+
+  /* Accent: light green. --c-on-accent is the text colour on an accent fill. */
+  --c-accent: #8be59a;
+  --c-accent-hover: #a6eeb1;
+  --c-accent-active: #6fd281;
+  --c-accent-soft: rgb(139 229 154 / 0.14);
+  --c-accent-ring: rgb(139 229 154 / 0.35);
+  --c-on-accent: #0b2412;
+
+  /* Status (colour carries meaning, never decoration) */
+  --c-danger: #f28b82;
+  --c-danger-soft: rgb(242 139 130 / 0.12);
+  --c-warning: #f2c46d;
+
+  /* Type: 13px base for information density */
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
+  --fs-xs: 11px;
+  --fs-sm: 12px;
+  --fs-base: 13px;
+  --fs-md: 15px;
+  --fs-lg: 18px;
+  --lh: 1.4;
+
+  /* Spacing: 8 steps starting at 2px */
+  --sp-1: 2px;
+  --sp-2: 4px;
+  --sp-3: 6px;
+  --sp-4: 8px;
+  --sp-5: 12px;
+  --sp-6: 16px;
+  --sp-7: 24px;
+  --sp-8: 32px;
+
+  /* Controls */
+  --control-h: 30px;
+  --radius-sm: 4px;
+  --radius: 6px;
+  --radius-lg: 10px;
+  --shadow: 0 8px 28px rgb(0 0 0 / 0.45);
+  --transition: 120ms ease;
+}
+
+/* Handhelds and touch screens: large tap targets, and 16px text in inputs so iOS does not zoom */
+@media (pointer: coarse) {
+  :root {
+    --control-h: 44px;
+  }
+}

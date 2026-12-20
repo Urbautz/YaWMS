@@ -45,8 +45,8 @@ func TestControlProtocol(t *testing.T) {
 			return (&net.Dialer{}).DialContext(ctx, "unix", ready.Socket)
 		},
 	}}
-	get := func(principal, token string) (int, string) {
-		req, _ := http.NewRequest(http.MethodGet, "http://child/", nil)
+	getPath := func(path, principal, token string) (*http.Response, string) {
+		req, _ := http.NewRequest(http.MethodGet, "http://child"+path, nil)
 		req.Header.Set(proc.HeaderPrincipal, principal)
 		req.Header.Set(proc.HeaderToken, token)
 		res, err := client.Do(req)
@@ -55,7 +55,11 @@ func TestControlProtocol(t *testing.T) {
 		}
 		defer res.Body.Close()
 		body, _ := io.ReadAll(res.Body)
-		return res.StatusCode, string(body)
+		return res, string(body)
+	}
+	get := func(principal, token string) (int, string) {
+		res, body := getPath("/", principal, token)
+		return res.StatusCode, body
 	}
 
 	if code, _ := get("s1", "tok"); code != http.StatusServiceUnavailable {
@@ -69,8 +73,31 @@ func TestControlProtocol(t *testing.T) {
 		t.Fatalf("after bind: %+v, want bound s1", m)
 	}
 
-	if code, body := get("s1", "tok"); code != http.StatusOK || !strings.Contains(body, "Hello, world!") {
-		t.Errorf("bound principal: status %d, body %q", code, body)
+	// Not logged in: "/" is the login page, with its files under /assets/.
+	res, body := getPath("/", "s1", "tok")
+	if res.StatusCode != http.StatusOK || !strings.Contains(body, `id="login-form"`) {
+		t.Errorf("bound principal: status %d, body %q", res.StatusCode, body)
+	}
+	if csp := res.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "default-src 'self'") {
+		t.Errorf("login page CSP = %q", csp)
+	}
+	for _, a := range []struct{ path, ctype string }{
+		{"/assets/login.js", "javascript"},
+		{"/assets/login.css", "text/css"},
+		{"/assets/favicon.svg", "image/svg+xml"},
+	} {
+		res, _ := getPath(a.path, "s1", "tok")
+		if res.StatusCode != http.StatusOK || !strings.Contains(res.Header.Get("Content-Type"), a.ctype) {
+			t.Errorf("%s: status %d, Content-Type %q", a.path, res.StatusCode, res.Header.Get("Content-Type"))
+		}
+	}
+	for _, p := range []string{"/assets/", "/assets/missing.js", "/assets/../login.html", "/login.html", "/other"} {
+		if res, _ := getPath(p, "s1", "tok"); res.StatusCode != http.StatusNotFound {
+			t.Errorf("%s: status %d, want 404", p, res.StatusCode)
+		}
+	}
+	if res, _ := getPath("/assets/login.js", "s2", "tok"); res.StatusCode != http.StatusForbidden {
+		t.Errorf("asset for other principal: status %d, want 403", res.StatusCode)
 	}
 	if code, _ := get("s2", "tok"); code != http.StatusForbidden {
 		t.Errorf("other principal: status %d, want 403", code)

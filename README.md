@@ -12,7 +12,9 @@ Yet Another WMS
 
 ```powershell
 Copy-Item .env.example .env        # then adjust .env
-cd server
+cd web
+npm ci; npm run build              # build the web front end (embedded into the binary)
+cd ..\server
 go run ./cmd/yawms dad -check      # test the MongoDB connection
 go build -o bin/yawms.exe ./cmd/yawms
 .\bin\yawms.exe dad                # run YaWMS: http://127.0.0.1:8080

@@ -166,6 +166,8 @@ web/
   build.mjs      esbuild script
 ```
 
+**Current state:** only the login page exists: `public/login.html`, `src/login/login.ts`, `src/login/login.css` and the shared `src/styles/tokens.css`. The theme is dark with a light-green accent (`--c-accent`). `build.mjs` bundles them into `web/dist/` (git-ignored), which is the `go:embed` target. `web/` is also a tiny Go module (`web/embed.go`, required by `server/go.mod` through a `replace` directive), because `go:embed` cannot reach outside the server module. The session Child serves `dist/`: the login page at `/` while the session is not logged in, and `dist/assets/` under `/assets/`. Biome is not set up yet.
+
 ### 5.3 Data grid (`<yawms-grid>`)
 
 Tables are the core of a WMS UI: stock lists, movements, orders and tasks. We build our own grid instead of adopting one:

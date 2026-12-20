@@ -2,8 +2,10 @@
 // serves HTTP on a Unix domain socket for exactly one principal, which its
 // parent binds it to over the control channel (stdin/stdout, §8.1).
 //
-// For now a session Child answers every request with a "Hello, world" page.
-// Still to come: GraphQL, loading the principal from MongoDB, job Children.
+// A session Child serves the web front end (module web). While its session
+// has no logged-in user it answers "/" with the login page. Login itself is
+// not implemented yet, so for now that is always the case.
+// Still to come: login, GraphQL, loading the principal from MongoDB, job Children.
 package child
 
 import (
@@ -15,17 +17,21 @@ import (
 	"fmt"
 	"html/template"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/Urbautz/YaWMS/server/internal/config"
 	"github.com/Urbautz/YaWMS/server/internal/proc"
+	"github.com/Urbautz/YaWMS/web"
 )
 
 // Run serves until the parent sends shutdown, the control channel in reaches
@@ -132,6 +138,7 @@ type handler struct {
 	kind      string
 	principal string
 	token     string
+	user      string // the session's logged-in user; empty until login exists
 
 	requests atomic.Int64
 }
@@ -154,7 +161,7 @@ func (h *handler) bind(m proc.Message) error {
 
 func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.mu.RLock()
-	principal, token := h.principal, h.token
+	principal, token, user := h.principal, h.token, h.user
 	h.mu.RUnlock()
 
 	if principal == "" {
@@ -170,7 +177,8 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if r.URL.Path != "/" {
+	isAsset := strings.HasPrefix(r.URL.Path, assetPrefix)
+	if !isAsset && r.URL.Path != "/" {
 		http.NotFound(w, r)
 		return
 	}
@@ -182,18 +190,73 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	n := h.requests.Add(1)
 	h.log.Debug("request", "method", r.Method, "path", r.URL.Path, "n", n)
+	setSecurityHeaders(w)
+
+	if isAsset {
+		if strings.HasSuffix(r.URL.Path, "/") {
+			http.NotFound(w, r) // no directory listings
+			return
+		}
+		w.Header().Set("Cache-Control", "no-cache")
+		assets.ServeHTTP(w, r)
+		return
+	}
+
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
+	if user == "" {
+		w.Header().Set("Content-Length", strconv.Itoa(len(loginPage)))
+		_, _ = w.Write(loginPage)
+		return
+	}
 	_ = helloPage.Execute(w, map[string]any{
-		"ChildID": h.id, "PID": h.pid, "Session": principal, "N": n,
+		"ChildID": h.id, "PID": h.pid, "Session": principal, "User": user, "N": n,
 	})
 }
 
+// setSecurityHeaders sets the headers every response of the web front end
+// carries. The front end loads nothing from other origins and has no inline
+// scripts or styles, so the Content-Security-Policy can be strict.
+func setSecurityHeaders(w http.ResponseWriter) {
+	h := w.Header()
+	h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; object-src 'none'; "+
+		"base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Referrer-Policy", "same-origin")
+	h.Set("X-Frame-Options", "DENY")
+}
+
+// assetPrefix is the URL path under which the front end's files in
+// web/public/assets are served.
+const assetPrefix = "/assets/"
+
+var (
+	loginPage = mustRead(web.Public, "login.html")
+	assets    = http.StripPrefix(strings.TrimSuffix(assetPrefix, "/"), http.FileServerFS(mustSub(web.Public, "assets")))
+)
+
+func mustRead(fsys fs.FS, name string) []byte {
+	b, err := fs.ReadFile(fsys, name)
+	if err != nil {
+		panic(err)
+	}
+	return b
+}
+
+func mustSub(fsys fs.FS, dir string) fs.FS {
+	sub, err := fs.Sub(fsys, dir)
+	if err != nil {
+		panic(err)
+	}
+	return sub
+}
+
+// helloPage stands in for the app until there is one: the page a logged-in session gets.
 var helloPage = template.Must(template.New("hello").Parse(`<!DOCTYPE html>
 <html lang="en">
 <head><meta charset="utf-8"><title>YaWMS</title></head>
 <body>
-<h1>Hello, world!</h1>
+<h1>Hello, {{.User}}!</h1>
 <p>Served by Child <code>{{.ChildID}}</code> (pid {{.PID}}) for session <code>{{.Session}}</code>.</p>
 <p>Request {{.N}} served by this Child.</p>
 </body>

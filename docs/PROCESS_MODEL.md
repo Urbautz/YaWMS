@@ -53,7 +53,7 @@ The cost is more memory and more database connections than a single process woul
 
 At startup the Launcher starts **Dad**. Dad finds no Mum and starts one. From then on the two keep each other alive.
 
-**Implemented so far:** Dad ⇄ Mum supervision with heartbeats and leases (§6), `yawms stop`, and Mum's HTTP front door with one session Child per browser session, reached through the reverse proxy. There is no login yet: every client without a session cookie gets a new session, and the Child answers with a "Hello, world" page. Not yet implemented: the Launcher (`yawms start`), login and API keys, sessions in MongoDB, the warm pool, job Children, `/readyz`, `/metrics`.
+**Implemented so far:** Dad ⇄ Mum supervision with heartbeats and leases (§6), `yawms stop`, and Mum's HTTP front door with one session Child per browser session, reached through the reverse proxy. There is no login yet: every client without a session cookie gets a new session, and the Child answers with the login page (from `web/public`, embedded), whose `POST /login` is not served yet. Not yet implemented: the Launcher (`yawms start`), login and API keys, sessions in MongoDB, the warm pool, job Children, `/readyz`, `/metrics`.
 
 ---
 

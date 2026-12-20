@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0e1113">
+<title>Sign in · YaWMS</title>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/assets/login.css">
+<script type="module" src="/assets/login.js"></script>
+</head>
+<body>
+<main class="login">
+  <section class="login-card" aria-labelledby="login-title">
+    <header class="login-brand">
+      <svg class="login-logo" viewBox="0 0 32 32" aria-hidden="true">
+        <rect x="1" y="1" width="30" height="30" rx="7"/>
+        <path d="M8 22h16M8 16h16M8 10h16M11 7v18M21 7v18"/>
+      </svg>
+      <div>
+        <h1 id="login-title">YaWMS</h1>
+        <p>Warehouse Management</p>
+      </div>
+    </header>
+
+    <form id="login-form" class="login-form" method="post" action="/login" novalidate>
+      <div class="field">
+        <label for="username">Username</label>
+        <input id="username" name="username" type="text" required maxlength="64"
+               autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" autofocus>
+      </div>
+
+      <div class="field">
+        <label for="password">Password</label>
+        <div class="password">
+          <input id="password" name="password" type="password" required maxlength="1024"
+                 autocomplete="current-password" aria-describedby="caps-hint">
+          <button type="button" class="reveal" id="reveal" aria-controls="password" aria-pressed="false" aria-label="Show password">
+            <svg class="icon-show" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.88 0"/>
+              <circle cx="12" cy="12" r="3"/>
+            </svg>
+            <svg class="icon-hide" viewBox="0 0 24 24" aria-hidden="true" hidden>
+              <path d="M10.73 5.08a10.74 10.74 0 0 1 11.2 6.57 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-1.44 2.49"/>
+              <path d="M14.08 14.16a3 3 0 0 1-4.24-4.24"/>
+              <path d="M17.48 17.5a10.75 10.75 0 0 1-15.42-5.15 1 1 0 0 1 0-.7 10.75 10.75 0 0 1 4.45-5.14"/>
+              <path d="m2 2 20 20"/>
+            </svg>
+          </button>
+        </div>
+        <p class="hint" id="caps-hint" hidden>Caps Lock is on.</p>
+      </div>
+
+      <p class="message" id="login-message" role="alert" hidden></p>
+
+      <button type="submit" class="primary" id="login-submit">Sign in</button>
+    </form>
+  </section>
+  <p class="login-foot">YaWMS · Yet Another WMS</p>
+</main>
+</body>
+</html>

@@ -1,0 +1,19 @@
+{
+  "name": "yawms-web",
+  "private": true,
+  "type": "module",
+  "description": "YaWMS web front end. Built into dist/, which the yawms binary embeds.",
+  "license": "Unlicense",
+  "scripts": {
+    "build": "tsc --noEmit && node build.mjs",
+    "check": "tsc --noEmit",
+    "watch": "node build.mjs --watch"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "typescript": "7.1.2"
+  },
+  "engines": {
+    "node": ">=26"
+  }
+}

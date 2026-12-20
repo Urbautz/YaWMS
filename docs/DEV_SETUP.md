@@ -7,7 +7,7 @@
 | Go | 1.27+ | `go version` |
 | MongoDB | 8.0+ (dev machine: 9.0) | Must run as a **replica set** (see below) |
 | mongosh | current | Only needed for the one-time replica set setup: `winget install MongoDB.Shell` |
-| Node.js | 26 LTS | Later, for the web build |
+| Node.js | 26 LTS | Builds the web front end (`web/`); not needed at runtime |
 
 ## Configuration (.env)
 
@@ -21,6 +21,15 @@ Copy-Item .env.example .env   # in the repository root, then edit .env
 - The MongoDB URI is treated as a secret: it is only ever logged with the password masked.
 
 ## Run
+
+The binary embeds the built web front end, so build `web/` first: once after cloning, and again after every change in `web/`. Without it the server does not compile (`pattern dist: no matching files found`).
+
+```powershell
+cd web
+npm ci                            # once, and after package.json changes
+npm run build                     # type check (tsc), then bundle into web/dist (esbuild)
+cd ..
+```
 
 ```powershell
 cd server
@@ -36,7 +45,13 @@ Exit codes: `0` ok · `1` runtime error (e.g. MongoDB unreachable, or the databa
 
 ### Running the whole system
 
-`yawms dad` starts **Mum**, which serves HTTP on `YAWMS_HTTP_ADDR` (default `http://127.0.0.1:8080`). Every browser session gets its own **Child** process; for now the Child answers with a "Hello, world" page that shows the Child's id and pid. Reload the page to see the same Child count up. A private window or `curl` without cookies gets a new session and a new Child.
+`yawms dad` starts **Mum**, which serves HTTP on `YAWMS_HTTP_ADDR` (default `http://127.0.0.1:8080`). Every browser session gets its own **Child** process. The Child serves the web front end from `web/dist` (embedded into the binary): while the session is not logged in, that is the login page. Login itself is not implemented yet, so signing in reports "Sign-in is not available on this server yet." A private window or `curl` without cookies gets a new session and a new Child.
+
+### Web front end
+
+- `web/src/`: TypeScript (strict) and CSS. `web/public/`: files copied as is (HTML, icons). `web/build.mjs` bundles both into `web/dist/` (git-ignored).
+- `npm run build` type checks with `tsc --noEmit`, then builds minified. `npm run check` only type checks. `npm run watch` rebuilds `dist/` on every change in `src/` (readable, with source maps), but the binary still has to be rebuilt to pick it up.
+- `web/` is also a tiny Go module (`web/embed.go`) only so the server can embed `dist/`: `go:embed` cannot reach outside the server module. `server/go.mod` points to it with a `replace` directive.
 
 - Dad and Mum keep each other alive: kill either one (Task Manager, `Stop-Process`) and the other restarts it within one heartbeat. Mum's Children stop when Mum dies.
 - **Ctrl+C** in Dad's terminal stops everything, exactly like `yawms stop`. Mum runs detached, so stopping only Dad is not possible: Mum would restart it.

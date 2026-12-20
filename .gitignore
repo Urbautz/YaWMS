@@ -34,6 +34,8 @@ go.work.sum
 # YaWMS build output
 /server/bin/
 /server/yawms
+/web/dist/
+/web/node_modules/
 
 # Editor/IDE
 # .idea/
