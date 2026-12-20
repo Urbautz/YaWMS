@@ -45,18 +45,22 @@ Exit codes: `0` ok · `1` runtime error (e.g. MongoDB unreachable, or the databa
 
 ### Running the whole system
 
-`yawms dad` starts **Mum**, which serves HTTP on `YAWMS_HTTP_ADDR` (default `http://127.0.0.1:8080`). Every browser session gets its own **Child** process. The Child serves the web front end from `web/dist` (embedded into the binary): while the session is not logged in, that is the login page. Sign in as `admin` (password: `YAWMS_ADMIN_INITIAL_PASSWORD`, default `wms`); the page after login shows who is logged in, with a Sign out button. A private window or `curl` without cookies gets a new session and a new Child.
+`yawms dad` starts **Mum**, which serves HTTP on `YAWMS_HTTP_ADDR` (default `http://127.0.0.1:8080`). Every browser session gets its own **Child** process. The Child serves the web front end from `web/dist` (embedded into the binary): while the session is not logged in, that is the login page. Sign in as `admin` (password: `YAWMS_ADMIN_INITIAL_PASSWORD`, default `wms`). After login the user changes the password if `mustChangePassword` is set, then chooses warehouse, role and device (PROCESS_MODEL.md §5); the page after that shows who is logged in and where. A private window or `curl` without cookies gets a new session and a new Child. Logged-in sessions are stored in `sys.session`, so restarting YaWMS keeps them.
 
 Login from the command line (the cookie jar keeps the session):
 
 ```powershell
 curl.exe -c jar.txt -b jar.txt -H "Content-Type: application/json" -d '{\"username\":\"admin\",\"password\":\"wms\"}' http://127.0.0.1:8080/login
 curl.exe -b jar.txt http://127.0.0.1:8080/
+# the steps after login, through the interim JSON API (until GraphQL exists)
+curl.exe -b jar.txt -H "Content-Type: application/json" -d '{\"currentPassword\":\"wms\",\"newPassword\":\"<new password>\"}' http://127.0.0.1:8080/api/password
+curl.exe -b jar.txt http://127.0.0.1:8080/api/session/options
+curl.exe -b jar.txt -H "Content-Type: application/json" -d '{\"warehouse\":\"WH1\",\"role\":\"ADMIN\"}' http://127.0.0.1:8080/api/session/selection
 ```
 
 ### Web front end
 
-- `web/src/`: TypeScript (strict) and CSS. `web/public/`: files copied as is (HTML, icons). `web/build.mjs` bundles both into `web/dist/` (git-ignored).
+- `web/src/`: TypeScript (strict) and CSS. `web/public/`: files copied as is (HTML, icons). The HTML of a logged-in session's pages are Go templates (`{{.Name}}` etc.), filled by the Child. `web/build.mjs` bundles both into `web/dist/` (git-ignored).
 - `npm run build` type checks with `tsc --noEmit`, then builds minified. `npm run check` only type checks. `npm run watch` rebuilds `dist/` on every change in `src/` (readable, with source maps), but the binary still has to be rebuilt to pick it up.
 - `web/` is also a tiny Go module (`web/embed.go`) only so the server can embed `dist/`: `go:embed` cannot reach outside the server module. `server/go.mod` points to it with a `replace` directive.
 

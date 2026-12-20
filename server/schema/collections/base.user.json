@@ -1,11 +1,12 @@
 {
   "name": "base.user",
-  "version": 4,
+  "version": 5,
   "changelog": [
     "v1: initial",
     "v2: optional mustChangePassword (set for the bootstrapped admin user)",
     "v3: JSON schema file; history enabled, passwordHash excluded from history",
-    "v4: required warehouses and companies the user may work in/for; [\"*\"] = all"
+    "v4: required warehouses and companies the user may work in/for; [\"*\"] = all",
+    "v5: optional lastSelection: the warehouse, role and device chosen at the last login, preselected at the next"
   ],
   "history": true,
   "historyExclude": ["passwordHash"],
@@ -47,6 +48,18 @@
           { "minItems": 1, "maxItems": 1, "items": { "enum": ["*"] } },
           { "items": { "bsonType": "string", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" } }
         ]
+      },
+      "lastSelection": {
+        "bsonType": "object",
+        "description": "What the user chose at the last login; preselected at the next",
+        "required": ["warehouse", "role", "at"],
+        "additionalProperties": false,
+        "properties": {
+          "warehouse": { "bsonType": "string", "description": "Warehouse code (base.warehouse)", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
+          "role": { "bsonType": "string", "description": "Role code (base.role)", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
+          "device": { "bsonType": "string", "description": "Device code (base.device); omitted if no device was chosen", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
+          "at": { "bsonType": "date", "description": "When it was chosen" }
+        }
       },
       "active": { "bsonType": "bool", "description": "Inactive users cannot log in" },
       "createdAt": { "bsonType": "date", "description": "When the document was created" },

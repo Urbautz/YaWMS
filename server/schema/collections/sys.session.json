@@ -1,0 +1,37 @@
+{
+  "name": "sys.session",
+  "version": 1,
+  "changelog": [
+    "v1: initial: logged-in browser sessions with the user's current warehouse, role and device"
+  ],
+  "history": false,
+  "jsonSchema": {
+    "bsonType": "object",
+    "description": "A logged-in browser session (docs/PROCESS_MODEL.md §4). Created by Mum at login, deleted at logout or expiry (MongoDB also deletes it when expiresAt has passed). The session's Child records the password change and the selection.",
+    "required": ["_id", "sessionId", "userId", "username", "mustChangePassword", "host", "remoteAddr", "createdAt", "lastSeenAt", "expiresAt"],
+    "additionalProperties": false,
+    "properties": {
+      "_id": { "bsonType": "string", "description": "SHA-256 (hex) of the session token in the cookie; the token itself is never stored", "pattern": "^[0-9a-f]{64}$" },
+      "sessionId": { "bsonType": "string", "description": "Public session id, used in logs and in the Child binding; not secret", "pattern": "^[0-9a-f]{8,64}$" },
+      "userId": { "bsonType": "objectId", "description": "The logged-in user (base.user)" },
+      "username": { "bsonType": "string", "description": "Username at login", "pattern": "^[a-z0-9][a-z0-9._@-]{0,63}$" },
+      "displayName": { "bsonType": "string", "description": "Display name at login", "minLength": 1, "maxLength": 100 },
+      "mustChangePassword": { "bsonType": "bool", "description": "The user has to set a new password before doing anything else in this session" },
+      "warehouse": { "bsonType": "object", "description": "Warehouse the user works in (base.warehouse); missing until chosen", "required": ["code", "name"], "additionalProperties": false, "properties": { "code": { "bsonType": "string", "description": "Warehouse code", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" }, "name": { "bsonType": "string", "description": "Warehouse name when chosen", "minLength": 1, "maxLength": 100 } } },
+      "role": { "bsonType": "object", "description": "Role the user works in (base.role); missing until chosen", "required": ["code", "name"], "additionalProperties": false, "properties": { "code": { "bsonType": "string", "description": "Role code", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" }, "name": { "bsonType": "string", "description": "Role name when chosen", "minLength": 1, "maxLength": 100 } } },
+      "device": { "bsonType": "object", "description": "Device the user operates (base.device); missing if none was chosen", "required": ["code", "name"], "additionalProperties": false, "properties": { "code": { "bsonType": "string", "description": "Device code", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" }, "name": { "bsonType": "string", "description": "Device name when chosen", "minLength": 1, "maxLength": 100 } } },
+      "selectedAt": { "bsonType": "date", "description": "When warehouse, role and device were last chosen" },
+      "host": { "bsonType": "string", "description": "Host of the Mum that created the session", "minLength": 1, "maxLength": 255 },
+      "remoteAddr": { "bsonType": "string", "description": "Client address at login", "maxLength": 100 },
+      "userAgent": { "bsonType": "string", "description": "Browser at login (User-Agent, truncated)", "maxLength": 500 },
+      "createdAt": { "bsonType": "date", "description": "Login time" },
+      "lastSeenAt": { "bsonType": "date", "description": "Last request (updated at most once a minute)" },
+      "expiresAt": { "bsonType": "date", "description": "lastSeenAt + YAWMS_SESSION_IDLE_TIMEOUT; MongoDB deletes the document after this (TTL index)" }
+    }
+  },
+  "indexes": [
+    { "name": "sessionId_unique", "keys": { "sessionId": 1 }, "unique": true },
+    { "name": "userId", "keys": { "userId": 1 } },
+    { "name": "expiresAt_ttl", "keys": { "expiresAt": 1 }, "expireAfterSeconds": 0 }
+  ]
+}

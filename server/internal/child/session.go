@@ -1,0 +1,316 @@
+package child
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"mime"
+	"net/http"
+	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
+
+	"github.com/Urbautz/YaWMS/server/internal/proc"
+	"github.com/Urbautz/YaWMS/server/internal/store"
+)
+
+// A logged-in session (docs/PROCESS_MODEL.md §5). Its pages:
+//
+//	GET /        password.html while the password must be changed,
+//	             else select.html until warehouse and role are chosen,
+//	             else home.html (for now: who is logged in, and the choice)
+//	GET /select  select.html, to change the choice
+//
+// and a small JSON API for them. It is interim: it moves to GraphQL once
+// that exists (docs/TECH_STACK.md §4). Mum has already checked that changes
+// come from our own origin.
+//
+//	POST /api/password           {"currentPassword", "newPassword"} → 204
+//	                             422 {"error": "wrongPassword"} | {"error": "tooShort"|"tooLong"|"unchanged", "minLength"}
+//	                             429 {"error": "tooManyAttempts"}: after maxWrongPasswords wrong current passwords
+//	GET  /api/session/options    → {"warehouses", "roles", "devices", "selected": {"warehouse", "role", "device"}}
+//	POST /api/session/selection  {"warehouse", "role", "device"} → 204
+//	                             422 {"error": "invalidSelection", "field", "reason"}
+//
+// Until the password is changed, the selection API answers 409
+// {"error": "passwordChangeRequired"}.
+
+const (
+	apiTimeout        = 10 * time.Second
+	maxAPIBody        = 4 << 10
+	maxWrongPasswords = 5 // per session; then only a new login helps
+)
+
+// sessionState is the logged-in session as the Child knows it. It is loaded
+// from sys.session at bind and kept in step with what the Child writes.
+type sessionState struct {
+	sessionID          string
+	userID             bson.ObjectID
+	username           string
+	displayName        string
+	mustChangePassword bool
+	selection          *store.Selection
+	wrongPasswords     int
+}
+
+func loadSessionState(ctx context.Context, db backend, m proc.Message) (*sessionState, error) {
+	s, err := db.Session(ctx, m.PrincipalID)
+	if err != nil {
+		return nil, fmt.Errorf("load session %s: %w", m.PrincipalID, err)
+	}
+	if s.UserID.Hex() != m.UserID {
+		return nil, fmt.Errorf("session %s belongs to another user", m.PrincipalID)
+	}
+	st := &sessionState{
+		sessionID: s.SessionID, userID: s.UserID, username: s.Username, displayName: s.DisplayName,
+		mustChangePassword: s.MustChangePassword,
+	}
+	if s.Warehouse != nil && s.Role != nil {
+		st.selection = &store.Selection{Warehouse: *s.Warehouse, Role: *s.Role, Device: s.Device}
+	}
+	return st, nil
+}
+
+// snapshot returns a copy of the session state and the backend.
+func (h *handler) snapshot() (sessionState, backend) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return *h.state, h.db
+}
+
+func (st sessionState) actor() string { return "user:" + st.username }
+
+func (h *handler) serveSession(w http.ResponseWriter, r *http.Request) {
+	switch r.URL.Path {
+	case "/":
+		h.page(w, r, false)
+	case "/select":
+		h.page(w, r, true)
+	case "/api/password":
+		h.changePassword(w, r)
+	case "/api/session/options":
+		h.options(w, r)
+	case "/api/session/selection":
+		h.saveSelection(w, r)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+// pageData fills the page templates (web/public/*.html).
+type pageData struct {
+	Username    string
+	DisplayName string
+	MinLength   int // password.html
+	Warehouse   *store.CodeName
+	Role        *store.CodeName
+	Device      *store.CodeName
+}
+
+// Name is how the user is greeted: the display name, else the username.
+func (d pageData) Name() string {
+	if d.DisplayName != "" {
+		return d.DisplayName
+	}
+	return d.Username
+}
+
+func (h *handler) page(w http.ResponseWriter, r *http.Request, selectPage bool) {
+	if !allowMethods(w, r, http.MethodGet, http.MethodHead) {
+		return
+	}
+	st, db := h.snapshot()
+	data := pageData{Username: st.username, DisplayName: st.displayName}
+	name := "home.html"
+	switch {
+	case st.mustChangePassword:
+		name = "password.html"
+		ctx, cancel := context.WithTimeout(r.Context(), apiTimeout)
+		defer cancel()
+		min, err := db.PasswordMinLength(ctx)
+		if err != nil {
+			h.log.Error("cannot read the password policy", "err", err)
+			http.Error(w, "The service is temporarily unavailable. Please try again.", http.StatusServiceUnavailable)
+			return
+		}
+		data.MinLength = min
+	case selectPage || st.selection == nil:
+		name = "select.html"
+	}
+	if sel := st.selection; sel != nil {
+		data.Warehouse, data.Role, data.Device = &sel.Warehouse, &sel.Role, sel.Device
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	if err := pages.ExecuteTemplate(w, name, data); err != nil {
+		h.log.Error("page", "page", name, "err", err)
+	}
+}
+
+type passwordRequest struct {
+	CurrentPassword string `json:"currentPassword"`
+	NewPassword     string `json:"newPassword"`
+}
+
+func (h *handler) changePassword(w http.ResponseWriter, r *http.Request) {
+	var req passwordRequest
+	if !decodeJSONPost(w, r, &req) {
+		return
+	}
+	st, db := h.snapshot()
+	if st.wrongPasswords >= maxWrongPasswords {
+		writeJSONError(w, http.StatusTooManyRequests, "tooManyAttempts")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), apiTimeout)
+	defer cancel()
+	err := db.ChangePassword(ctx, st.userID, req.CurrentPassword, req.NewPassword, st.actor())
+	var policy *store.PasswordPolicyError
+	switch {
+	case errors.Is(err, store.ErrWrongPassword):
+		h.mu.Lock()
+		h.state.wrongPasswords++
+		h.mu.Unlock()
+		h.log.Warn("password change refused: wrong current password", "user", st.username)
+		writeJSONError(w, http.StatusUnprocessableEntity, "wrongPassword")
+		return
+	case errors.As(err, &policy):
+		writeJSONError(w, http.StatusUnprocessableEntity, policy.Reason, "minLength", policy.MinLength)
+		return
+	case err != nil:
+		h.log.Error("cannot change the password", "user", st.username, "err", err)
+		writeJSONError(w, http.StatusServiceUnavailable, "unavailable")
+		return
+	}
+
+	// The password is changed. If the session cannot record it, the next
+	// Child of this session asks again, which is harmless.
+	if err := db.SetPasswordChanged(ctx, st.sessionID); err != nil {
+		h.log.Warn("password changed, but the session could not record it", "err", err)
+	}
+	h.mu.Lock()
+	h.state.mustChangePassword, h.state.wrongPasswords = false, 0
+	h.mu.Unlock()
+	h.log.Info("password changed", "user", st.username)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// selectionCodes is a choice of warehouse, role and device, by code.
+type selectionCodes struct {
+	Warehouse string `json:"warehouse"`
+	Role      string `json:"role"`
+	Device    string `json:"device"`
+}
+
+type optionsResponse struct {
+	store.SelectionOptions
+	// Selected is the session's choice, else the user's last one.
+	Selected selectionCodes `json:"selected"`
+}
+
+func (h *handler) options(w http.ResponseWriter, r *http.Request) {
+	if !allowMethods(w, r, http.MethodGet) {
+		return
+	}
+	st, opts, ok := h.loadOptions(w, r)
+	if !ok {
+		return
+	}
+	res := optionsResponse{SelectionOptions: opts.options}
+	switch {
+	case st.selection != nil:
+		res.Selected = selectionCodes{Warehouse: st.selection.Warehouse.Code, Role: st.selection.Role.Code}
+		if st.selection.Device != nil {
+			res.Selected.Device = st.selection.Device.Code
+		}
+	case opts.user.LastSelection != nil:
+		l := opts.user.LastSelection
+		res.Selected = selectionCodes{Warehouse: l.Warehouse, Role: l.Role, Device: l.Device}
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (h *handler) saveSelection(w http.ResponseWriter, r *http.Request) {
+	var req selectionCodes
+	if !decodeJSONPost(w, r, &req) {
+		return
+	}
+	st, opts, ok := h.loadOptions(w, r)
+	if !ok {
+		return
+	}
+	sel, err := opts.options.Resolve(req.Warehouse, req.Role, req.Device)
+	var invalid *store.SelectionError
+	if errors.As(err, &invalid) {
+		writeJSONError(w, http.StatusUnprocessableEntity, "invalidSelection", "field", invalid.Field, "reason", invalid.Reason)
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), apiTimeout)
+	defer cancel()
+	_, db := h.snapshot()
+	if err := db.SaveSelection(ctx, st.sessionID, st.userID, sel, st.actor()); err != nil {
+		h.log.Error("cannot save the selection", "user", st.username, "err", err)
+		writeJSONError(w, http.StatusServiceUnavailable, "unavailable")
+		return
+	}
+	h.mu.Lock()
+	h.state.selection = &sel
+	h.mu.Unlock()
+	device := ""
+	if sel.Device != nil {
+		device = sel.Device.Code
+	}
+	h.log.Info("selection", "user", st.username, "warehouse", sel.Warehouse.Code, "role", sel.Role.Code, "device", device)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+type userOptions struct {
+	user    store.User
+	options store.SelectionOptions
+}
+
+// loadOptions reads the user and the choices. It answers the request itself
+// and returns false if that is not possible.
+func (h *handler) loadOptions(w http.ResponseWriter, r *http.Request) (sessionState, userOptions, bool) {
+	st, db := h.snapshot()
+	if st.mustChangePassword {
+		writeJSONError(w, http.StatusConflict, "passwordChangeRequired")
+		return st, userOptions{}, false
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), apiTimeout)
+	defer cancel()
+	u, err := db.User(ctx, st.userID)
+	if err == nil && !u.Active {
+		writeJSONError(w, http.StatusForbidden, "userInactive")
+		return st, userOptions{}, false
+	}
+	var opts store.SelectionOptions
+	if err == nil {
+		opts, err = db.Options(ctx, u)
+	}
+	if err != nil {
+		h.log.Error("cannot read the selection options", "user", st.username, "err", err)
+		writeJSONError(w, http.StatusServiceUnavailable, "unavailable")
+		return st, userOptions{}, false
+	}
+	return st, userOptions{user: u, options: opts}, true
+}
+
+// decodeJSONPost reads a POST with a JSON body into v. It answers the request
+// itself and returns false if the request is not one.
+func decodeJSONPost(w http.ResponseWriter, r *http.Request, v any) bool {
+	if !allowMethods(w, r, http.MethodPost) {
+		return false
+	}
+	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
+		writeJSONError(w, http.StatusUnsupportedMediaType, "jsonRequired")
+		return false
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxAPIBody)).Decode(v); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "malformed")
+		return false
+	}
+	return true
+}

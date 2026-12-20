@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<!--
+  "Choose your workplace": warehouse, role and, if the role operates devices,
+  device. Shown after login (preselected with the last choice) and on
+  /select. Go html/template, filled by the session's Child: .Name and, if a
+  choice was made in this session, .Warehouse. The options come from
+  GET /api/session/options (select.ts).
+-->
+<html lang="en">
+<head>
+{{template "head" "Choose your workplace"}}
+<script type="module" src="/assets/select.js"></script>
+</head>
+<body>
+<main class="login">
+  <section class="login-card" aria-labelledby="page-title">
+    {{template "brand"}}
+    <h1 id="page-title" class="page-title">Choose your workplace</h1>
+    <p class="page-intro">Signed in as {{.Name}}.</p>
+
+    <form id="select-form" class="login-form" novalidate aria-busy="true">
+      <div class="field">
+        <label for="warehouse">Warehouse</label>
+        <yawms-combobox id="warehouse-box" input-id="warehouse" placeholder="Type to search…"></yawms-combobox>
+      </div>
+
+      <div class="field">
+        <label for="role">Role</label>
+        <yawms-combobox id="role-box" input-id="role" placeholder="Type to search…"></yawms-combobox>
+      </div>
+
+      <div class="field" id="device-field" hidden>
+        <label for="device">Device</label>
+        <yawms-combobox id="device-box" input-id="device" placeholder="Type to search…"></yawms-combobox>
+        <p class="field-hint" id="device-hint" hidden>No devices are registered for this role's device types.</p>
+      </div>
+
+      <p class="message" id="page-message" role="alert" hidden></p>
+
+      <button type="submit" class="primary" id="submit" disabled>Continue</button>
+    </form>
+
+    <div class="page-actions">
+      {{- if .Warehouse}}
+      <a class="link-button" href="/">Cancel</a>
+      {{- end}}
+      <button type="button" class="link-button" id="logout">Sign out</button>
+    </div>
+  </section>
+  {{template "foot"}}
+</main>
+</body>
+</html>

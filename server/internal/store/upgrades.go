@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -60,17 +61,38 @@ func requireAddress(coll string, version int) UpgradeFunc {
 	}
 }
 
-// upgradeConfig v2: add createdAt (taken from updatedAt), remove updatedBy.
-// (Written before history existed for base.config, hence not versioned.)
+// upgradeConfig
+//
+//	v2: add createdAt (taken from updatedAt), remove updatedBy. (Written
+//	    before history existed for base.config, hence not versioned.)
+//	v3: add passwordMinLength (DefaultPasswordMinLength).
 func upgradeConfig(ctx context.Context, s *Store, from int) error {
-	if from >= 2 {
-		return nil
+	if from < 2 {
+		_, err := s.db.Collection(CollConfig).UpdateMany(ctx, bson.D{}, mongo.Pipeline{
+			{e("$set", bson.D{e("createdAt", bson.D{e("$ifNull", bson.A{"$createdAt", "$updatedAt"})})})},
+			{e("$unset", "updatedBy")},
+		})
+		if err != nil {
+			return err
+		}
 	}
-	_, err := s.db.Collection(CollConfig).UpdateMany(ctx, bson.D{}, mongo.Pipeline{
-		{e("$set", bson.D{e("createdAt", bson.D{e("$ifNull", bson.A{"$createdAt", "$updatedAt"})})})},
-		{e("$unset", "updatedBy")},
-	})
-	return err
+	if from < 3 {
+		var c bson.D
+		err := s.db.Collection(CollConfig).FindOne(ctx, bson.D{
+			e("_id", SystemConfigID), e("passwordMinLength", bson.D{e("$exists", false)}),
+		}, options.FindOne().SetProjection(bson.D{e("version", 1)})).Decode(&c)
+		if errors.Is(err, mongo.ErrNoDocuments) {
+			return nil // already set, or no base.config yet (Bootstrap creates it)
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := s.UpdateVersioned(ctx, CollConfig, SystemConfigID, versionOf(c),
+			bson.D{e("passwordMinLength", DefaultPasswordMinLength)}, ActorDad); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // upgradeUser v4: add the required warehouses and companies lists. Users with

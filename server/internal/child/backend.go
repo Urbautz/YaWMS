@@ -1,0 +1,85 @@
+package child
+
+import (
+	"context"
+	"fmt"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+
+	"github.com/Urbautz/YaWMS/server/internal/config"
+	"github.com/Urbautz/YaWMS/server/internal/store"
+	"github.com/Urbautz/YaWMS/server/schema"
+)
+
+// backend is what a logged-in session's Child reads and writes. dbBackend
+// implements it on MongoDB; tests use a fake.
+type backend interface {
+	Session(ctx context.Context, sessionID string) (store.Session, error)
+	User(ctx context.Context, id bson.ObjectID) (store.User, error)
+	PasswordMinLength(ctx context.Context) (int, error)
+	// ChangePassword returns store.ErrWrongPassword or a *store.PasswordPolicyError if refused.
+	ChangePassword(ctx context.Context, userID bson.ObjectID, current, next, actor string) error
+	SetPasswordChanged(ctx context.Context, sessionID string) error
+	Options(ctx context.Context, u store.User) (store.SelectionOptions, error)
+	// SaveSelection records sel in the session and as the user's lastSelection.
+	SaveSelection(ctx context.Context, sessionID string, userID bson.ObjectID, sel store.Selection, actor string) error
+	Close()
+}
+
+// openBackend connects to MongoDB; tests replace it.
+var openBackend = func(ctx context.Context, cfg *config.Config) (backend, error) {
+	defs, err := store.LoadDefinitions(schema.FS)
+	if err != nil {
+		return nil, fmt.Errorf("schema definitions: %w", err)
+	}
+	client, err := store.Connect(ctx, cfg.MongoURI, "yawms-child", cfg.MongoConnectTimeout)
+	if err != nil {
+		return nil, err
+	}
+	db := client.Database(cfg.MongoDatabase)
+	return &dbBackend{db: db, s: store.New(db, defs)}, nil
+}
+
+type dbBackend struct {
+	db *mongo.Database
+	s  *store.Store
+}
+
+func (b *dbBackend) Session(ctx context.Context, sessionID string) (store.Session, error) {
+	return store.FindSessionByID(ctx, b.db, sessionID)
+}
+
+func (b *dbBackend) User(ctx context.Context, id bson.ObjectID) (store.User, error) {
+	return store.FindUserByID(ctx, b.db, id)
+}
+
+func (b *dbBackend) PasswordMinLength(ctx context.Context) (int, error) {
+	c, err := store.LoadSystemConfig(ctx, b.db)
+	return c.PasswordMinLength, err
+}
+
+func (b *dbBackend) ChangePassword(ctx context.Context, userID bson.ObjectID, current, next, actor string) error {
+	return b.s.ChangePassword(ctx, userID, current, next, actor)
+}
+
+func (b *dbBackend) SetPasswordChanged(ctx context.Context, sessionID string) error {
+	return store.SetSessionPasswordChanged(ctx, b.db, sessionID)
+}
+
+func (b *dbBackend) Options(ctx context.Context, u store.User) (store.SelectionOptions, error) {
+	return store.LoadSelectionOptions(ctx, b.db, u)
+}
+
+func (b *dbBackend) SaveSelection(ctx context.Context, sessionID string, userID bson.ObjectID, sel store.Selection, actor string) error {
+	if err := store.SetSessionSelection(ctx, b.db, sessionID, sel); err != nil {
+		return err
+	}
+	return b.s.SaveLastSelection(ctx, userID, sel, actor)
+}
+
+func (b *dbBackend) Close() {
+	ctx, cancel := context.WithTimeout(context.Background(), bindTimeout)
+	defer cancel()
+	_ = b.db.Client().Disconnect(ctx)
+}

@@ -108,7 +108,11 @@ Its log line `MongoDB server` should show `topology="replica set rs0"`. If it sh
 
 On the first start YaWMS creates the database schema and the initial data (including the `admin` user), then starts the web server. Open **http://127.0.0.1:8080** (or the address from `YAWMS_HTTP_ADDR`) in a browser: you see the login page.
 
-Sign in as **`admin`** with the password from `YAWMS_ADMIN_INITIAL_PASSWORD` (or `wms` if you didn't set one before the first start). For now the page after login only shows who is logged in, with a **Sign out** button. After 5 wrong passwords for a username (or 20 from one address), login is refused for 15 minutes.
+Sign in as **`admin`** with the password from `YAWMS_ADMIN_INITIAL_PASSWORD` (or `wms` if you didn't set one before the first start). After 5 wrong passwords for a username (or 20 from one address), login is refused for 15 minutes. After login:
+
+1. **Change the password.** `admin` must set a new password at the first login: enter the current one and a new one with at least 5 characters (`passwordMinLength` in `base.config`).
+2. **Choose your workplace:** warehouse, role and, if the role operates devices and devices of those types exist, a device. Type into a field to search by code or name. YaWMS remembers your choice and preselects it at the next login.
+3. For now the page after that shows who is logged in and where, with **Change** (to choose again) and **Sign out**.
 
 All processes log to this terminal. Leave it open while YaWMS runs.
 

@@ -1,0 +1,402 @@
+package child
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
+
+	"github.com/Urbautz/YaWMS/server/internal/config"
+	"github.com/Urbautz/YaWMS/server/internal/proc"
+	"github.com/Urbautz/YaWMS/server/internal/store"
+)
+
+// fakeBackend is an in-memory backend: one session, one user.
+type fakeBackend struct {
+	mu        sync.Mutex
+	session   store.Session
+	user      store.User
+	password  string
+	minLength int
+	options   store.SelectionOptions
+	saved     *store.Selection
+	actor     string
+	fail      error // returned by every call if set
+	closed    bool
+}
+
+func (f *fakeBackend) Session(_ context.Context, id string) (store.Session, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fail != nil {
+		return store.Session{}, f.fail
+	}
+	if id != f.session.SessionID {
+		return store.Session{}, store.ErrNotFound
+	}
+	return f.session, nil
+}
+
+func (f *fakeBackend) User(_ context.Context, id bson.ObjectID) (store.User, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fail != nil {
+		return store.User{}, f.fail
+	}
+	if id != f.user.ID {
+		return store.User{}, store.ErrNotFound
+	}
+	return f.user, nil
+}
+
+func (f *fakeBackend) PasswordMinLength(context.Context) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.minLength, f.fail
+}
+
+func (f *fakeBackend) ChangePassword(_ context.Context, id bson.ObjectID, current, next, actor string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fail != nil {
+		return f.fail
+	}
+	if id != f.user.ID || current != f.password {
+		return store.ErrWrongPassword
+	}
+	if err := store.CheckNewPassword(current, next, f.minLength); err != nil {
+		return err
+	}
+	f.password, f.user.MustChangePassword, f.actor = next, false, actor
+	return nil
+}
+
+func (f *fakeBackend) SetPasswordChanged(_ context.Context, id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if id == f.session.SessionID {
+		f.session.MustChangePassword = false
+	}
+	return f.fail
+}
+
+func (f *fakeBackend) Options(_ context.Context, u store.User) (store.SelectionOptions, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.options, f.fail
+}
+
+func (f *fakeBackend) SaveSelection(_ context.Context, id string, userID bson.ObjectID, sel store.Selection, actor string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fail != nil {
+		return f.fail
+	}
+	if id != f.session.SessionID || userID != f.user.ID {
+		return store.ErrNotFound
+	}
+	f.saved, f.actor = &sel, actor
+	return nil
+}
+
+func (f *fakeBackend) Close() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.closed = true
+}
+
+func newFake() *fakeBackend {
+	uid := bson.NewObjectID()
+	return &fakeBackend{
+		session: store.Session{SessionID: "s1", UserID: uid, Username: "anna", DisplayName: "Anna <Admin>", MustChangePassword: true},
+		user: store.User{ID: uid, Username: "anna", DisplayName: "Anna <Admin>", MustChangePassword: true, Active: true,
+			LastSelection: &store.LastSelection{Warehouse: "WH2", Role: "PICK", Device: "FL-1"}},
+		password:  "initial-pw",
+		minLength: 5,
+		options: store.SelectionOptions{
+			Warehouses: []store.CodeName{{Code: "WH1", Name: "Lager München"}, {Code: "WH2", Name: "Lager Wien"}},
+			Roles: []store.RoleOption{
+				{Code: "ADMIN", Name: "Administrator", DeviceTypes: []string{}},
+				{Code: "PICK", Name: "Picker", DeviceTypes: []string{"FORKLIFT"}},
+			},
+			Devices: []store.DeviceOption{{Code: "FL-1", Name: "Forklift 1", DeviceType: "FORKLIFT"}},
+		},
+	}
+}
+
+// useBackend makes bind use b (or fail with err) for the rest of the test.
+func useBackend(t *testing.T, b backend, err error) {
+	t.Helper()
+	orig := openBackend
+	openBackend = func(context.Context, *config.Config) (backend, error) { return b, err }
+	t.Cleanup(func() { openBackend = orig })
+}
+
+// testChild is a Child running in-process over pipes.
+type testChild struct {
+	t      *testing.T
+	enc    *json.Encoder
+	out    *bufio.Scanner
+	client *http.Client
+	done   chan error
+}
+
+func startChild(t *testing.T) *testChild {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "yw") // short: socket paths are limited to ~100 bytes
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	c := &testChild{t: t, enc: json.NewEncoder(inW), out: bufio.NewScanner(outR), done: make(chan error, 1)}
+	go func() {
+		c.done <- Run(context.Background(), &config.Config{RuntimeDir: dir}, slog.New(slog.DiscardHandler), "t", inR, outW)
+		outW.Close()
+	}()
+	t.Cleanup(func() { inW.Close() }) // EOF stops the Child
+	ready := read(t, c.out)
+	c.client = &http.Client{Transport: &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", ready.Socket)
+		},
+	}}
+	return c
+}
+
+// bindUser binds the Child to session s1 of the fake's user.
+func (c *testChild) bindUser(f *fakeBackend) {
+	c.t.Helper()
+	if err := c.enc.Encode(proc.Message{Type: proc.MsgBind, Kind: proc.KindSession, PrincipalID: "s1", Token: "tok",
+		UserID: f.user.ID.Hex(), Username: "anna", DisplayName: "Anna <Admin>"}); err != nil {
+		c.t.Fatal(err)
+	}
+	if m := read(c.t, c.out); m.Type != proc.MsgBound {
+		c.t.Fatalf("after bind: %+v, want bound", m)
+	}
+}
+
+// do sends a request as the bound principal; body, if not "", is sent as JSON.
+func (c *testChild) do(method, path, body string) (int, string) {
+	c.t.Helper()
+	var rd io.Reader
+	if body != "" {
+		rd = strings.NewReader(body)
+	}
+	req, _ := http.NewRequest(method, "http://child"+path, rd)
+	req.Header.Set(proc.HeaderPrincipal, "s1")
+	req.Header.Set(proc.HeaderToken, "tok")
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	res, err := c.client.Do(req)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	defer res.Body.Close()
+	b, _ := io.ReadAll(res.Body)
+	return res.StatusCode, string(b)
+}
+
+func (c *testChild) expect(method, path, body string, status int, contains ...string) string {
+	c.t.Helper()
+	got, text := c.do(method, path, body)
+	if got != status {
+		c.t.Errorf("%s %s %s: status %d, want %d; body %q", method, path, body, got, status, text)
+	}
+	for _, s := range contains {
+		if !strings.Contains(text, s) {
+			c.t.Errorf("%s %s %s: body lacks %q: %q", method, path, body, s, text)
+		}
+	}
+	return text
+}
+
+// TestSessionFlow walks a logged-in session through all steps: change the
+// password, choose warehouse, role and device, then the home page.
+func TestSessionFlow(t *testing.T) {
+	f := newFake()
+	useBackend(t, f, nil)
+	c := startChild(t)
+	c.bindUser(f)
+
+	// 1. The password must be changed first; nothing else is possible.
+	for _, p := range []string{"/", "/select"} {
+		body := c.expect("GET", p, "", http.StatusOK, "Change your password", `data-min-length="5"`, "At least 5 characters",
+			"Anna &lt;Admin&gt;", `value="anna"`, `/assets/password.js`)
+		if strings.Contains(body, "{{") {
+			t.Errorf("%s: unexpanded template: %q", p, body)
+		}
+	}
+	c.expect("GET", "/api/session/options", "", http.StatusConflict, `"passwordChangeRequired"`)
+	c.expect("POST", "/api/session/selection", `{"warehouse":"WH1","role":"ADMIN"}`, http.StatusConflict)
+	c.expect("GET", "/api/password", "", http.StatusMethodNotAllowed)
+	if got, _ := c.do("POST", "/api/password", ""); got != http.StatusUnsupportedMediaType {
+		t.Errorf("POST without JSON: status %d, want 415", got)
+	}
+	c.expect("POST", "/api/password", `{"currentPassword":`, http.StatusBadRequest, `"malformed"`)
+	c.expect("POST", "/api/password", `{"currentPassword":"nope","newPassword":"secret-1"}`, http.StatusUnprocessableEntity, `"wrongPassword"`)
+	c.expect("POST", "/api/password", `{"currentPassword":"initial-pw","newPassword":"äöü1"}`, http.StatusUnprocessableEntity,
+		`"tooShort"`, `"minLength":5`)
+	c.expect("POST", "/api/password", `{"currentPassword":"initial-pw","newPassword":"initial-pw"}`, http.StatusUnprocessableEntity, `"unchanged"`)
+	c.expect("POST", "/api/password", `{"currentPassword":"initial-pw","newPassword":"äöüßx"}`, http.StatusNoContent)
+	if f.password != "äöüßx" || f.session.MustChangePassword || f.actor != "user:anna" {
+		t.Errorf("after change: password %q, session must change %v, actor %q", f.password, f.session.MustChangePassword, f.actor)
+	}
+
+	// 2. Choose the workplace; the last choice is preselected.
+	c.expect("GET", "/", "", http.StatusOK, "Choose your workplace", `/assets/select.js`, `id="warehouse"`)
+	if body := c.expect("GET", "/select", "", http.StatusOK, "Choose your workplace"); strings.Contains(body, `href="/">Cancel`) {
+		t.Error("Cancel offered before a choice was made")
+	}
+	var opts struct {
+		store.SelectionOptions
+		Selected selectionCodes `json:"selected"`
+	}
+	if err := json.Unmarshal([]byte(c.expect("GET", "/api/session/options", "", http.StatusOK)), &opts); err != nil {
+		t.Fatal(err)
+	}
+	if len(opts.Warehouses) != 2 || len(opts.Roles) != 2 || len(opts.Devices) != 1 ||
+		opts.Selected != (selectionCodes{Warehouse: "WH2", Role: "PICK", Device: "FL-1"}) {
+		t.Errorf("options = %+v", opts)
+	}
+	for _, bad := range []struct{ body, field, reason string }{
+		{`{"warehouse":"WH9","role":"ADMIN"}`, "warehouse", "invalid"},
+		{`{"warehouse":"","role":"ADMIN"}`, "warehouse", "required"},
+		{`{"warehouse":"WH1","role":"BOSS"}`, "role", "invalid"},
+		{`{"warehouse":"WH1","role":"PICK"}`, "device", "required"},
+		{`{"warehouse":"WH1","role":"PICK","device":"FL-9"}`, "device", "invalid"},
+		{`{"warehouse":"WH1","role":"ADMIN","device":"FL-1"}`, "device", "invalid"},
+	} {
+		c.expect("POST", "/api/session/selection", bad.body, http.StatusUnprocessableEntity,
+			`"invalidSelection"`, `"field":"`+bad.field+`"`, `"reason":"`+bad.reason+`"`)
+	}
+	if f.saved != nil {
+		t.Fatalf("invalid choice saved: %+v", f.saved)
+	}
+	c.expect("POST", "/api/session/selection", `{"warehouse":"WH1","role":"PICK","device":"FL-1"}`, http.StatusNoContent)
+	want := store.Selection{Warehouse: store.CodeName{Code: "WH1", Name: "Lager München"},
+		Role: store.CodeName{Code: "PICK", Name: "Picker"}, Device: &store.CodeName{Code: "FL-1", Name: "Forklift 1"}}
+	if f.saved == nil || f.saved.Warehouse != want.Warehouse || f.saved.Role != want.Role || *f.saved.Device != *want.Device {
+		t.Errorf("saved %+v, want %+v", f.saved, want)
+	}
+
+	// 3. Home shows the choice; /select changes it.
+	c.expect("GET", "/", "", http.StatusOK, "Logged in as", "Anna &lt;Admin&gt;", ">anna<",
+		"WH1</span> Lager München", "PICK</span> Picker", "FL-1</span> Forklift 1", `href="/select"`)
+	c.expect("GET", "/select", "", http.StatusOK, "Choose your workplace", `href="/">Cancel`)
+	c.expect("GET", "/api/session/options", "", http.StatusOK, `"selected":{"warehouse":"WH1","role":"PICK","device":"FL-1"}`)
+	c.expect("POST", "/api/session/selection", `{"warehouse":"WH2","role":"ADMIN"}`, http.StatusNoContent)
+	if f.saved.Device != nil {
+		t.Errorf("device kept for a role without devices: %+v", f.saved.Device)
+	}
+	if body := c.expect("GET", "/", "", http.StatusOK, "WH2</span> Lager Wien", "ADMIN</span> Administrator"); strings.Contains(body, "Device") {
+		t.Error("home shows a device for a role without devices")
+	}
+
+	c.expect("GET", "/nope", "", http.StatusNotFound)
+	c.expect("GET", "/api/nope", "", http.StatusNotFound)
+	c.expect("GET", "/assets/select.js", "", http.StatusOK)
+}
+
+// TestPasswordAttempts: after maxWrongPasswords wrong current passwords the
+// session refuses further attempts, even the right one.
+func TestPasswordAttempts(t *testing.T) {
+	f := newFake()
+	useBackend(t, f, nil)
+	c := startChild(t)
+	c.bindUser(f)
+	for range maxWrongPasswords {
+		c.expect("POST", "/api/password", `{"currentPassword":"nope","newPassword":"secret-1"}`, http.StatusUnprocessableEntity)
+	}
+	c.expect("POST", "/api/password", `{"currentPassword":"initial-pw","newPassword":"secret-1"}`, http.StatusTooManyRequests, `"tooManyAttempts"`)
+	if f.password != "initial-pw" {
+		t.Error("password changed after too many attempts")
+	}
+}
+
+// TestNoPasswordChange: a session that need not change the password starts
+// with the choice; one already chosen goes straight home.
+func TestNoPasswordChange(t *testing.T) {
+	f := newFake()
+	f.session.MustChangePassword = false
+	f.session.Warehouse = &store.CodeName{Code: "WH1", Name: "Lager München"}
+	f.session.Role = &store.CodeName{Code: "ADMIN", Name: "Administrator"}
+	useBackend(t, f, nil)
+	c := startChild(t)
+	c.bindUser(f)
+	c.expect("GET", "/", "", http.StatusOK, "Logged in as", "WH1</span> Lager München")
+
+	// The user was deactivated meanwhile.
+	f.mu.Lock()
+	f.user.Active = false
+	f.mu.Unlock()
+	c.expect("GET", "/api/session/options", "", http.StatusForbidden, `"userInactive"`)
+
+	// The database is down.
+	f.mu.Lock()
+	f.user.Active, f.fail = true, errors.New("down")
+	f.mu.Unlock()
+	c.expect("GET", "/api/session/options", "", http.StatusServiceUnavailable, `"unavailable"`)
+}
+
+// TestBindFails: a bind that cannot be served ends the Child with an error,
+// so Mum sees the failure at once.
+func TestBindFails(t *testing.T) {
+	other := newFake()
+	other.session.UserID = bson.NewObjectID()
+	for _, tc := range []struct {
+		name string
+		b    backend
+		err  error
+		m    func(*fakeBackend) proc.Message
+	}{
+		{"user without id", newFake(), nil, func(*fakeBackend) proc.Message {
+			return proc.Message{Type: proc.MsgBind, Kind: proc.KindSession, PrincipalID: "s1", Token: "tok", Username: "anna"}
+		}},
+		{"database down", nil, errors.New("down"), nil},
+		{"session missing", newFake(), nil, func(f *fakeBackend) proc.Message {
+			return proc.Message{Type: proc.MsgBind, Kind: proc.KindSession, PrincipalID: "s9", Token: "tok", UserID: f.user.ID.Hex(), Username: "anna"}
+		}},
+		{"session of another user", other, nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			useBackend(t, tc.b, tc.err)
+			c := startChild(t)
+			f, _ := tc.b.(*fakeBackend)
+			if f == nil {
+				f = newFake()
+			}
+			m := proc.Message{Type: proc.MsgBind, Kind: proc.KindSession, PrincipalID: "s1", Token: "tok", UserID: f.user.ID.Hex(), Username: "anna"}
+			if tc.m != nil {
+				m = tc.m(f)
+			}
+			if err := c.enc.Encode(m); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case err := <-c.done:
+				if err == nil {
+					t.Fatal("Run ended without an error")
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("Child still running after a failed bind")
+			}
+			if f, ok := tc.b.(*fakeBackend); ok && tc.m == nil && !f.closed {
+				t.Error("backend not closed after a failed bind")
+			}
+		})
+	}
+}

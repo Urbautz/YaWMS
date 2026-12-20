@@ -3,28 +3,33 @@ package mum
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 
 	"github.com/Urbautz/YaWMS/server/internal/password"
 	"github.com/Urbautz/YaWMS/server/internal/store"
 )
 
 // loginFront returns a front whose user store holds anna (active, password
-// "secret") and olaf (inactive, same password).
-func loginFront(t *testing.T) *front {
+// "secret") and olaf (inactive, same password), and whose sessions are
+// stored in memory. It returns the users too, for changes during a test.
+func loginFront(t *testing.T) (*front, map[string]store.LoginUser) {
 	t.Helper()
 	hash, err := password.Hash("secret")
 	if err != nil {
 		t.Fatal(err)
 	}
 	users := map[string]store.LoginUser{
-		"anna": {Username: "anna", DisplayName: "Anna Admin", PasswordHash: hash, Active: true, MustChangePassword: true},
-		"olaf": {Username: "olaf", PasswordHash: hash, Active: false},
+		"anna": {ID: bson.NewObjectID(), Username: "anna", DisplayName: "Anna Admin", PasswordHash: hash, Active: true, MustChangePassword: true},
+		"olaf": {ID: bson.NewObjectID(), Username: "olaf", PasswordHash: hash, Active: false},
 	}
 	f := newFront("unused", 10, slog.New(slog.DiscardHandler))
 	f.findUser = func(_ context.Context, name string) (store.LoginUser, error) {
@@ -34,7 +39,58 @@ func loginFront(t *testing.T) *front {
 		}
 		return u, nil
 	}
-	return f
+	f.persist = &memSessions{m: map[string]store.Session{}}
+	return f, users
+}
+
+// memSessions is a sessionStore in memory.
+type memSessions struct {
+	mu   sync.Mutex
+	m    map[string]store.Session
+	fail error // returned by Create, if set
+}
+
+func (m *memSessions) Create(_ context.Context, s store.Session) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.fail != nil {
+		return m.fail
+	}
+	m.m[s.TokenHash] = s
+	return nil
+}
+
+func (m *memSessions) Find(_ context.Context, hash string) (store.Session, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, ok := m.m[hash]
+	if !ok || !s.ExpiresAt.After(time.Now()) {
+		return s, store.ErrNotFound
+	}
+	return s, nil
+}
+
+func (m *memSessions) Touch(_ context.Context, hash string, lastSeen, expires time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if s, ok := m.m[hash]; ok {
+		s.LastSeenAt, s.ExpiresAt = lastSeen, expires
+		m.m[hash] = s
+	}
+	return nil
+}
+
+func (m *memSessions) Delete(_ context.Context, hash string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.m, hash)
+	return nil
+}
+
+func (m *memSessions) len() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.m)
 }
 
 // post sends a JSON POST from client 10.0.0.1 to f; mod may change the request first.
@@ -64,7 +120,7 @@ func sessionCookie(rec *httptest.ResponseRecorder) *http.Cookie {
 }
 
 func TestLoginRejects(t *testing.T) {
-	f := loginFront(t)
+	f, _ := loginFront(t)
 	cases := []struct {
 		name string
 		body string
@@ -102,11 +158,12 @@ func TestLoginRejects(t *testing.T) {
 }
 
 func TestLoginAndLogout(t *testing.T) {
-	f := loginFront(t)
-	anon := f.newSession(nil) // the anonymous session that served the login page
+	f, _ := loginFront(t)
+	anon, anonToken := f.newSession(nil) // the anonymous session that served the login page
+	f.register(anon)
 
 	// Usernames are trimmed and lowercased like the stored ones.
-	rec := post(f, "/login", `{"username":"  Anna ","password":"secret"}`, withCookie(anon.token))
+	rec := post(f, "/login", `{"username":"  Anna ","password":"secret"}`, withCookie(anonToken))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("login: status %d, body %s", rec.Code, rec.Body)
 	}
@@ -119,7 +176,7 @@ func TestLoginAndLogout(t *testing.T) {
 	}
 
 	ck := sessionCookie(rec)
-	if ck == nil || ck.Value == "" || ck.Value == anon.token || !ck.HttpOnly {
+	if ck == nil || ck.Value == "" || ck.Value == anonToken || !ck.HttpOnly {
 		t.Fatalf("login cookie = %+v; want a new HttpOnly token", ck)
 	}
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
@@ -129,7 +186,7 @@ func TestLoginAndLogout(t *testing.T) {
 		t.Fatalf("session after login = %+v", s)
 	}
 	old := httptest.NewRequest(http.MethodGet, "/", nil)
-	old.AddCookie(&http.Cookie{Name: SessionCookie, Value: anon.token})
+	old.AddCookie(&http.Cookie{Name: SessionCookie, Value: anonToken})
 	if f.lookup(old) != nil {
 		t.Error("the anonymous session still exists after login")
 	}
@@ -155,7 +212,7 @@ func TestLoginAndLogout(t *testing.T) {
 }
 
 func TestLoginRateLimit(t *testing.T) {
-	f := loginFront(t)
+	f, _ := loginFront(t)
 	now := time.Now()
 	f.attempts.now = func() time.Time { return now }
 
@@ -209,5 +266,103 @@ func TestLimiter(t *testing.T) {
 	l.prune()
 	if len(l.entries) != 0 {
 		t.Errorf("%d entries left after prune", len(l.entries))
+	}
+}
+
+// login logs anna in on f and returns the session cookie.
+func login(t *testing.T, f *front) *http.Cookie {
+	t.Helper()
+	rec := post(f, "/login", `{"username":"anna","password":"secret"}`, nil)
+	ck := sessionCookie(rec)
+	if rec.Code != http.StatusOK || ck == nil {
+		t.Fatalf("login: status %d, body %s", rec.Code, rec.Body)
+	}
+	return ck
+}
+
+func lookupBy(f *front, ck *http.Cookie) *session {
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.AddCookie(ck)
+	return f.lookup(req)
+}
+
+func TestSessionStored(t *testing.T) {
+	f, users := loginFront(t)
+	mem := f.persist.(*memSessions)
+	ck := login(t, f)
+
+	doc, err := mem.Find(context.Background(), store.HashSessionToken(ck.Value))
+	if err != nil {
+		t.Fatalf("session not stored: %v", err)
+	}
+	if doc.Username != "anna" || doc.UserID != users["anna"].ID || !doc.MustChangePassword ||
+		doc.RemoteAddr != "10.0.0.1" || !doc.ExpiresAt.After(time.Now().Add(f.idle)) {
+		t.Errorf("stored session = %+v", doc)
+	}
+	if doc.TokenHash == ck.Value {
+		t.Error("the token itself was stored")
+	}
+
+	// A restarted Mum (empty memory) restores the session from the store.
+	f2 := newFront("unused", 10, slog.New(slog.DiscardHandler))
+	f2.persist, f2.findUser = f.persist, f.findUser
+	s := lookupBy(f2, ck)
+	if s == nil || s.id != doc.SessionID || s.user == nil || s.user.id != users["anna"].ID {
+		t.Fatalf("restored session = %+v", s)
+	}
+	if lookupBy(f2, ck) != s {
+		t.Error("second lookup did not reuse the restored session")
+	}
+
+	// Logout deletes it from the store.
+	if rec := post(f2, "/logout", `{}`, withCookie(ck.Value)); rec.Code != http.StatusNoContent {
+		t.Fatalf("logout: status %d", rec.Code)
+	}
+	if mem.len() != 0 {
+		t.Error("stored session left after logout")
+	}
+	f3 := newFront("unused", 10, slog.New(slog.DiscardHandler))
+	f3.persist, f3.findUser = f.persist, f.findUser
+	if lookupBy(f3, ck) != nil {
+		t.Error("session restored after logout")
+	}
+}
+
+func TestStoredSessionOfInactiveUser(t *testing.T) {
+	f, users := loginFront(t)
+	ck := login(t, f)
+
+	anna := users["anna"]
+	anna.Active = false
+	users["anna"] = anna
+
+	f2 := newFront("unused", 10, slog.New(slog.DiscardHandler))
+	f2.persist, f2.findUser = f.persist, f.findUser
+	if lookupBy(f2, ck) != nil {
+		t.Fatal("session of a deactivated user was restored")
+	}
+	if f.persist.(*memSessions).len() != 0 {
+		t.Error("the stored session of a deactivated user was kept")
+	}
+}
+
+func TestLoginStoreDown(t *testing.T) {
+	f, _ := loginFront(t)
+	f.persist.(*memSessions).fail = errors.New("MongoDB is down")
+	rec := post(f, "/login", `{"username":"anna","password":"secret"}`, nil)
+	if rec.Code != http.StatusServiceUnavailable || sessionCookie(rec) != nil {
+		t.Fatalf("status %d, cookie %v; want 503 and no cookie", rec.Code, sessionCookie(rec))
+	}
+}
+
+// TestForwardedCrossOrigin: Mum refuses cross-origin changes before they reach a Child.
+func TestForwardedCrossOrigin(t *testing.T) {
+	f, _ := loginFront(t)
+	rec := post(f, "/api/password", `{}`, func(r *http.Request) { r.Header.Set("Sec-Fetch-Site", "cross-site") })
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status %d, want 403", rec.Code)
+	}
+	if len(f.sessions) != 0 {
+		t.Error("a refused request created a session")
 	}
 }

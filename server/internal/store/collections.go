@@ -12,6 +12,7 @@ const (
 	CollCompany    = "base.company"
 	CollWarehouse  = "base.warehouse"
 	CollProcess    = "sys.process" // runtime state of Dad and Mum (internal/proc)
+	CollSession    = "sys.session" // logged-in browser sessions (sessions.go)
 )
 
 // AccessAll in a user's warehouses or companies list grants access to all of

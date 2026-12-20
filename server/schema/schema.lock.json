@@ -4,8 +4,8 @@
     "validatorSha256": "605cd60be7f48c8dc0e2d08f3a3919225f1d815410a65c3f426e223124145a3f"
   },
   "base.config": {
-    "version": 2,
-    "validatorSha256": "9b8ff776b170508fdb38f998322499066151503e70781d521e5259d5d6fdb89d"
+    "version": 3,
+    "validatorSha256": "e015ed414c4a48d8093488b33b1541ff922302ea056c9afba8cc7b6390b35c6f"
   },
   "base.device": {
     "version": 2,
@@ -24,8 +24,8 @@
     "validatorSha256": "0293fa6315faf257ca399de0d3351bbef3245f2f418b603f3bff96bd42ef75d8"
   },
   "base.user": {
-    "version": 4,
-    "validatorSha256": "3cf77e2bb8bed7086a2941cbbb4d09e7dbd64fa1679ec0453e16649f4cc5bc5c"
+    "version": 5,
+    "validatorSha256": "02b4bbf64b9d6d41185c78a6dc508590d4a0395452641420503c4b6561f92dd6"
   },
   "base.warehouse": {
     "version": 2,
@@ -34,5 +34,9 @@
   "sys.process": {
     "version": 1,
     "validatorSha256": "744d8a18e5000deedbe818dc03ddff4e828335a996b836ce574f5ef8eb07b4d0"
+  },
+  "sys.session": {
+    "version": 1,
+    "validatorSha256": "f7a1a4a500823a884d88995df7790e7d62473ff75f7ccad4a90ab5f7881070b6"
   }
 }

@@ -52,6 +52,9 @@ type indexDef struct {
 	Unique                  bool   `bson:"unique"`
 	Sparse                  bool   `bson:"sparse"`
 	PartialFilterExpression bson.D `bson:"partialFilterExpression"`
+	// ExpireAfterSeconds makes a TTL index: MongoDB deletes a document this
+	// many seconds after the date in the (single) indexed field.
+	ExpireAfterSeconds *int32 `bson:"expireAfterSeconds"`
 }
 
 var (
@@ -60,7 +63,7 @@ var (
 	// get no validator, so a later schema change never applies to old entries.
 	templateFileKeys = []string{"version", "changelog", "description", "indexes"}
 	typeFileKeys     = []string{"name", "version", "changelog", "description", "jsonSchema"}
-	indexKeys        = []string{"name", "keys", "unique", "sparse", "partialFilterExpression"}
+	indexKeys        = []string{"name", "keys", "unique", "sparse", "partialFilterExpression", "expireAfterSeconds"}
 
 	collectionNameRE = regexp.MustCompile(`^[a-z][a-z0-9]*(\.[a-z][a-z0-9]*)+$`)
 	typeNameRE       = regexp.MustCompile(`^[a-z][a-zA-Z0-9]*$`)
@@ -304,6 +307,8 @@ func (f fileDef) validate(withSchema bool) error {
 			return fmt.Errorf("duplicate index name %q", ix.Name)
 		case len(ix.Keys) == 0:
 			return fmt.Errorf("index %q has no keys", ix.Name)
+		case ix.ExpireAfterSeconds != nil && (len(ix.Keys) != 1 || *ix.ExpireAfterSeconds < 0):
+			return fmt.Errorf("index %q: a TTL index needs exactly one key and expireAfterSeconds >= 0", ix.Name)
 		}
 		names[ix.Name] = true
 	}
@@ -337,6 +342,9 @@ func (f fileDef) collection() Collection {
 		}
 		if len(ix.PartialFilterExpression) > 0 {
 			o.SetPartialFilterExpression(ix.PartialFilterExpression)
+		}
+		if ix.ExpireAfterSeconds != nil {
+			o.SetExpireAfterSeconds(*ix.ExpireAfterSeconds)
 		}
 		c.Indexes = append(c.Indexes, mongo.IndexModel{Keys: ix.Keys, Options: o})
 	}

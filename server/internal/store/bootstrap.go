@@ -90,6 +90,7 @@ func Bootstrap(ctx context.Context, s *Store, opts BootstrapOptions) (BootstrapR
 					e("dad", DefaultMaxChildrenDad),
 					e("mum", DefaultMaxChildrenMum),
 				}),
+				e("passwordMinLength", DefaultPasswordMinLength),
 			}, nil
 		}},
 		{CollDeviceType, bson.D{e("code", WebDeviceType)}, "base.devicetype " + WebDeviceType, func() (bson.D, error) {

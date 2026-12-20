@@ -3,7 +3,9 @@
 //
 //   public/**                  copied as is (HTML, favicon, text font + its OFL license)
 //   src/login/login.ts   ->    dist/assets/login.js   (bundled ES module)
-//   src/login/login.css  ->    dist/assets/login.css  (bundled, @imports inlined; also used by home.html)
+//   src/login/login.css  ->    dist/assets/login.css  (bundled, @imports inlined; used by all pages)
+//   src/password/password.ts -> dist/assets/password.js
+//   src/select/select.ts ->    dist/assets/select.js
 //   src/home/home.ts     ->    dist/assets/home.js
 //   material-icons (npm) ->    dist/assets/fonts/     (icon font + its Apache-2.0 license)
 //
@@ -31,6 +33,8 @@ const options = {
   entryPoints: [
     { in: "src/login/login.ts", out: "assets/login" },
     { in: "src/login/login.css", out: "assets/login" },
+    { in: "src/password/password.ts", out: "assets/password" },
+    { in: "src/select/select.ts", out: "assets/select" },
     { in: "src/home/home.ts", out: "assets/home" },
   ],
   outdir: "dist",

@@ -14,7 +14,9 @@
 //
 // Login and logout: login.go.
 //
-// Still to come: sessions in MongoDB, API keys, the warm pool of
+// Logged-in sessions are stored in sys.session (session.go).
+//
+// Still to come: API keys, the warm pool of
 // spare Children, /readyz and /metrics.
 package mum
 
@@ -27,6 +29,8 @@ import (
 	"net/http"
 	"os"
 	"time"
+
+	"go.mongodb.org/mongo-driver/v2/mongo"
 
 	"github.com/Urbautz/YaWMS/server/internal/config"
 	"github.com/Urbautz/YaWMS/server/internal/proc"
@@ -123,9 +127,11 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger, opts Options
 		return fmt.Errorf("listen: %w", err)
 	}
 	f := newFront(opts.Executable, sc.MaxChildren.Mum, log)
+	f.host, f.idle = host, cfg.SessionIdleTimeout
 	f.findUser = func(ctx context.Context, username string) (store.LoginUser, error) {
 		return store.FindLoginUser(ctx, db, username)
 	}
+	f.persist = dbSessions{db}
 	srv := &http.Server{
 		Handler:           f,
 		ReadHeaderTimeout: 10 * time.Second,
@@ -167,4 +173,23 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger, opts Options
 	stopBeat()
 	log.Info("Mum stopped")
 	return runErr
+}
+
+// dbSessions keeps logged-in sessions in sys.session.
+type dbSessions struct{ db *mongo.Database }
+
+func (d dbSessions) Create(ctx context.Context, s store.Session) error {
+	return store.CreateSession(ctx, d.db, s)
+}
+
+func (d dbSessions) Find(ctx context.Context, tokenHash string) (store.Session, error) {
+	return store.FindSessionByToken(ctx, d.db, tokenHash)
+}
+
+func (d dbSessions) Touch(ctx context.Context, tokenHash string, lastSeen, expires time.Time) error {
+	return store.TouchSession(ctx, d.db, tokenHash, lastSeen, expires)
+}
+
+func (d dbSessions) Delete(ctx context.Context, tokenHash string) error {
+	return store.DeleteSession(ctx, d.db, tokenHash)
 }

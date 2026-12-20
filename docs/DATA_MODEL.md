@@ -8,7 +8,7 @@
 ## 1. Conventions
 
 - **Collection names:** lowercase `<area>.<entity>` in the singular, e.g. `base.user`. Names must never differ only in case (Dad warns about such collections).
-- **Area `sys.`:** runtime state of the processes (heartbeats, leases), not master data. It changes every few seconds, so it is **not versioned** and has no history.
+- **Area `sys.`:** runtime state (heartbeats, leases, logged-in sessions), not master data. It changes often, so it is **not versioned** and has no history.
 - **Strict validation:** every collection except the `.history` collections (§2) has a `$jsonSchema` validator with `validationLevel: strict`, `validationAction: error` and `additionalProperties: false`. The database rejects unknown fields and wrong types.
 - **Standard fields on master data:** `_id` (ObjectId), `createdAt`, `updatedAt`, `version`. The store sets these; callers never do.
 - **Business keys:** a unique `code`, uppercase (`^[A-Z0-9][A-Z0-9_.-]{0,31}$`), e.g. `FORKLIFT`, `FL-01`, `ADMIN`. References between collections use these codes.
@@ -40,7 +40,7 @@ Every collection is defined by a JSON file in `server/schema/collections/<name>.
 
 - **Format:** the files are parsed as MongoDB Extended JSON (relaxed). Key order is kept exactly as written, which matters for compound index keys.
 - **Typos fail:** unknown keys in a file or an index (e.g. `"histroy"`, `"uniqe"`) are rejected.
-- **Index options:** `name`, `keys`, `unique`, `sparse`, `partialFilterExpression`.
+- **Index options:** `name`, `keys`, `unique`, `sparse`, `partialFilterExpression`, `expireAfterSeconds` (a TTL index: MongoDB deletes a document once the date in its single key field is that many seconds in the past; used by `sys.session`).
 - **Shared types:** `server/schema/types/<name>.json` holds a reusable piece of `jsonSchema` (`name`, `version`, `changelog`, `description`, `jsonSchema`). A collection uses it with `{ "yawmsType": "address" }` in place of a property schema; the loader replaces it with a copy of the type's schema, because MongoDB's `$jsonSchema` has no `$ref`. A reference must be the only key of its object, and types cannot reference other types.
 - **History collections** are *not* defined one by one. `server/schema/history.json` is the single template for every `<name>.history` collection, which is generated for each file with `"history": true`. The template has only a version, a changelog, a description and indexes. It has **no `jsonSchema`, on purpose**: history collections get no validator, so a later schema change never applies to old entries. Each entry keeps the shape it was written with. A `jsonSchema` in the template is rejected.
 - **Lock file:** `server/schema/schema.lock.json` records each collection's version and a SHA-256 of its full validator, after type expansion. `go test` fails when a validator changed but its version did not, including when a shared type changed: then every collection that uses it needs a new version. After raising versions, record them with `go test ./internal/store -run TestSchemaLock -update-lock`.
@@ -115,7 +115,7 @@ History indexes: `docId_version_unique`, `changedAt`, `changedBy_changedAt`.
 ### 3.3 What is not versioned this way
 
 - `base.schema` is managed by Dad itself.
-- `sys.*` collections hold runtime state that changes every few seconds (§1).
+- `sys.*` collections hold runtime state that changes often (§1).
 - Stock and other transactional data will use an **immutable ledger** of movements instead (TECH_STACK §8), so there the history *is* the data.
 
 ---
@@ -126,13 +126,14 @@ History indexes: `docId_version_unique`, `changedAt`, `changedBy_changedAt`.
 |------------|-----------|----------------|
 | `base.schema` | no (managed by Dad) | 2 |
 | `base.company` | yes | 2 |
-| `base.config` | yes | 2 |
+| `base.config` | yes | 3 |
 | `base.devicetype` | yes | 3 |
 | `base.device` | yes | 2 |
 | `base.role` | yes | 2 |
-| `base.user` | yes, `passwordHash` excluded | 4 |
+| `base.user` | yes, `passwordHash` excluded | 5 |
 | `base.warehouse` | yes | 2 |
 | `sys.process` | no (runtime state) | 1 |
+| `sys.session` | no (runtime state) | 1 |
 | `<each versioned>.history` | (template `history.json`, no validator) | 2 |
 
 ### 4.1 Type `address`
@@ -167,6 +168,7 @@ A single document, `_id: "system"`.
 | `purgeAllowed` | bool | **false** | Test tooling may purge the database only when this is true. Change it with `yawms config purge-allowed true\|false`; `true` is refused when `YAWMS_ENV=production`, and Dad warns if it is ever true in production. |
 | `maxChildren.dad` | int 1–1,000 | 8 | Max Job Children run by Dad at once |
 | `maxChildren.mum` | int 1–100,000 | 500 | Max session/API-key Children run by Mum at once |
+| `passwordMinLength` | int 1–1,024 | 5 | Minimum length of a **new** password, in characters (Unicode code points). Checked when a user changes the password; existing passwords are not affected. (The upper limit is fixed at 1,024 bytes.) |
 
 ### `base.company`
 A company that owns stock: a **3PL client**, or the operator itself.
@@ -202,11 +204,12 @@ A warehouse run by the operator. Any company can have stock in any warehouse, so
 | `username` | string | Unique, **lowercase** `^[a-z0-9][a-z0-9._@-]{0,63}$` |
 | `displayName` | string | optional |
 | `passwordHash` | string | **argon2id hash in PHC format only** (RFC 9106 parameters); a plaintext password cannot be stored. Never copied into the history |
-| `mustChangePassword` | bool | optional; the user must set a new password at the next login |
+| `mustChangePassword` | bool | optional; the user must set a new password at the next login. Cleared when the user changes the password |
 | `roles` | string[] | Role codes (`base.role`), no duplicates |
 | `warehouses` | string[] | Warehouse codes the user may work in; `["*"]` = all, `[]` = none |
 | `companies` | string[] | Company codes the user may work for; `["*"]` = all, `[]` = none |
 | `active` | bool | Inactive users cannot log in |
+| `lastSelection` | object | optional; what the user chose at the last login, preselected at the next: `warehouse`, `role` (codes), `device` (code, optional), `at` (date). Written only when the choice differs from the stored one |
 
 The database enforces the shape of `warehouses` and `companies`: either exactly `["*"]`, or a list of distinct codes. The application has to check that the codes exist and that the access is honoured.
 
@@ -248,6 +251,24 @@ One document per Dad (`_id: "dad"`) and per Mum (`_id: "mum@<host>"`). It is the
 | `stop` | bool | Stop requested: the process stops, and its peer does not restart it |
 | `startedAt`, `heartbeatAt` | date | A heartbeat older than `YAWMS_HEARTBEAT_TIMEOUT` means the process is gone |
 
+### `sys.session`
+One document per **logged-in** browser session ([PROCESS_MODEL.md §4](PROCESS_MODEL.md#4-mum-the-front-door)). Mum creates it at login and deletes it at logout or when the session expires; the session's Child records the password change and the choice of warehouse, role and device. Anonymous sessions (the login page) are not stored.
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `_id` | string | SHA-256 (hex) of the session token in the cookie. The token itself is never stored, so read access to the database does not give access to sessions |
+| `sessionId` | string | Public id (hex), unique; used in logs and in the Child binding |
+| `userId`, `username`, `displayName` | objectId, string, string | The user at login; `displayName` optional |
+| `mustChangePassword` | bool | The user has to set a new password before anything else in this session |
+| `warehouse`, `role`, `device` | `{code, name}` | The current choice; missing until chosen. `device` is missing when the role operates no devices. The name is kept as it was when chosen |
+| `selectedAt` | date | optional; when the choice was last made |
+| `host` | string | Host of the Mum that created the session |
+| `remoteAddr`, `userAgent` | string | Client at login; `userAgent` truncated to 500 characters, optional |
+| `createdAt`, `lastSeenAt` | date | Login time; last request (written at most once a minute) |
+| `expiresAt` | date | `lastSeenAt` + `YAWMS_SESSION_IDLE_TIMEOUT` (+ 1 minute). A **TTL index** makes MongoDB delete the document after this, even if no Mum is running; readers also ignore expired documents, because the TTL monitor runs only once a minute |
+
+Indexes: `sessionId_unique`, `userId` (to find a user's sessions, e.g. to end them), `expiresAt_ttl`.
+
 ---
 
 ## 5. Initial data
@@ -256,7 +277,7 @@ After the schema step, Dad creates these documents if they are missing (`store.B
 
 | Collection | Document | Created when | Content |
 |------------|----------|--------------|---------|
-| `base.config` | `system` | missing | `purgeAllowed: false` (`true` only when `testreset` has just purged a purgeable database), `maxChildren: { dad: 8, mum: 500 }` |
+| `base.config` | `system` | missing | `purgeAllowed: false` (`true` only when `testreset` has just purged a purgeable database), `maxChildren: { dad: 8, mum: 500 }`, `passwordMinLength: 5` |
 | `base.devicetype` | `WEB` | missing | Web client (browser on desktop, tablet or handheld), no `maxWeightKg` |
 | `base.role` | `ADMIN` | missing | permissions `["*"]`, allowedDeviceTypes `["WEB"]` |
 | `base.company` | `OWN` "Own Company" | no company has `own: true` | `own: true`, placeholder address |

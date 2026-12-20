@@ -28,10 +28,10 @@ import (
 //	429  too many failed attempts; Retry-After says when to try again
 //	503  the user store is unavailable
 //
-// A login always starts a new session with a new token, and ends the
-// session the request came with (and its Child), so a token known before
-// login is worthless afterwards. The next request gets a new Child, bound
-// to the user.
+// A login always starts a new session with a new token, stored in
+// sys.session, and ends the session the request came with (and its Child),
+// so a token known before login is worthless afterwards. The next request
+// gets a new Child, bound to the user.
 //
 // POST /logout (JSON, may be empty: {}) ends the session: 204.
 //
@@ -107,13 +107,28 @@ func (f *front) login(w http.ResponseWriter, r *http.Request) {
 	}
 	f.attempts.succeeded(username)
 
+	s, token := f.newSession(u)
+	now := time.Now()
+	err = f.persist.Create(ctx, store.Session{
+		TokenHash: s.tokenHash, SessionID: s.id,
+		UserID: u.id, Username: u.username, DisplayName: u.displayName,
+		MustChangePassword: mustChange,
+		Host:               f.host, RemoteAddr: client, UserAgent: r.UserAgent(),
+		CreatedAt: now, LastSeenAt: now, ExpiresAt: f.expiry(now),
+	})
+	if err != nil {
+		f.log.Error("login: cannot store the session", "user", u.username, "err", err)
+		w.Header().Set("Retry-After", "5")
+		writeJSONError(w, http.StatusServiceUnavailable, "service unavailable")
+		return
+	}
 	old := f.lookup(r)
-	s := f.newSession(u)
-	setSessionCookie(w, r, s.token)
+	f.register(s)
+	setSessionCookie(w, r, token)
 	if old != nil {
 		f.endSession(old, childGrace)
 	}
-	f.log.Info("login", "user", u.username, "session", s.id, "remote", client)
+	f.log.Info("login", "user", u.username, "session", s.id, "remote", client, "mustChangePassword", mustChange)
 
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
@@ -171,7 +186,7 @@ func (f *front) authenticate(ctx context.Context, username, pw string) (*user, b
 	if !found || !ok || !u.Active {
 		return nil, false, errBadCredentials
 	}
-	return &user{id: u.ID.Hex(), username: u.Username, displayName: u.DisplayName}, u.MustChangePassword, nil
+	return &user{id: u.ID, username: u.Username, displayName: u.DisplayName}, u.MustChangePassword, nil
 }
 
 // dummyHash is checked when the user does not exist, so that answer takes as long as a wrong password.

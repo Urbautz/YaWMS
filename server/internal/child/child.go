@@ -3,10 +3,15 @@
 // parent binds it to over the control channel (stdin/stdout, §8.1).
 //
 // A session Child serves the web front end (module web). The bind message
-// says whether its session is logged in: if not, "/" is the login page (Mum
-// handles the login itself, then binds a new Child for the user); if so, "/"
-// is the app, for now a page that shows who is logged in.
-// Still to come: GraphQL, loading the user from MongoDB, job Children.
+// says whether its session is logged in:
+//   - not logged in: "/" is the login page. Mum handles the login itself,
+//     then binds a new Child for the user. This Child needs no database.
+//   - logged in: the Child connects to MongoDB and loads its session from
+//     sys.session. It walks the user through changing the password (if
+//     required) and choosing warehouse, role and device, then serves the app
+//     (session.go).
+//
+// Still to come: GraphQL, job Children.
 package child
 
 import (
@@ -36,9 +41,13 @@ import (
 	"github.com/Urbautz/YaWMS/web"
 )
 
+// bindTimeout bounds connecting to MongoDB and loading the session at bind.
+const bindTimeout = 8 * time.Second
+
 // Run serves until the parent sends shutdown, the control channel in reaches
 // EOF (the parent is gone), or ctx ends. id names the Child in logs and in
-// its socket's file name.
+// its socket's file name. A bind that fails ends the Child with an error,
+// so the parent sees the failure at once.
 func Run(ctx context.Context, cfg *config.Config, log *slog.Logger, id string, in io.Reader, out io.Writer) error {
 	if err := os.MkdirAll(cfg.RuntimeDir, 0o700); err != nil {
 		return fmt.Errorf("runtime directory: %w", err)
@@ -51,7 +60,8 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger, id string, i
 	}
 	defer os.Remove(socket)
 
-	h := &handler{id: id, log: log}
+	h := &handler{id: id, cfg: cfg, log: log}
+	defer h.close()
 	srv := &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second, ErrorLog: slog.NewLogLogger(log.Handler(), slog.LevelWarn)}
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- srv.Serve(ln) }()
@@ -80,9 +90,9 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger, id string, i
 			}
 			switch m.Type {
 			case proc.MsgBind:
-				if err := h.bind(m); err != nil {
-					log.Error("bind refused", "err", err)
-					continue
+				if err := h.bind(ctx, m); err != nil {
+					_ = srv.Close()
+					return fmt.Errorf("bind: %w", err)
 				}
 				log.Info("Child bound", "kind", m.Kind, "principal", m.PrincipalID, "user", m.Username)
 				if err := enc.Encode(proc.Message{Type: proc.MsgBound, PrincipalID: m.PrincipalID}); err != nil {
@@ -133,47 +143,75 @@ func shutdown(srv *http.Server, grace time.Duration, log *slog.Logger) error {
 // handler serves the requests of the bound principal and rejects all others.
 type handler struct {
 	id  string
+	cfg *config.Config
 	log *slog.Logger
 
 	mu        sync.RWMutex
 	kind      string
 	principal string
 	token     string
-	user      sessionUser // zero if the session is not logged in
+	db        backend       // nil unless logged in
+	state     *sessionState // nil unless logged in
 
 	requests atomic.Int64
 }
 
-// sessionUser is the logged-in user of a session Child, from the bind message.
-type sessionUser struct {
-	ID          string
-	Username    string
-	DisplayName string
-}
-
-func (h *handler) bind(m proc.Message) error {
+// bind binds the Child to its principal. For a logged-in session it
+// connects to MongoDB and loads the session.
+func (h *handler) bind(ctx context.Context, m proc.Message) error {
 	if m.PrincipalID == "" || m.Token == "" {
 		return errors.New("bind without principal or token")
 	}
 	if m.Kind != proc.KindSession {
 		return fmt.Errorf("kind %q is not supported yet", m.Kind)
 	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.principal != "" {
-		return fmt.Errorf("already bound to %s", h.principal)
-	}
 	if (m.UserID == "") != (m.Username == "") {
 		return errors.New("bind with an incomplete user")
 	}
+	h.mu.RLock()
+	bound := h.principal
+	h.mu.RUnlock()
+	if bound != "" {
+		return fmt.Errorf("already bound to %s", bound)
+	}
+
+	var (
+		db    backend
+		state *sessionState
+	)
+	if m.UserID != "" {
+		ctx, cancel := context.WithTimeout(ctx, bindTimeout)
+		defer cancel()
+		var err error
+		if db, err = openBackend(ctx, h.cfg); err != nil {
+			return err
+		}
+		if state, err = loadSessionState(ctx, db, m); err != nil {
+			db.Close()
+			return err
+		}
+	}
+
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	h.kind, h.principal, h.token = m.Kind, m.PrincipalID, m.Token
-	h.user = sessionUser{ID: m.UserID, Username: m.Username, DisplayName: m.DisplayName}
+	h.db, h.state = db, state
 	return nil
+}
+
+func (h *handler) close() {
+	h.mu.Lock()
+	db := h.db
+	h.db = nil
+	h.mu.Unlock()
+	if db != nil {
+		db.Close()
+	}
 }
 
 func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.mu.RLock()
-	principal, token, user := h.principal, h.token, h.user
+	principal, token, loggedIn := h.principal, h.token, h.state != nil
 	h.mu.RUnlock()
 
 	if principal == "" {
@@ -189,41 +227,52 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	isAsset := strings.HasPrefix(r.URL.Path, assetPrefix)
-	if !isAsset && r.URL.Path != "/" {
-		http.NotFound(w, r)
-		return
-	}
-	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		w.Header().Set("Allow", "GET, HEAD")
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-
 	n := h.requests.Add(1)
 	h.log.Debug("request", "method", r.Method, "path", r.URL.Path, "n", n)
 	setSecurityHeaders(w)
 
-	if isAsset {
+	switch {
+	case strings.HasPrefix(r.URL.Path, assetPrefix):
+		if !allowMethods(w, r, http.MethodGet, http.MethodHead) {
+			return
+		}
 		if strings.HasSuffix(r.URL.Path, "/") {
 			http.NotFound(w, r) // no directory listings
 			return
 		}
 		w.Header().Set("Cache-Control", "no-cache")
 		assets.ServeHTTP(w, r)
-		return
-	}
 
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	if user.Username == "" {
+	case loggedIn:
+		h.serveSession(w, r)
+
+	case r.URL.Path == "/":
+		if !allowMethods(w, r, http.MethodGet, http.MethodHead) {
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Length", strconv.Itoa(len(loginPage)))
 		_, _ = w.Write(loginPage)
-		return
+
+	case strings.HasPrefix(r.URL.Path, "/api/"):
+		writeJSONError(w, http.StatusUnauthorized, "notLoggedIn")
+
+	default:
+		http.NotFound(w, r)
 	}
-	if err := homePage.Execute(w, user); err != nil {
-		h.log.Error("home page", "err", err)
+}
+
+// allowMethods answers 405 and returns false unless r uses one of methods.
+func allowMethods(w http.ResponseWriter, r *http.Request, methods ...string) bool {
+	for _, m := range methods {
+		if r.Method == m {
+			return true
+		}
 	}
+	w.Header().Set("Allow", strings.Join(methods, ", "))
+	http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	return false
 }
 
 // setSecurityHeaders sets the headers every response of the web front end
@@ -254,10 +303,9 @@ func init() {
 
 var (
 	loginPage = mustRead(web.Public, "login.html")
-	// homePage is the page of a logged-in session, for now only "logged in as".
-	// It is an html/template filled with the sessionUser.
-	homePage = template.Must(template.ParseFS(web.Public, "home.html"))
-	assets   = http.StripPrefix(strings.TrimSuffix(assetPrefix, "/"), http.FileServerFS(mustSub(web.Public, "assets")))
+	// pages of a logged-in session: html/templates filled with pageData (session.go)
+	pages  = template.Must(template.ParseFS(web.Public, "partials.html", "password.html", "select.html", "home.html"))
+	assets = http.StripPrefix(strings.TrimSuffix(assetPrefix, "/"), http.FileServerFS(mustSub(web.Public, "assets")))
 )
 
 func mustRead(fsys fs.FS, name string) []byte {
@@ -274,4 +322,21 @@ func mustSub(fsys fs.FS, dir string) fs.FS {
 		panic(err)
 	}
 	return sub
+}
+
+// writeJSON answers with v as JSON.
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+// writeJSONError answers {"error": code} plus optional extra fields.
+func writeJSONError(w http.ResponseWriter, status int, code string, extra ...any) {
+	body := map[string]any{"error": code}
+	for i := 0; i+1 < len(extra); i += 2 {
+		body[extra[i].(string)] = extra[i+1]
+	}
+	writeJSON(w, status, body)
 }

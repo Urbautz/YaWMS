@@ -1,11 +1,13 @@
 /*
- * Login page and, for now, the "logged in as" page (home.html).
- * Uses only the tokens from tokens.css, which esbuild inlines here.
+ * The login page and the pages of a logged-in session (password.html,
+ * select.html, home.html). Uses only the tokens from tokens.css, which
+ * esbuild inlines here, like the other @imports.
  */
 
 @import "../styles/tokens.css";
 @import "../styles/fonts.css";
 @import "../styles/icons.css";
+@import "../components/combobox.css";
 
 *,
 *::before,
@@ -61,8 +63,10 @@ body {
   gap: var(--sp-5);
   margin-bottom: var(--sp-7);
 
-  & h1 {
+  & h1,
+  & .brand-name {
     margin: 0;
+    color: var(--c-text);
     font-size: var(--fs-lg);
     font-weight: 650;
     letter-spacing: 0.01em;
@@ -310,8 +314,156 @@ input:-webkit-autofill {
   font-size: var(--fs-sm);
 }
 
-#logout {
-  width: 100%;
+/* Page heading below the brand (password.html, select.html) */
+
+.page-title {
+  margin: 0 0 var(--sp-2);
+  font-size: var(--fs-md);
+  font-weight: 650;
+}
+
+.page-intro {
+  margin: 0 0 var(--sp-6);
+  color: var(--c-text-muted);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+
+.field-hint {
+  margin: 0;
+  color: var(--c-text-faint);
+  font-size: var(--fs-sm);
+}
+
+/* Secondary actions below a form: Cancel, Sign out */
+
+.page-actions {
+  display: flex;
+  justify-content: center;
+  gap: var(--sp-6);
+  margin-top: var(--sp-6);
+}
+
+.link-button {
+  padding: var(--sp-1) var(--sp-2);
+  background: none;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--c-text-muted);
+  font: inherit;
+  font-size: var(--fs-sm);
+  text-decoration: none;
+  cursor: pointer;
+
+  &:hover {
+    color: var(--c-text);
+    text-decoration: underline;
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--c-accent);
+    outline-offset: 2px;
+  }
+
+  &:disabled {
+    cursor: default;
+    opacity: 0.6;
+  }
+}
+
+/* Secondary buttons (home.html) */
+
+.button-row {
+  display: flex;
+  gap: var(--sp-4);
+
+  & > * {
+    flex: 1;
+  }
+}
+
+.secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-3);
+  height: calc(var(--control-h) + 2px);
+  padding: 0 var(--sp-5);
+  background: var(--c-surface-2);
+  border: 1px solid var(--c-border-strong);
+  border-radius: var(--radius);
+  color: var(--c-text);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+  transition: border-color var(--transition), background var(--transition);
+
+  &:hover {
+    background: var(--c-surface-3);
+    border-color: var(--c-text-faint);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--c-accent);
+    outline-offset: 2px;
+  }
+
+  &:disabled {
+    cursor: default;
+    opacity: 0.6;
+  }
+
+  & .icon {
+    color: var(--c-text-muted);
+    font-size: var(--icon-size);
+  }
+}
+
+/* Chosen workplace (home.html) */
+
+.workplace {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  margin: 0 0 var(--sp-7);
+
+  & dt {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    color: var(--c-text-muted);
+    font-size: var(--fs-xs);
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+
+    & .icon {
+      font-size: var(--icon-size-sm);
+    }
+  }
+
+  & dd {
+    margin: var(--sp-1) 0 0;
+    overflow-wrap: anywhere;
+  }
+}
+
+.wp-code {
+  margin-right: var(--sp-2);
+  color: var(--c-accent);
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 /* The busy spinner replaces the button's content, icon included. */
@@ -336,7 +488,8 @@ input:-webkit-autofill {
     font-size: 16px;
   }
 
-  .primary {
+  .primary,
+  .secondary {
     font-size: var(--fs-md);
   }
 }

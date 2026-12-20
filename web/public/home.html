@@ -1,54 +1,67 @@
 <!DOCTYPE html>
 <!--
-  Page of a logged-in session; for now it only shows who is logged in.
-  This is a Go html/template: the session's Child fills it with the user
-  (.Username, .DisplayName) and escapes the values.
+  Page of a logged-in session once warehouse and role are chosen; for now it
+  shows who is logged in and where. Go html/template, filled by the
+  session's Child: .Name, .Username, .DisplayName, .Warehouse, .Role,
+  .Device (code and name each; .Device may be missing).
 -->
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="dark">
-<meta name="theme-color" content="#0e1113">
-<title>YaWMS</title>
-<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
-<link rel="preload" href="/assets/fonts/material-icons.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/assets/login.css">
+{{template "head" "Home"}}
 <script type="module" src="/assets/home.js"></script>
 </head>
 <body>
 <main class="login">
   <section class="login-card" aria-labelledby="home-title">
-    <header class="login-brand">
-      <svg class="login-logo" viewBox="0 0 32 32" aria-hidden="true">
-        <rect x="1" y="1" width="30" height="30" rx="7"/>
-        <path d="M8 22h16M8 16h16M8 10h16M11 7v18M21 7v18"/>
-      </svg>
-      <div>
-        <h1 id="home-title">YaWMS</h1>
-        <p>Warehouse Management</p>
-      </div>
-    </header>
+    {{template "brand"}}
+    <h1 id="home-title" class="visually-hidden">Home</h1>
 
     <div class="signed-in">
       <span class="icon icon-lg" aria-hidden="true" translate="no">account_circle</span>
       <div>
         <p class="signed-in-label">Logged in as</p>
-        <p class="signed-in-name">{{if .DisplayName}}{{.DisplayName}}{{else}}{{.Username}}{{end}}</p>
+        <p class="signed-in-name">{{.Name}}</p>
         {{- if .DisplayName}}
         <p class="signed-in-user">{{.Username}}</p>
         {{- end}}
       </div>
     </div>
 
+    <dl class="workplace">
+      {{- with .Warehouse}}
+      <div>
+        <dt><span class="icon" aria-hidden="true" translate="no">warehouse</span>Warehouse</dt>
+        <dd><span class="wp-code">{{.Code}}</span> {{.Name}}</dd>
+      </div>
+      {{- end}}
+      {{- with .Role}}
+      <div>
+        <dt><span class="icon" aria-hidden="true" translate="no">badge</span>Role</dt>
+        <dd><span class="wp-code">{{.Code}}</span> {{.Name}}</dd>
+      </div>
+      {{- end}}
+      {{- with .Device}}
+      <div>
+        <dt><span class="icon" aria-hidden="true" translate="no">devices</span>Device</dt>
+        <dd><span class="wp-code">{{.Code}}</span> {{.Name}}</dd>
+      </div>
+      {{- end}}
+    </dl>
+
     <p class="message" id="home-message" role="alert" hidden></p>
 
-    <button type="button" class="primary" id="logout">
-      <span class="icon" aria-hidden="true" translate="no">logout</span>
-      Sign out
-    </button>
+    <div class="button-row">
+      <a class="secondary" href="/select">
+        <span class="icon" aria-hidden="true" translate="no">swap_horiz</span>
+        Change
+      </a>
+      <button type="button" class="secondary" id="logout">
+        <span class="icon" aria-hidden="true" translate="no">logout</span>
+        Sign out
+      </button>
+    </div>
   </section>
-  <p class="login-foot">YaWMS · Yet Another WMS</p>
+  {{template "foot"}}
 </main>
 </body>
 </html>

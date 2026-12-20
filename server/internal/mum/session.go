@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"go.mongodb.org/mongo-driver/v2/bson"
+
 	"github.com/Urbautz/YaWMS/server/internal/proc"
 	"github.com/Urbautz/YaWMS/server/internal/store"
 )
@@ -16,25 +18,31 @@ import (
 // SessionCookie is the name of the cookie that carries the session token.
 const SessionCookie = "yawms_session"
 
+const (
+	// touchInterval: a logged-in session's activity is written to
+	// sys.session at most this often.
+	touchInterval = time.Minute
+	dbTimeout     = 5 * time.Second
+)
+
 // user is the logged-in user of a session.
 type user struct {
-	id          string
+	id          bson.ObjectID
 	username    string
 	displayName string
 }
 
 // session is one browser session. Every client without a valid session
 // cookie gets a new, anonymous session (user nil), whose Child serves the
-// login page. A login replaces it with a new session for the user, with a
-// new token (login.go).
-//
-// Sessions live in Mum's memory for now, so a Mum restart logs everybody out.
-// They move to MongoDB later (docs/PROCESS_MODEL.md §4).
+// login page; anonymous sessions live only in Mum's memory. A login
+// replaces it with a new session for the user, with a new token, which is
+// also stored in sys.session (login.go), so it survives a Mum restart.
 type session struct {
-	id       string // public id: in logs and in the Child binding; not secret
-	token    string // the cookie value; secret, never log it
-	user     *user  // nil until logged in; never changes
-	lastSeen atomic.Int64
+	id        string // public id: in logs and in the Child binding; not secret
+	tokenHash string // store.HashSessionToken of the cookie value
+	user      *user  // nil until logged in; never changes
+	lastSeen  atomic.Int64
+	persisted atomic.Int64 // when lastSeen was last written to sys.session (UnixNano)
 
 	mu      sync.Mutex // serializes starting the session's Child
 	child   *child
@@ -43,21 +51,32 @@ type session struct {
 
 func (s *session) touch() { s.lastSeen.Store(time.Now().UnixNano()) }
 
+// sessionStore keeps logged-in sessions (sys.session; dbSessions in production).
+type sessionStore interface {
+	Create(ctx context.Context, s store.Session) error
+	Find(ctx context.Context, tokenHash string) (store.Session, error) // store.ErrNotFound if missing or expired
+	Touch(ctx context.Context, tokenHash string, lastSeen, expires time.Time) error
+	Delete(ctx context.Context, tokenHash string) error
+}
+
 // front is Mum's HTTP front door: it handles login and logout, and maps each
 // other request's session to the session's Child and forwards the request to it.
 type front struct {
 	exe         string
+	host        string
 	maxChildren int
+	idle        time.Duration // YAWMS_SESSION_IDLE_TIMEOUT
 	log         *slog.Logger
 	stopping    atomic.Bool
 
 	// findUser reads a user for login (store.FindLoginUser in production).
 	findUser func(ctx context.Context, username string) (store.LoginUser, error)
+	persist  sessionStore
 	attempts *limiter      // failed logins per username and per client
 	hashing  chan struct{} // slots for concurrent password checks
 
 	mu       sync.Mutex
-	sessions map[string]*session // by token (the cookie value, secret)
+	sessions map[string]*session // by token hash
 	children map[*child]struct{} // all running Children, bound or not
 	starting int                 // Children being started, counted against maxChildren
 }
@@ -65,11 +84,14 @@ type front struct {
 func newFront(exe string, maxChildren int, log *slog.Logger) *front {
 	return &front{
 		exe:         exe,
+		host:        "localhost",
 		maxChildren: maxChildren,
+		idle:        8 * time.Hour,
 		log:         log,
 		findUser: func(context.Context, string) (store.LoginUser, error) {
 			return store.LoginUser{}, errors.New("no user store")
 		},
+		persist:  noSessionStore{},
 		attempts: newLimiter(),
 		hashing:  make(chan struct{}, maxConcurrentHashes),
 		sessions: map[string]*session{},
@@ -100,14 +122,23 @@ func (f *front) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.logout(w, r)
 		return
 	}
+	// Changes (POST …) must come from our own pages. Mum checks this for the
+	// Children, because only Mum sees the Host the browser used.
+	if err := crossOrigin.Check(r); err != nil {
+		writeJSONError(w, http.StatusForbidden, "cross-origin request refused")
+		return
+	}
 
 	s := f.lookup(r)
 	if s == nil {
-		s = f.newSession(nil)
-		setSessionCookie(w, r, s.token)
+		var token string
+		s, token = f.newSession(nil)
+		f.register(s)
+		setSessionCookie(w, r, token)
 		f.log.Info("new session", "session", s.id, "remote", r.RemoteAddr)
 	}
 	s.touch()
+	f.persistTouch(s)
 
 	c, err := f.childOf(r.Context(), s)
 	if err != nil {
@@ -149,33 +180,109 @@ func clearSessionCookie(w http.ResponseWriter) {
 	http.SetCookie(w, &http.Cookie{Name: SessionCookie, Path: "/", MaxAge: -1})
 }
 
-// lookup returns the request's session, or nil if it has no valid session cookie.
+// lookup returns the request's session, or nil if it has no valid session
+// cookie. A logged-in session that is not in memory (Mum was restarted) is
+// restored from sys.session, if its user is still active.
 func (f *front) lookup(r *http.Request) *session {
 	ck, err := r.Cookie(SessionCookie)
 	if err != nil || ck.Value == "" {
 		return nil
 	}
+	hash := store.HashSessionToken(ck.Value)
 	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.sessions[ck.Value]
-}
-
-// newSession creates a session for u, or an anonymous one if u is nil.
-func (f *front) newSession(u *user) *session {
-	s := &session{id: proc.NewID(6), token: proc.NewID(32), user: u}
-	s.touch()
-	f.mu.Lock()
-	f.sessions[s.token] = s
+	s := f.sessions[hash]
 	f.mu.Unlock()
+	if s != nil {
+		return s
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), dbTimeout)
+	defer cancel()
+	doc, err := f.persist.Find(ctx, hash)
+	if err != nil {
+		if !errors.Is(err, store.ErrNotFound) && r.Context().Err() == nil {
+			f.log.Warn("cannot read session", "err", err)
+		}
+		return nil
+	}
+	u, err := f.findUser(ctx, doc.Username)
+	if err != nil || !u.Active || u.ID != doc.UserID {
+		f.log.Info("stored session dropped: user missing or inactive", "session", doc.SessionID, "user", doc.Username)
+		if err := f.persist.Delete(ctx, hash); err != nil {
+			f.log.Warn("cannot delete session", "session", doc.SessionID, "err", err)
+		}
+		return nil
+	}
+	s = &session{id: doc.SessionID, tokenHash: hash,
+		user: &user{id: u.ID, username: u.Username, displayName: u.DisplayName}}
+	s.lastSeen.Store(doc.LastSeenAt.UnixNano())
+	s.persisted.Store(doc.LastSeenAt.UnixNano())
+
+	f.mu.Lock()
+	if other := f.sessions[hash]; other != nil { // restored by a parallel request
+		s = other
+	} else {
+		f.sessions[hash] = s
+	}
+	f.mu.Unlock()
+	f.log.Info("session restored", "session", s.id, "user", s.user.username)
 	return s
 }
 
-// endSession removes s and stops its Child in the background. Requests
-// that already hold s get errSessionExpired instead of a new Child.
-func (f *front) endSession(s *session, grace time.Duration) {
+// newSession creates a session for u, or an anonymous one if u is nil, and
+// returns it with its token (the cookie value). It is not registered yet.
+func (f *front) newSession(u *user) (*session, string) {
+	token := proc.NewID(32)
+	s := &session{id: proc.NewID(6), tokenHash: store.HashSessionToken(token), user: u}
+	s.touch()
+	s.persisted.Store(s.lastSeen.Load())
+	return s, token
+}
+
+func (f *front) register(s *session) {
 	f.mu.Lock()
-	if f.sessions[s.token] == s {
-		delete(f.sessions, s.token)
+	f.sessions[s.tokenHash] = s
+	f.mu.Unlock()
+}
+
+// persistTouch writes a logged-in session's activity to sys.session, at
+// most every touchInterval. The stored expiry is one interval later than
+// Mum's own, so MongoDB never deletes a session that Mum still serves.
+func (f *front) persistTouch(s *session) {
+	if s.user == nil {
+		return
+	}
+	now := time.Now()
+	last := s.persisted.Load()
+	if now.UnixNano()-last < int64(touchInterval) || !s.persisted.CompareAndSwap(last, now.UnixNano()) {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), dbTimeout)
+		defer cancel()
+		if err := f.persist.Touch(ctx, s.tokenHash, now, f.expiry(now)); err != nil {
+			f.log.Warn("cannot record session activity", "session", s.id, "err", err)
+		}
+	}()
+}
+
+func (f *front) expiry(lastSeen time.Time) time.Time { return lastSeen.Add(f.idle + touchInterval) }
+
+// endSession ends s: it deletes the stored session first, so that no
+// request can restore it, then removes it from memory and stops its Child
+// in the background. Requests that already hold s get errSessionExpired
+// instead of a new Child.
+func (f *front) endSession(s *session, grace time.Duration) {
+	if s.user != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), dbTimeout)
+		if err := f.persist.Delete(ctx, s.tokenHash); err != nil {
+			f.log.Warn("cannot delete session; MongoDB removes it when it expires", "session", s.id, "err", err)
+		}
+		cancel()
+	}
+	f.mu.Lock()
+	if f.sessions[s.tokenHash] == s {
+		delete(f.sessions, s.tokenHash)
 	}
 	f.mu.Unlock()
 	go func() {
@@ -215,7 +322,7 @@ func (f *front) childOf(ctx context.Context, s *session) (*child, error) {
 
 	bind := proc.Message{Kind: proc.KindSession, PrincipalID: s.id}
 	if s.user != nil {
-		bind.UserID, bind.Username, bind.DisplayName = s.user.id, s.user.username, s.user.displayName
+		bind.UserID, bind.Username, bind.DisplayName = s.user.id.Hex(), s.user.username, s.user.displayName
 	}
 	c, err := startChild(ctx, f.exe, bind, f.log, f.removeChild)
 
@@ -288,3 +395,15 @@ func (f *front) stopChildren(grace time.Duration) {
 	}
 	wg.Wait()
 }
+
+// noSessionStore is the default until Run sets the real one: nothing is stored.
+type noSessionStore struct{}
+
+var errNoSessionStore = errors.New("no session store")
+
+func (noSessionStore) Create(context.Context, store.Session) error { return errNoSessionStore }
+func (noSessionStore) Find(context.Context, string) (store.Session, error) {
+	return store.Session{}, store.ErrNotFound
+}
+func (noSessionStore) Touch(context.Context, string, time.Time, time.Time) error { return nil }
+func (noSessionStore) Delete(context.Context, string) error                      { return nil }

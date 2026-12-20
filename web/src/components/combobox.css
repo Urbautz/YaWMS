@@ -1,0 +1,88 @@
+/* <yawms-combobox> (combobox.ts). Uses only the tokens from tokens.css. */
+
+yawms-combobox {
+  position: relative;
+  display: block;
+}
+
+.combo-input {
+  padding-right: calc(var(--control-h) + var(--sp-2));
+  text-overflow: ellipsis;
+}
+
+.combo-icon {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: grid;
+  place-items: center;
+  width: var(--control-h);
+  height: var(--control-h);
+  color: var(--c-text-faint);
+  cursor: pointer;
+}
+
+.combo-input:focus + .combo-icon,
+.combo-icon:hover {
+  color: var(--c-text);
+}
+
+.combo-input:disabled + .combo-icon {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.combo-list {
+  position: absolute;
+  z-index: 10;
+  top: calc(100% + var(--sp-1));
+  right: 0;
+  left: 0;
+  max-height: min(260px, 50vh);
+  margin: 0;
+  padding: var(--sp-1);
+  overflow-y: auto;
+  list-style: none;
+  background: var(--c-surface-3);
+  border: 1px solid var(--c-border-strong);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+
+  & li {
+    display: flex;
+    align-items: baseline;
+    gap: var(--sp-4);
+    min-height: calc(var(--control-h) - 4px);
+    padding: var(--sp-2) var(--sp-4);
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+  }
+
+  & li.active {
+    background: var(--c-accent-soft);
+  }
+
+  & li[aria-selected="true"] .combo-code {
+    color: var(--c-accent);
+  }
+
+  & .combo-empty {
+    color: var(--c-text-faint);
+    cursor: default;
+  }
+}
+
+.combo-code {
+  flex: none;
+  min-width: 4.5em;
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+
+.combo-name {
+  overflow: hidden;
+  color: var(--c-text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

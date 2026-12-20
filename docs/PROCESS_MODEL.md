@@ -53,7 +53,7 @@ The cost is more memory and more database connections than a single process woul
 
 At startup the Launcher starts **Dad**. Dad finds no Mum and starts one. From then on the two keep each other alive.
 
-**Implemented so far:** Dad ⇄ Mum supervision with heartbeats and leases (§6), `yawms stop`, and Mum's HTTP front door with one session Child per browser session, reached through the reverse proxy. Login with local accounts (password, argon2id) and logout (§4). Not yet implemented: the Launcher (`yawms start`), OIDC and API keys, sessions in MongoDB, the warm pool, job Children, `/readyz`, `/metrics`.
+**Implemented so far:** Dad ⇄ Mum supervision with heartbeats and leases (§6), `yawms stop`, and Mum's HTTP front door with one session Child per browser session, reached through the reverse proxy. Login with local accounts (password, argon2id) and logout (§4). Not yet implemented: the Launcher (`yawms start`), OIDC and API keys, the warm pool, job Children, `/readyz`, `/metrics`.
 
 ---
 
@@ -99,9 +99,15 @@ Dad does **not** serve HTTP or run business logic itself.
 - An unknown user, a wrong password and an inactive user all get the same `401`. They take the same time too: for an unknown user Mum checks a dummy hash. So neither the answer nor its timing shows which usernames exist.
 - Failed attempts are limited per username (5) and per client address (20) within 15 minutes (`429` with `Retry-After`). A successful login clears the username's count.
 - On success Mum creates a **new** session with a new token, bound to the user, and ends the anonymous session and its Child. A token known before login is worthless afterwards (no session fixation), and a Child that served anonymous requests never serves a user. The next request starts a Child bound to the user (`bind` carries `userId`, `username`, `displayName`).
-- `POST /logout` (same rules) ends the session and its Child.
-- Sessions are held in Mum's memory, so a Mum restart logs everybody out. `mustChangePassword` is reported in the login answer but not enforced yet.
+- Before the cookie is set, Mum stores the session in **`sys.session`** (only the SHA-256 of the token, plus user, `mustChangePassword`, client and expiry; DATA_MODEL.md). If MongoDB cannot store it, the login fails with `503` and no cookie.
+- `POST /logout` (same rules) deletes the session document, then ends the session and its Child.
 
+**Sessions** (`session.go`): Mum keeps the logged-in sessions in memory and in `sys.session`.
+- Every request refreshes the session's idle time; the document's `lastSeenAt`/`expiresAt` is written at most once a minute, in the background. A TTL index deletes expired documents even if no Mum is running.
+- After a Mum restart, a cookie that is not in memory is looked up in `sys.session` by its hash. The session is restored only if the user still exists and is active; otherwise the document is deleted and the client gets a new anonymous session. So a Mum restart logs nobody out.
+- Every forwarded request passes the same cross-origin check as `/login`, so the Child's JSON API needs no CSRF token.
+
+**After login** (the session's Child, §5): the user may have to change the password (`mustChangePassword`), then chooses warehouse, role and device, and only then gets the app.
 ---
 
 ## 5. Child
@@ -127,6 +133,14 @@ The Child contains all domain logic: GraphQL resolvers, domain rules, MongoDB ac
 - **Sleeping** means the Child is blocked waiting for work. It holds no locks, and its MongoDB pool shrinks to its minimum (`maxIdleTime`).
 - **A Child never outlives its parent.** If the control channel (stdin) reaches EOF, the Child stops at once. Children are disposable: all state lives in MongoDB.
 - **A bound Child serves only its principal.** It loads the user/key and permissions itself from MongoDB using the ID it was bound to. It rejects any request whose forwarded session/key ID does not match.
+
+**Current state** (`server/internal/child`): only `session` Children exist. The `bind` message says whether the session is logged in.
+- **Anonymous:** `/` is the login page; `/api/*` answers `401`. The Child does not connect to MongoDB.
+- **Logged in:** at bind the Child connects to MongoDB and loads its session from `sys.session` by the `sessionId` it was bound to, checking that the session belongs to the bound `userId`. If that fails (no database, session gone, other user), the Child exits with an error and Mum answers `503`; the next request starts a new Child. The Child then walks the user through two steps before the app:
+  1. **Change the password**, while `mustChangePassword` is set: `/` is the password page. The user enters the current password and a new one of at least `passwordMinLength` characters (`base.config`, default 5) that differs from the current one. On success the user's `passwordHash` is replaced, `mustChangePassword` is cleared in the user and the session (versioned, actor `user:<username>`). After 5 wrong current passwords the session refuses further attempts; only a new login helps.
+  2. **Choose warehouse, role and device**, until chosen: `/` is the selection page, each choice a find-as-you-type combobox. Offered are the user's active warehouses (all active ones for `["*"]`) and the user's roles. If the chosen role has `allowedDeviceTypes`, the active devices of those types (if the type is active) are offered, and one must be chosen; if there are none, no device is needed. The last choice (`base.user lastSelection`) is preselected. The choice is checked again by the server and stored in the session and, if it changed, in the user. `/select` changes it later.
+- Then `/` is the home page (for now: who is logged in, warehouse, role and device).
+- The pages call a small **interim JSON API** (`GET /api/session/options`, `POST /api/session/selection`, `POST /api/password`; documented in `child/session.go`). It will move to GraphQL once that exists.
 
 ---
 

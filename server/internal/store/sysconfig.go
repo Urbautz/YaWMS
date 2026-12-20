@@ -18,6 +18,8 @@ const SystemConfigID = "system"
 const (
 	DefaultMaxChildrenDad = 8
 	DefaultMaxChildrenMum = 500
+	// DefaultPasswordMinLength is the minimum length of a new password.
+	DefaultPasswordMinLength = 5
 )
 
 // SystemConfig is the document in base.config. Who changed it, and when, is
@@ -25,9 +27,11 @@ const (
 type SystemConfig struct {
 	PurgeAllowed bool        `bson:"purgeAllowed"`
 	MaxChildren  MaxChildren `bson:"maxChildren"`
-	CreatedAt    time.Time   `bson:"createdAt"`
-	UpdatedAt    time.Time   `bson:"updatedAt"`
-	Version      int64       `bson:"version"`
+	// PasswordMinLength is the minimum length of a new password, in characters.
+	PasswordMinLength int       `bson:"passwordMinLength"`
+	CreatedAt         time.Time `bson:"createdAt"`
+	UpdatedAt         time.Time `bson:"updatedAt"`
+	Version           int64     `bson:"version"`
 }
 
 // MaxChildren holds the upper limits for Child processes.

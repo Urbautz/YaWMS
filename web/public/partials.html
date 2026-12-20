@@ -1,0 +1,33 @@
+{{/*
+  Shared parts of the pages of a logged-in session (password.html,
+  select.html, home.html). These are Go html/templates; the session's Child
+  parses them together (server/internal/child).
+*/}}
+
+{{define "head"}}
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0e1113">
+<title>{{.}} · YaWMS</title>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/assets/fonts/material-icons.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/assets/login.css">
+{{end}}
+
+{{define "brand"}}
+<header class="login-brand">
+  <svg class="login-logo" viewBox="0 0 32 32" aria-hidden="true">
+    <rect x="1" y="1" width="30" height="30" rx="7"/>
+    <path d="M8 22h16M8 16h16M8 10h16M11 7v18M21 7v18"/>
+  </svg>
+  <div>
+    <p class="brand-name">YaWMS</p>
+    <p>Warehouse Management</p>
+  </div>
+</header>
+{{end}}
+
+{{define "foot"}}
+<p class="login-foot">YaWMS · Yet Another WMS</p>
+{{end}}

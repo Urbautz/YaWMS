@@ -1,0 +1,193 @@
+// "Choose your workplace" (select.html): warehouse, role and, if the role
+// operates devices, device, each a find-as-you-type combobox.
+//
+// GET /api/session/options gives the choices and the preselection (this
+// session's choice, else the user's last one); POST /api/session/selection
+// stores the choice in the session and as the user's last choice.
+
+import { type ComboOption, YawmsCombobox } from "../components/combobox.ts";
+import { api, errorCode, wireSignOut } from "../core/api.ts";
+import { byId } from "../core/dom.ts";
+
+interface CodeName {
+  code: string;
+  name: string;
+}
+interface RoleOption extends CodeName {
+  deviceTypes: string[];
+}
+interface DeviceOption extends CodeName {
+  deviceType: string;
+}
+interface Options {
+  warehouses: CodeName[];
+  roles: RoleOption[];
+  devices: DeviceOption[];
+  selected: { warehouse: string; role: string; device: string };
+}
+
+/** All user-visible strings of this page's script, ready for the i18n catalog. */
+const messages = {
+  required: { warehouse: "Please choose a warehouse.", role: "Please choose a role.", device: "Please choose a device." },
+  invalid: {
+    warehouse: "This warehouse is not available to you any more.",
+    role: "This role is not available to you any more.",
+    device: "This device is not available for the chosen role any more.",
+  },
+  noWarehouses: "No warehouse is assigned to you. Please ask an administrator.",
+  noRoles: "No role is assigned to you. Please ask an administrator.",
+  passwordChange: "Please change your password first.",
+  sessionEnded: "Your session has ended. Please sign in again.",
+  inactive: "Your account has been deactivated.",
+  network: "Cannot reach the server. Check your connection and try again.",
+  unavailable: "The service is temporarily unavailable. Please try again.",
+} as const;
+
+type Field = keyof typeof messages.required;
+
+const form = byId("select-form", HTMLFormElement);
+const boxes: Record<Field, YawmsCombobox> = {
+  warehouse: byId("warehouse-box", YawmsCombobox),
+  role: byId("role-box", YawmsCombobox),
+  device: byId("device-box", YawmsCombobox),
+};
+const deviceField = byId("device-field", HTMLElement);
+const deviceHint = byId("device-hint", HTMLElement);
+const submit = byId("submit", HTMLButtonElement);
+const message = byId("page-message", HTMLElement);
+
+let options: Options | undefined;
+
+const toOptions = (list: CodeName[]): ComboOption[] => list.map((o) => ({ value: o.code, label: o.name }));
+
+function show(text: string, field?: Field): void {
+  message.textContent = text;
+  message.hidden = false;
+  for (const [name, box] of Object.entries(boxes)) {
+    box.input.setAttribute("aria-invalid", String(name === field));
+  }
+  if (field) boxes[field].input.focus();
+}
+
+function clear(): void {
+  message.hidden = true;
+  for (const box of Object.values(boxes)) box.input.removeAttribute("aria-invalid");
+}
+
+/** Devices the chosen role may operate (the server filters the same way). */
+function devicesFor(role: string): DeviceOption[] {
+  const types = options?.roles.find((r) => r.code === role)?.deviceTypes ?? [];
+  return options?.devices.filter((d) => types.includes(d.deviceType)) ?? [];
+}
+
+/** Shows the device field if the chosen role operates devices. */
+function updateDevices(): void {
+  const role = options?.roles.find((r) => r.code === boxes.role.value);
+  const operates = (role?.deviceTypes.length ?? 0) > 0;
+  const devices = devicesFor(boxes.role.value);
+  boxes.device.options = toOptions(devices);
+  if (devices.length === 1) boxes.device.value = devices[0]!.code;
+  deviceField.hidden = !operates;
+  boxes.device.disabled = devices.length === 0;
+  deviceHint.hidden = !operates || devices.length > 0;
+}
+
+async function load(): Promise<void> {
+  let res;
+  try {
+    res = await api<Options>("GET", "/api/session/options");
+  } catch {
+    return show(messages.network);
+  }
+  if (!res.ok || !res.body) return fail(res.status, errorCode(res));
+  options = res.body;
+
+  boxes.warehouse.options = toOptions(options.warehouses);
+  boxes.role.options = toOptions(options.roles);
+  // Preselect: this session's choice, the last one, or the only one.
+  const { selected } = options;
+  boxes.warehouse.value = selected.warehouse || (options.warehouses.length === 1 ? options.warehouses[0]!.code : "");
+  boxes.role.value = selected.role || (options.roles.length === 1 ? options.roles[0]!.code : "");
+  updateDevices();
+  if (selected.device) boxes.device.value = selected.device;
+
+  form.setAttribute("aria-busy", "false");
+  if (options.warehouses.length === 0) return show(messages.noWarehouses);
+  if (options.roles.length === 0) return show(messages.noRoles);
+  submit.disabled = false;
+  // Focus the first field still to fill, else the button.
+  const empty = (["warehouse", "role", "device"] as const).find(
+    (f) => !boxes[f].value && !(f === "device" && (deviceField.hidden || boxes.device.disabled)),
+  );
+  if (empty) boxes[empty].input.focus();
+  else submit.focus();
+}
+
+function fail(status: number, code: string): void {
+  if (code === "passwordChangeRequired") {
+    show(messages.passwordChange);
+    setTimeout(() => location.assign("/"), 1500);
+  } else if (code === "userInactive") {
+    show(messages.inactive);
+  } else if (status === 401 || status === 403) {
+    show(messages.sessionEnded);
+    setTimeout(() => location.assign("/"), 1500);
+  } else {
+    show(messages.unavailable);
+  }
+}
+
+boxes.role.addEventListener("change", () => {
+  clear();
+  updateDevices();
+});
+boxes.warehouse.addEventListener("change", clear);
+boxes.device.addEventListener("change", clear);
+
+form.addEventListener("submit", (ev) => {
+  ev.preventDefault();
+  void save();
+});
+
+async function save(): Promise<void> {
+  if (!options) return;
+  const needsDevice = devicesFor(boxes.role.value).length > 0;
+  if (!boxes.warehouse.value) return show(messages.required.warehouse, "warehouse");
+  if (!boxes.role.value) return show(messages.required.role, "role");
+  if (needsDevice && !boxes.device.value) return show(messages.required.device, "device");
+
+  clear();
+  setBusy(true);
+  let res;
+  try {
+    res = await api<{ field?: Field; reason?: string }>("POST", "/api/session/selection", {
+      warehouse: boxes.warehouse.value,
+      role: boxes.role.value,
+      device: needsDevice ? boxes.device.value : "",
+    });
+  } catch {
+    setBusy(false);
+    return show(messages.network);
+  }
+  if (res.ok) {
+    location.assign("/");
+    return;
+  }
+  setBusy(false);
+  const field = res.body?.field;
+  if (errorCode(res) === "invalidSelection" && field && field in boxes) {
+    const text = res.body?.reason === "required" ? messages.required[field] : messages.invalid[field];
+    return show(text, field);
+  }
+  fail(res.status, errorCode(res));
+}
+
+function setBusy(busy: boolean): void {
+  submit.disabled = busy;
+  submit.setAttribute("aria-busy", String(busy));
+  for (const box of Object.values(boxes)) box.disabled = busy;
+  if (!busy) updateDevices();
+}
+
+wireSignOut(byId("logout", HTMLButtonElement), (text) => show(text));
+void load();

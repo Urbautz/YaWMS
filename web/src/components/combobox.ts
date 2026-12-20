@@ -1,0 +1,273 @@
+// <yawms-combobox>: a "find as you type" dropdown.
+//
+// Follows the WAI-ARIA combobox pattern (list autocomplete): an input with
+// role="combobox" and a listbox. Typing filters the options: every word
+// typed must occur in the option's code or name, ignoring case and accents
+// ("lag mun" finds "WH-M · Lager München").
+//
+// Keyboard: ArrowDown/ArrowUp move through the list (and open it), Enter
+// takes the highlighted option, Escape closes the list and restores the
+// choice. Leaving the field takes an exact match or the only remaining
+// option; otherwise the previous choice stays.
+//
+// Markup: <label for="warehouse">…</label>
+//         <yawms-combobox input-id="warehouse" placeholder="…"></yawms-combobox>
+// Set .options, read .value (the chosen option's value, "" if none); a
+// "change" event fires when the choice changes.
+
+export interface ComboOption {
+  /** The code, e.g. "WH1". */
+  value: string;
+  /** The name, e.g. "Warehouse 1". */
+  label: string;
+}
+
+/** User-visible strings, ready for the i18n catalog. */
+const messages = {
+  noMatches: "No matches",
+} as const;
+
+let nextId = 0;
+
+/** Lowercase, without accents, for matching. */
+function fold(s: string): string {
+  return s.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
+}
+
+export class YawmsCombobox extends HTMLElement {
+  #input!: HTMLInputElement;
+  #list!: HTMLUListElement;
+  #options: ComboOption[] = [];
+  #value = "";
+  #shown: ComboOption[] = [];
+  #active = -1;
+  #listId = `combo-list-${nextId++}`;
+
+  connectedCallback(): void {
+    if (this.#input) return; // moved in the DOM: already built
+    this.classList.add("combo");
+
+    const input = document.createElement("input");
+    input.type = "text";
+    input.id = this.getAttribute("input-id") ?? `combo-input-${nextId++}`;
+    input.className = "combo-input";
+    input.placeholder = this.getAttribute("placeholder") ?? "";
+    input.autocomplete = "off";
+    input.spellcheck = false;
+    input.setAttribute("autocapitalize", "none");
+    input.setAttribute("role", "combobox");
+    input.setAttribute("aria-autocomplete", "list");
+    input.setAttribute("aria-expanded", "false");
+    input.setAttribute("aria-controls", this.#listId);
+
+    const icon = document.createElement("span");
+    icon.className = "icon combo-icon";
+    icon.setAttribute("aria-hidden", "true");
+    icon.translate = false;
+    icon.textContent = "expand_more";
+
+    const list = document.createElement("ul");
+    list.id = this.#listId;
+    list.className = "combo-list";
+    list.setAttribute("role", "listbox");
+    list.hidden = true;
+
+    this.append(input, icon, list);
+    this.#input = input;
+    this.#list = list;
+
+    input.addEventListener("focus", () => input.select());
+    input.addEventListener("click", () => this.#open(""));
+    input.addEventListener("input", () => this.#open(input.value));
+    input.addEventListener("keydown", (ev) => this.#onKey(ev));
+    input.addEventListener("blur", () => this.#commit());
+    icon.addEventListener("mousedown", (ev) => {
+      ev.preventDefault();
+      if (input.disabled) return;
+      input.focus();
+      if (list.hidden) this.#open("");
+      else this.#close();
+    });
+    // mousedown, not click: the input must keep the focus.
+    list.addEventListener("mousedown", (ev) => {
+      ev.preventDefault();
+      const li = (ev.target as Element).closest<HTMLLIElement>("li[data-index]");
+      const opt = li && this.#shown[Number(li.dataset.index)];
+      if (opt) this.#choose(opt);
+    });
+    this.#showValue();
+  }
+
+  /** The options, in display order. A value that is no longer among them is cleared. */
+  get options(): readonly ComboOption[] {
+    return this.#options;
+  }
+  set options(opts: readonly ComboOption[]) {
+    this.#options = [...opts];
+    if (!this.#options.some((o) => o.value === this.#value)) this.#value = "";
+    this.#showValue();
+    if (this.#list && !this.#list.hidden) this.#open(this.#input.value);
+  }
+
+  /** The chosen option's value, "" if none. Setting an unknown value clears the choice. */
+  get value(): string {
+    return this.#value;
+  }
+  set value(v: string) {
+    this.#value = this.#options.some((o) => o.value === v) ? v : "";
+    this.#showValue();
+  }
+
+  get disabled(): boolean {
+    return this.#input?.disabled ?? false;
+  }
+  set disabled(on: boolean) {
+    if (this.#input) this.#input.disabled = on;
+    if (on) this.#close();
+  }
+
+  /** The inner input, e.g. to focus it or mark it invalid. */
+  get input(): HTMLInputElement {
+    return this.#input;
+  }
+
+  #text(o: ComboOption): string {
+    return `${o.value} · ${o.label}`;
+  }
+
+  #showValue(): void {
+    if (!this.#input) return;
+    const opt = this.#options.find((o) => o.value === this.#value);
+    this.#input.value = opt ? this.#text(opt) : "";
+  }
+
+  #matches(query: string): ComboOption[] {
+    const words = fold(query).split(/\s+/).filter(Boolean);
+    if (words.length === 0) return this.#options;
+    return this.#options.filter((o) => {
+      const hay = fold(`${o.value} ${o.label}`);
+      return words.every((w) => hay.includes(w));
+    });
+  }
+
+  #open(query: string): void {
+    if (this.#input.disabled) return;
+    // The text of the current choice shows everything, not just itself.
+    const current = this.#options.find((o) => o.value === this.#value);
+    this.#shown = current && query === this.#text(current) ? this.#options : this.#matches(query);
+    const selected = this.#shown.findIndex((o) => o.value === this.#value);
+    this.#active = selected >= 0 ? selected : this.#shown.length > 0 ? 0 : -1;
+    this.#render();
+    this.#list.hidden = false;
+    this.#input.setAttribute("aria-expanded", "true");
+  }
+
+  #close(): void {
+    if (!this.#list) return;
+    this.#list.hidden = true;
+    this.#active = -1;
+    this.#input.setAttribute("aria-expanded", "false");
+    this.#input.removeAttribute("aria-activedescendant");
+  }
+
+  #render(): void {
+    this.#list.replaceChildren();
+    if (this.#shown.length === 0) {
+      const li = document.createElement("li");
+      li.className = "combo-empty";
+      li.setAttribute("role", "presentation");
+      li.textContent = messages.noMatches;
+      this.#list.append(li);
+    }
+    this.#shown.forEach((o, i) => {
+      const li = document.createElement("li");
+      li.id = `${this.#listId}-${i}`;
+      li.dataset.index = String(i);
+      li.setAttribute("role", "option");
+      li.setAttribute("aria-selected", String(o.value === this.#value));
+      const code = document.createElement("span");
+      code.className = "combo-code";
+      code.textContent = o.value;
+      const name = document.createElement("span");
+      name.className = "combo-name";
+      name.textContent = o.label;
+      li.append(code, name);
+      this.#list.append(li);
+    });
+    this.#highlight();
+  }
+
+  #highlight(): void {
+    for (const li of this.#list.querySelectorAll("li[data-index]")) {
+      li.classList.toggle("active", Number((li as HTMLElement).dataset.index) === this.#active);
+    }
+    const active = this.#active >= 0 ? this.#list.querySelector(`#${this.#listId}-${this.#active}`) : null;
+    if (active) {
+      this.#input.setAttribute("aria-activedescendant", active.id);
+      active.scrollIntoView({ block: "nearest" });
+    } else {
+      this.#input.removeAttribute("aria-activedescendant");
+    }
+  }
+
+  #onKey(ev: KeyboardEvent): void {
+    const open = !this.#list.hidden;
+    switch (ev.key) {
+      case "ArrowDown":
+        ev.preventDefault();
+        if (!open) this.#open("");
+        else if (this.#active < this.#shown.length - 1) {
+          this.#active++;
+          this.#highlight();
+        }
+        break;
+      case "ArrowUp":
+        ev.preventDefault();
+        if (open && this.#active > 0) {
+          this.#active--;
+          this.#highlight();
+        }
+        break;
+      case "Enter": {
+        const opt = open ? this.#shown[this.#active] : undefined;
+        if (opt) {
+          ev.preventDefault(); // take the option, don't submit the form
+          this.#choose(opt);
+        }
+        break;
+      }
+      case "Escape":
+        if (open) {
+          ev.preventDefault();
+          this.#close();
+          this.#showValue();
+        }
+        break;
+    }
+  }
+
+  /** On leaving the field: an exact match or the only remaining option is taken; otherwise the choice stays. */
+  #commit(): void {
+    const text = fold(this.#input.value.trim());
+    const exact = this.#options.find(
+      (o) => fold(o.value) === text || fold(o.label) === text || fold(this.#text(o)) === text,
+    );
+    const only = this.#matches(this.#input.value);
+    const opt = exact ?? (text !== "" && only.length === 1 ? only[0] : undefined);
+    this.#close();
+    if (opt) this.#choose(opt);
+    else this.#showValue();
+  }
+
+  #choose(opt: ComboOption): void {
+    const changed = opt.value !== this.#value;
+    this.#value = opt.value;
+    this.#showValue();
+    this.#close();
+    if (changed) this.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+}
+
+if (!customElements.get("yawms-combobox")) {
+  customElements.define("yawms-combobox", YawmsCombobox);
+}

@@ -1,15 +1,16 @@
 {
   "name": "base.config",
-  "version": 2,
+  "version": 3,
   "changelog": [
     "v1: initial",
-    "v2: JSON schema file; history enabled; createdAt added; updatedBy removed (who changed what is in base.config.history)"
+    "v2: JSON schema file; history enabled; createdAt added; updatedBy removed (who changed what is in base.config.history)",
+    "v3: passwordMinLength (minimum length of a new password; existing documents get 5)"
   ],
   "history": true,
   "jsonSchema": {
     "bsonType": "object",
     "description": "System-wide configuration: a single document with _id \"system\"",
-    "required": ["_id", "purgeAllowed", "maxChildren", "createdAt", "updatedAt", "version"],
+    "required": ["_id", "purgeAllowed", "maxChildren", "passwordMinLength", "createdAt", "updatedAt", "version"],
     "additionalProperties": false,
     "properties": {
       "_id": { "enum": ["system"], "description": "Always \"system\"" },
@@ -24,6 +25,7 @@
           "mum": { "bsonType": ["int", "long"], "description": "Max session/API-key Children run by Mum at once", "minimum": 1, "maximum": 100000 }
         }
       },
+      "passwordMinLength": { "bsonType": ["int", "long"], "description": "Minimum length of a new password, in characters", "minimum": 1, "maximum": 1024 },
       "createdAt": { "bsonType": "date", "description": "When the document was created" },
       "updatedAt": { "bsonType": "date", "description": "When the document was last changed" },
       "version": { "bsonType": ["int", "long"], "description": "Document version: 1 on creation, +1 on every change", "minimum": 1, "maximum": 9223372036854775807 }
