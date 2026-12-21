@@ -77,6 +77,7 @@ All writes to versioned collections go through the store (`server/internal/store
 |--------|--------|
 | `InsertVersioned(coll, doc, actor)` | Creates the document with version 1; history entry `op: "create"` |
 | `UpdateVersioned(coll, id, expectedVersion, set, actor)` | `$set` + `version+1` + `updatedAt`, only if the version still matches; history entry `op: "update"` |
+| `UpdateVersionedUnset(coll, id, expectedVersion, set, unset, actor)` | Like `UpdateVersioned`, and also removes the fields in `unset` (e.g. an optional field the user cleared); they count as changed fields |
 | `DeleteVersioned(coll, id, expectedVersion, actor)` | Removes the document; history entry `op: "delete"` with its last state |
 
 - **One transaction:** the change and its history entry are written together. Either both happen or neither does; this is covered by an integration test. Transactions are why MongoDB must run as a replica set.
@@ -300,6 +301,9 @@ After the schema step, Dad creates these documents if they are missing (`store.B
 |------------|----------|--------------|---------|
 | `base.config` | `system` | missing | `purgeAllowed: false` (`true` only when `testreset` has just purged a purgeable database), `maxChildren: { dad: 8, mum: 500 }`, `passwordMinLength: 5` |
 | `base.devicetype` | `WEB` | missing | Web client (browser on desktop, tablet or handheld), no `maxWeightKg` |
+| `base.devicetype` | `FORKLIFT` "Forklift" | missing | Counterbalance forklift; lifts pallets to rack levels. `maxWeightKg: 2500` |
+| `base.devicetype` | `PALLET_JACK` "Pallet jack" | missing | Manual or electric pallet jack; moves pallets at floor level only. `maxWeightKg: 2000` |
+| `base.devicetype` | `MANUAL` "Manual transport" | missing | By hand or with a trolley or cart, without powered equipment. `maxWeightKg: 25` |
 | `base.role` | `ADMIN` | missing | permissions `["*"]`, allowedDeviceTypes `["WEB"]` |
 | `base.company` | `OWN` "Own Company" | no company has `own: true` | `own: true`, placeholder address |
 | `base.warehouse` | `WH1` "Warehouse 1" | no warehouse exists | placeholder address, no time zone yet |
@@ -313,7 +317,7 @@ The own company and the first warehouse may be renamed and recoded; they are not
 
 **Purging** (test tooling only): `store.PurgeDatabase` drops a database only if its `base.config` says `purgeAllowed: true`; callers also refuse when `YAWMS_ENV=production`. A database with collections but no readable `base.config` is refused. `cmd/testreset` uses it, then starts Dad (DEV_SETUP.md).
 
-**Deactivate** `admin` instead of deleting it: a deleted `admin` is recreated with the initial password.
+**Deactivate** `admin` instead of deleting it: a deleted `admin` is recreated with the initial password. The same goes for the seeded device types: set `active: false` on one that is not used; a deleted one comes back at the next start.
 
 ---
 

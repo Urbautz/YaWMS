@@ -1,0 +1,992 @@
+// <yawms-filterbar>: the filter above a grid.
+//
+// The bar: a quick search over the list's search fields, the "Filter"
+// button, and one chip per top-level condition or group of the active
+// filter (click: edit it, ✕: remove it), plus "Clear all".
+//
+// The editor opens below the bar, with two modes that convert into each
+// other:
+//   Builder  conditions (field · operator · value) in groups; each group
+//            combines its items with AND or OR and can be negated, so groups
+//            are brackets. Value editors follow the field type: text, number,
+//            date with presets, yes/no, and a picker with the existing values
+//            (and their counts) for "is one of" / "is none of".
+//   Text     the same filter as an expression (filterexpr.ts), e.g.
+//            (code like "F*" or maxWeightKg >= 1000) and active = true
+// Apply (Ctrl+Enter) applies the draft, Cancel (Escape) drops it.
+//
+// Events: "change" {filter, search} when the applied filter or search
+// changes.
+
+import {
+  arity,
+  clone,
+  countConditions,
+  dateOpNames,
+  depth,
+  describe,
+  dropIncomplete,
+  emptyFilter,
+  fieldMap,
+  isComplete,
+  newCondition,
+  normalize,
+  opNames,
+  replaceAt,
+  withOp,
+  withoutField,
+} from "./filter.ts";
+import { numberValue, ParseError, parse, print } from "./filterexpr.ts";
+import { formatCount, formatKey, isoDay, today } from "./format.ts";
+import { icon, iconButton, openMenu } from "./popup.ts";
+import {
+  type DataSource,
+  type FieldDef,
+  type FilterCondition,
+  type FilterGroup,
+  type FilterNode,
+  isGroup,
+  type Limits,
+  type Op,
+  type Scalar,
+  type ValueCount,
+} from "./types.ts";
+
+export const strings = {
+  search: "Search",
+  searchIn: (fields: string) => `Search in ${fields}`,
+  filter: "Filter",
+  editFilter: (d: string) => `Edit filter: ${d}`,
+  removeCondition: (d: string) => `Remove filter: ${d}`,
+  clearAll: "Clear all",
+  builder: "Builder",
+  text: "Text",
+  apply: "Apply",
+  cancel: "Cancel",
+  clear: "Clear",
+  applyHint: "Ctrl+Enter applies, Escape cancels.",
+  and: "AND",
+  or: "OR",
+  andHint: "All conditions must match",
+  orHint: "Any condition may match",
+  not: "Not",
+  notHint: "Negate the group: rows that do not match it",
+  addCondition: "Condition",
+  addGroup: "Group (brackets)",
+  removeGroup: "Remove group",
+  remove: "Remove condition",
+  field: "Field",
+  operator: "Operator",
+  value: "Value",
+  from: "From",
+  to: "To",
+  yes: "Yes",
+  no: "No",
+  presets: "Date presets",
+  today: "Today",
+  yesterday: "Yesterday",
+  last7: "Last 7 days",
+  thisMonth: "This month",
+  lastMonth: "Last month",
+  addValue: "Add a value",
+  noValues: "No values",
+  valueCount: (n: string) => `${n} rows`,
+  emptyGroup: "No conditions yet: add one.",
+  textPlaceholder: '(code like "F*" or maxWeightKg >= 1000) and active = true',
+  textHelp:
+    "Operators: = != > >= < <= · like / not like (* any text, ? one character) · in (…) / not in (…) · between … and … · is empty / is not empty. Combine with and, or, not and brackets. Field names or [Titles].",
+  incomplete: "Fill in or remove the highlighted conditions.",
+  badNumber: "Enter a number.",
+  tooMany: (n: number) => `A filter can have at most ${n} conditions.`,
+  tooDeep: (n: number) => `Groups can be nested at most ${n} deep.`,
+  tooManyValues: (n: number) => `At most ${n} values per condition.`,
+  serverReason: {
+    unknownField: "This field cannot be filtered.",
+    unknownOperator: "This operator is not known.",
+    operatorNotAllowed: "This operator cannot be used with this field.",
+    invalidValue: "This value is not valid for the field.",
+    valueCount: "This condition has the wrong number of values.",
+    tooDeep: "The groups are nested too deep.",
+    tooManyConditions: "The filter has too many conditions.",
+    tooLong: "A value is too long.",
+    invalidTimeZone: "Your time zone is not known to the server.",
+    invalidSearch: "The search text is too long.",
+  } as Record<string, string>,
+  serverOther: "The server did not accept this filter.",
+} as const;
+
+export interface FilterBarConfig {
+  fields: FieldDef[];
+  source: DataSource;
+  limits: Limits;
+  /** Titles of the fields the quick search looks in. */
+  searchFields: string[];
+  filter?: FilterGroup;
+  search?: string;
+}
+
+type Mode = "builder" | "text";
+
+export class YawmsFilterBar extends HTMLElement {
+  private fields: FieldDef[] = [];
+  private byName = new Map<string, FieldDef>();
+  private source!: DataSource;
+  private limits!: Limits;
+  private applied: FilterGroup = emptyFilter();
+  private search = "";
+  private draft: FilterGroup = emptyFilter();
+  private mode: Mode = "builder";
+  private invalid = new Set<string>();
+
+  private searchInput!: HTMLInputElement;
+  private filterButton!: HTMLButtonElement;
+  private chips!: HTMLElement;
+  private editor!: HTMLElement;
+  private builderPane!: HTMLElement;
+  private textPane!: HTMLElement;
+  private textArea!: HTMLTextAreaElement;
+  private message!: HTMLElement;
+  private tabs!: { builder: HTMLButtonElement; text: HTMLButtonElement };
+  private searchTimer = 0;
+  private readonly uid = `fb${Math.random().toString(36).slice(2, 8)}`;
+
+  configure(cfg: FilterBarConfig): void {
+    this.fields = cfg.fields;
+    this.byName = fieldMap(cfg.fields);
+    this.source = cfg.source;
+    this.limits = cfg.limits;
+    this.applied = cfg.filter ? normalize(cfg.filter) : emptyFilter();
+    this.search = cfg.search ?? "";
+    this.build(cfg.searchFields);
+    this.renderChips();
+  }
+
+  get value(): { filter: FilterGroup; search: string } {
+    return { filter: this.applied, search: this.search };
+  }
+
+  /** Opens the editor at the node the server refused, with its reason. */
+  showServerError(path: readonly number[], reason: string): void {
+    this.openEditor();
+    this.setMode("builder");
+    this.invalid = new Set([key(path)]);
+    this.renderBuilder();
+    this.say(strings.serverReason[reason] ?? strings.serverOther, true);
+  }
+
+  focusSearch(): void {
+    this.searchInput.focus();
+  }
+
+  // --- the bar ---
+
+  private build(searchFields: string[]): void {
+    this.classList.add("fb");
+    const bar = document.createElement("div");
+    bar.className = "fb-bar";
+
+    const searchField = document.createElement("label");
+    searchField.className = "fb-search";
+    this.searchInput = document.createElement("input");
+    this.searchInput.type = "search";
+    this.searchInput.placeholder = strings.search;
+    this.searchInput.autocomplete = "off";
+    this.searchInput.spellcheck = false;
+    this.searchInput.value = this.search;
+    this.searchInput.title = strings.searchIn(searchFields.join(", "));
+    this.searchInput.setAttribute("aria-label", strings.searchIn(searchFields.join(", ")));
+    this.searchInput.addEventListener("input", () => {
+      clearTimeout(this.searchTimer);
+      this.searchTimer = window.setTimeout(() => this.setSearch(this.searchInput.value), 300);
+    });
+    this.searchInput.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") {
+        clearTimeout(this.searchTimer);
+        this.setSearch(this.searchInput.value);
+      }
+    });
+    searchField.append(icon("search", "icon-sm"), this.searchInput);
+
+    this.filterButton = document.createElement("button");
+    this.filterButton.type = "button";
+    this.filterButton.className = "fb-filterbutton";
+    this.filterButton.setAttribute("aria-expanded", "false");
+    this.filterButton.setAttribute("aria-controls", `${this.uid}-editor`);
+    this.filterButton.addEventListener("click", () => (this.editor.hidden ? this.openEditor() : this.cancel()));
+
+    this.chips = document.createElement("div");
+    this.chips.className = "fb-chips";
+
+    bar.append(searchField, this.filterButton, this.chips);
+
+    this.editor = document.createElement("div");
+    this.editor.className = "fb-editor";
+    this.editor.id = `${this.uid}-editor`;
+    this.editor.hidden = true;
+    this.editor.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) {
+        ev.preventDefault();
+        this.apply();
+      } else if (ev.key === "Escape" && !ev.defaultPrevented) {
+        ev.preventDefault();
+        this.cancel();
+      }
+    });
+
+    const tablist = document.createElement("div");
+    tablist.className = "fb-tabs";
+    tablist.setAttribute("role", "tablist");
+    const tab = (mode: Mode, label: string, ic: string) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "fb-tab";
+      b.id = `${this.uid}-tab-${mode}`;
+      b.setAttribute("role", "tab");
+      b.setAttribute("aria-controls", `${this.uid}-${mode}`);
+      b.append(icon(ic, "icon-sm"), document.createTextNode(label));
+      b.addEventListener("click", () => this.setMode(mode));
+      b.addEventListener("keydown", (ev) => {
+        if (ev.key === "ArrowLeft" || ev.key === "ArrowRight") {
+          ev.preventDefault();
+          const other = mode === "builder" ? "text" : "builder";
+          this.setMode(other);
+          this.tabs[other].focus();
+        }
+      });
+      return b;
+    };
+    this.tabs = { builder: tab("builder", strings.builder, "account_tree"), text: tab("text", strings.text, "code") };
+    tablist.append(this.tabs.builder, this.tabs.text);
+
+    this.builderPane = document.createElement("div");
+    this.builderPane.className = "fb-builder";
+    this.builderPane.id = `${this.uid}-builder`;
+    this.builderPane.setAttribute("role", "tabpanel");
+    this.builderPane.setAttribute("aria-labelledby", this.tabs.builder.id);
+
+    this.textPane = document.createElement("div");
+    this.textPane.className = "fb-textpane";
+    this.textPane.id = `${this.uid}-text`;
+    this.textPane.setAttribute("role", "tabpanel");
+    this.textPane.setAttribute("aria-labelledby", this.tabs.text.id);
+    this.textArea = document.createElement("textarea");
+    this.textArea.className = "fb-textarea";
+    this.textArea.rows = 3;
+    this.textArea.spellcheck = false;
+    this.textArea.placeholder = strings.textPlaceholder;
+    this.textArea.setAttribute("aria-label", strings.text);
+    this.textArea.addEventListener("input", () => this.checkText());
+    const help = document.createElement("p");
+    help.className = "fb-help";
+    help.textContent = strings.textHelp;
+    this.textPane.append(this.textArea, help);
+
+    this.message = document.createElement("p");
+    this.message.className = "fb-message";
+    this.message.setAttribute("aria-live", "polite");
+    this.message.hidden = true;
+
+    const actions = document.createElement("div");
+    actions.className = "fb-actions";
+    const applyBtn = document.createElement("button");
+    applyBtn.type = "button";
+    applyBtn.className = "primary fb-apply";
+    applyBtn.append(icon("check", "icon-sm"), document.createTextNode(strings.apply));
+    applyBtn.addEventListener("click", () => this.apply());
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "g-button";
+    cancelBtn.textContent = strings.cancel;
+    cancelBtn.addEventListener("click", () => this.cancel());
+    const clearBtn = document.createElement("button");
+    clearBtn.type = "button";
+    clearBtn.className = "link-button";
+    clearBtn.textContent = strings.clear;
+    clearBtn.addEventListener("click", () => {
+      this.draft = emptyFilter();
+      this.textArea.value = "";
+      this.invalid.clear();
+      this.say("", false);
+      this.renderBuilder();
+    });
+    const hint = document.createElement("span");
+    hint.className = "fb-hint";
+    hint.textContent = strings.applyHint;
+    actions.append(applyBtn, cancelBtn, clearBtn, hint);
+
+    this.editor.append(tablist, this.builderPane, this.textPane, this.message, actions);
+    this.replaceChildren(bar, this.editor);
+  }
+
+  private setSearch(s: string): void {
+    const v = s.trim();
+    if (v === this.search) return;
+    this.search = v;
+    this.emit();
+  }
+
+  private emit(): void {
+    this.dispatchEvent(new CustomEvent("change", { detail: this.value }));
+  }
+
+  private renderChips(): void {
+    const n = countConditions(this.applied);
+    this.filterButton.replaceChildren(icon("filter_list", "icon-sm"), document.createTextNode(strings.filter));
+    if (n > 0) {
+      const badge = document.createElement("span");
+      badge.className = "fb-badge";
+      badge.textContent = String(n);
+      this.filterButton.append(badge);
+    }
+    this.chips.replaceChildren();
+    const items = this.applied.op === "and" && !this.applied.not ? this.applied.items : [this.applied];
+    items.forEach((item, i) => {
+      if (isGroup(item) && item.items.length === 0) return;
+      const text = describe(item, this.byName);
+      const chip = document.createElement("span");
+      chip.className = "fb-chip";
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "fb-chip-text";
+      b.textContent = text;
+      b.title = strings.editFilter(text);
+      b.addEventListener("click", () => {
+        this.openEditor();
+        this.setMode("builder");
+        this.focusNode(items === this.applied.items ? [i] : []);
+      });
+      const x = iconButton("close", strings.removeCondition(text), "fb-chip-x");
+      x.addEventListener("click", () => {
+        this.applied = items === this.applied.items ? normalize(replaceAt(this.applied, [i], undefined)) : emptyFilter();
+        this.renderChips();
+        this.emit();
+      });
+      chip.append(b, x);
+      this.chips.append(chip);
+    });
+    if (n > 0) {
+      const clear = document.createElement("button");
+      clear.type = "button";
+      clear.className = "link-button fb-clearall";
+      clear.textContent = strings.clearAll;
+      clear.addEventListener("click", () => {
+        this.applied = emptyFilter();
+        this.renderChips();
+        this.emit();
+      });
+      this.chips.append(clear);
+    }
+  }
+
+  // --- the editor ---
+
+  private openEditor(): void {
+    if (!this.editor.hidden) return;
+    this.draft = clone(this.applied);
+    this.invalid.clear();
+    this.say("", false);
+    this.editor.hidden = false;
+    this.filterButton.setAttribute("aria-expanded", "true");
+    this.setMode(this.mode, true);
+  }
+
+  private closeEditor(): void {
+    this.editor.hidden = true;
+    this.filterButton.setAttribute("aria-expanded", "false");
+    this.filterButton.focus();
+  }
+
+  private cancel(): void {
+    this.closeEditor();
+  }
+
+  private setMode(mode: Mode, force = false): void {
+    if (mode === this.mode && !force) return;
+    if (mode === "builder" && this.mode === "text" && !force) {
+      // Text → builder only if the text is valid.
+      const tree = this.parseText();
+      if (!tree) {
+        this.tabs.text.focus();
+        return;
+      }
+      this.draft = tree;
+    }
+    if (mode === "text") this.textArea.value = print(normalize(dropIncomplete(this.draft)), this.fields);
+    this.mode = mode;
+    this.tabs.builder.setAttribute("aria-selected", String(mode === "builder"));
+    this.tabs.text.setAttribute("aria-selected", String(mode === "text"));
+    this.tabs.builder.tabIndex = mode === "builder" ? 0 : -1;
+    this.tabs.text.tabIndex = mode === "text" ? 0 : -1;
+    this.builderPane.hidden = mode !== "builder";
+    this.textPane.hidden = mode !== "text";
+    this.say("", false);
+    if (mode === "builder") {
+      this.renderBuilder();
+      if (force) this.focusNode([]);
+    } else {
+      this.checkText();
+      this.textArea.focus();
+    }
+  }
+
+  private say(text: string, error: boolean): void {
+    this.message.textContent = text;
+    this.message.hidden = text === "";
+    this.message.classList.toggle("fb-error", error);
+  }
+
+  private parseText(): FilterGroup | undefined {
+    try {
+      const tree = parse(this.textArea.value, this.fields);
+      this.textArea.removeAttribute("aria-invalid");
+      return tree;
+    } catch (err) {
+      if (!(err instanceof ParseError)) throw err;
+      this.textArea.setAttribute("aria-invalid", "true");
+      this.say(`${err.message} (${err.start + 1})`, true);
+      this.textArea.setSelectionRange(err.start, err.end);
+      return undefined;
+    }
+  }
+
+  private checkText(): void {
+    try {
+      parse(this.textArea.value, this.fields);
+      this.textArea.removeAttribute("aria-invalid");
+      this.say("", false);
+    } catch (err) {
+      if (!(err instanceof ParseError)) throw err;
+      this.textArea.setAttribute("aria-invalid", "true");
+      this.say(`${err.message} (${err.start + 1})`, true);
+    }
+  }
+
+  private apply(): void {
+    let tree: FilterGroup;
+    if (this.mode === "text") {
+      const t = this.parseText();
+      if (!t) {
+        this.textArea.focus();
+        return;
+      }
+      tree = t;
+    } else {
+      const problem = this.validateDraft();
+      if (problem) {
+        this.say(problem, true);
+        this.renderBuilder();
+        this.builderPane.querySelector<HTMLElement>(".fb-invalid select, .fb-invalid input")?.focus();
+        return;
+      }
+      tree = normalize(this.draft);
+    }
+    if (countConditions(tree) > this.limits.maxConditions) {
+      this.say(strings.tooMany(this.limits.maxConditions), true);
+      return;
+    }
+    if (depth(tree) > this.limits.maxDepth) {
+      this.say(strings.tooDeep(this.limits.maxDepth), true);
+      return;
+    }
+    this.applied = tree;
+    this.renderChips();
+    this.closeEditor();
+    this.emit();
+  }
+
+  /** Marks incomplete or invalid conditions; returns the message, or "" if the draft is fine. */
+  private validateDraft(): string {
+    this.invalid.clear();
+    let message = "";
+    const walk = (n: FilterNode, path: number[]) => {
+      if (isGroup(n)) {
+        n.items.forEach((c, i) => walk(c, [...path, i]));
+        return;
+      }
+      const f = this.byName.get(n.field);
+      const vals = arity(n.op) === "one" ? [n.value] : arity(n.op) === "none" ? [] : (n.values ?? []);
+      const numeric = f?.type === "number" || f?.type === "int";
+      const badNumber = numeric && vals.some((v) => v !== null && v !== undefined && typeof v === "string" && !/^-?(\d+\.?\d*|\.\d+)$/.test(v.trim()));
+      if (!isComplete(n)) {
+        this.invalid.add(key(path));
+        message ||= strings.incomplete;
+      } else if (badNumber) {
+        this.invalid.add(key(path));
+        message ||= strings.badNumber;
+      } else if ((n.values?.length ?? 0) > this.limits.maxValues) {
+        this.invalid.add(key(path));
+        message ||= strings.tooManyValues(this.limits.maxValues);
+      }
+    };
+    walk(this.draft, []);
+    return message;
+  }
+
+  // --- the builder ---
+
+  /** Rebuilds the builder from the draft, keeping the focus on the same control. */
+  private renderBuilder(): void {
+    const focused = document.activeElement as HTMLElement | null;
+    const focusKey = this.builderPane.contains(focused) ? focused?.dataset.focus : undefined;
+    this.builderPane.replaceChildren(this.groupEl(this.draft, [], 1));
+    if (focusKey) this.builderPane.querySelector<HTMLElement>(`[data-focus="${CSS.escape(focusKey)}"]`)?.focus();
+  }
+
+  /** Changes the draft at path and rebuilds the builder. */
+  private change(path: readonly number[], node: FilterNode | undefined, focusKey?: string): void {
+    this.draft = replaceAt(this.draft, path, node);
+    this.invalid.delete(key(path));
+    this.renderBuilder();
+    if (focusKey) this.builderPane.querySelector<HTMLElement>(`[data-focus="${CSS.escape(focusKey)}"]`)?.focus();
+  }
+
+  /** Focuses the first control of the node at path. */
+  private focusNode(path: readonly number[]): void {
+    const el = this.builderPane.querySelector<HTMLElement>(`[data-path="${key(path)}"]`);
+    el?.querySelector<HTMLElement>("select, input, button")?.focus();
+  }
+
+  private groupEl(g: FilterGroup, path: number[], level: number): HTMLElement {
+    const box = document.createElement("div");
+    box.className = `fb-group${g.not ? " fb-not" : ""}`;
+    box.dataset.path = key(path);
+    box.setAttribute("role", "group");
+
+    const head = document.createElement("div");
+    head.className = "fb-grouphead";
+    const seg = document.createElement("div");
+    seg.className = "fb-seg";
+    seg.setAttribute("role", "radiogroup");
+    seg.setAttribute("aria-label", strings.operator);
+    for (const op of ["and", "or"] as const) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.setAttribute("role", "radio");
+      b.setAttribute("aria-checked", String(g.op === op));
+      b.textContent = op === "and" ? strings.and : strings.or;
+      b.title = op === "and" ? strings.andHint : strings.orHint;
+      b.dataset.focus = `${key(path)}:op:${op}`;
+      b.addEventListener("click", () => this.change(path, { ...g, op }, `${key(path)}:op:${op}`));
+      seg.append(b);
+    }
+    const notLabel = document.createElement("label");
+    notLabel.className = "fb-notlabel";
+    notLabel.title = strings.notHint;
+    const notBox = document.createElement("input");
+    notBox.type = "checkbox";
+    notBox.checked = g.not === true;
+    notBox.dataset.focus = `${key(path)}:not`;
+    notBox.addEventListener("change", () => {
+      const next: FilterGroup = notBox.checked ? { ...g, not: true } : { op: g.op, items: g.items };
+      this.change(path, next, `${key(path)}:not`);
+    });
+    notLabel.append(notBox, document.createTextNode(strings.not));
+    head.append(seg, notLabel);
+    if (path.length > 0) {
+      const rm = iconButton("delete", strings.removeGroup, "g-icon-button fb-remove");
+      rm.addEventListener("click", () => this.change(path, undefined));
+      head.append(rm);
+    }
+
+    const items = document.createElement("div");
+    items.className = "fb-items";
+    if (g.items.length === 0) {
+      const p = document.createElement("p");
+      p.className = "fb-empty";
+      p.textContent = strings.emptyGroup;
+      items.append(p);
+    }
+    g.items.forEach((item, i) => {
+      const p = [...path, i];
+      if (i > 0) {
+        const j = document.createElement("span");
+        j.className = "fb-joiner";
+        j.textContent = g.op === "and" ? strings.and : strings.or;
+        j.setAttribute("aria-hidden", "true");
+        items.append(j);
+      }
+      items.append(isGroup(item) ? this.groupEl(item, p, level + 1) : this.conditionEl(item, p));
+    });
+
+    const foot = document.createElement("div");
+    foot.className = "fb-groupfoot";
+    const addCond = iconButton("add", strings.addCondition, "g-button g-small", strings.addCondition);
+    addCond.dataset.focus = `${key(path)}:addc`;
+    addCond.addEventListener("click", () => {
+      const f = this.fields[0];
+      if (!f) return;
+      const n = [...path, g.items.length];
+      this.change(path, { ...g, items: [...g.items, newCondition(f)] });
+      this.focusNode(n);
+    });
+    foot.append(addCond);
+    if (level < this.limits.maxDepth) {
+      const addGroup = iconButton("data_array", strings.addGroup, "g-button g-small", strings.addGroup);
+      addGroup.addEventListener("click", () => {
+        const f = this.fields[0];
+        if (!f) return;
+        const n = [...path, g.items.length];
+        this.change(path, { ...g, items: [...g.items, { op: g.op === "and" ? "or" : "and", items: [newCondition(f)] }] });
+        this.focusNode([...n, 0]);
+      });
+      foot.append(addGroup);
+    }
+    box.append(head, items, foot);
+    return box;
+  }
+
+  private conditionEl(c: FilterCondition, path: number[]): HTMLElement {
+    const row = document.createElement("div");
+    row.className = `fb-cond${this.invalid.has(key(path)) ? " fb-invalid" : ""}`;
+    row.dataset.path = key(path);
+    const f = this.byName.get(c.field) ?? this.fields[0]!;
+    const k = key(path);
+
+    const fieldSel = select(
+      this.fields.map((x) => [x.name, x.title]),
+      c.field,
+      strings.field,
+    );
+    fieldSel.dataset.focus = `${k}:field`;
+    fieldSel.addEventListener("change", () => {
+      const nf = this.byName.get(fieldSel.value)!;
+      // Keep the operator where the new field allows it.
+      const op: Op = nf.ops.includes(c.op) ? c.op : (nf.ops[0] ?? "eq");
+      const keepValues = nf.type === f.type;
+      const base: FilterCondition = keepValues ? { ...c, field: nf.name } : { field: nf.name, op };
+      this.change(path, withOp(base, op, nf), `${k}:field`);
+    });
+
+    const opNamesFor = (op: Op) => (f.type === "datetime" ? (dateOpNames[op] ?? opNames[op]) : opNames[op]);
+    const opSel = select(
+      f.ops.map((op) => [op, opNamesFor(op)]),
+      c.op,
+      strings.operator,
+    );
+    opSel.dataset.focus = `${k}:op`;
+    opSel.addEventListener("change", () => this.change(path, withOp(c, opSel.value as Op, f), `${k}:op`));
+
+    const value = document.createElement("div");
+    value.className = "fb-value";
+    this.valueEditor(value, c, f, path);
+
+    const rm = iconButton("close", strings.remove, "g-icon-button fb-remove");
+    rm.addEventListener("click", () => this.change(path, undefined));
+    row.append(fieldSel, opSel, value, rm);
+    return row;
+  }
+
+  /** Puts the editor for c's values into box; edits change the draft in place. */
+  private valueEditor(box: HTMLElement, c: FilterCondition, f: FieldDef, path: number[]): void {
+    const k = key(path);
+    const set = (next: FilterCondition) => {
+      this.draft = replaceAt(this.draft, path, next);
+      c = next;
+    };
+    switch (arity(c.op)) {
+      case "none":
+        return;
+      case "one": {
+        const el = this.scalarInput(f, c.value ?? null, (v) => set({ ...c, value: v }), `${k}:v0`, c.op);
+        box.append(el);
+        if (f.type === "datetime") box.append(this.presetButton(path, f));
+        return;
+      }
+      case "two": {
+        const vals = [...(c.values ?? [null, null])];
+        const a = this.scalarInput(f, vals[0] ?? null, (v) => set({ ...c, values: [v, (c.values ?? [])[1] ?? null] }), `${k}:v0`, c.op, strings.from);
+        const and = document.createElement("span");
+        and.className = "fb-and";
+        and.textContent = "–";
+        const b = this.scalarInput(f, vals[1] ?? null, (v) => set({ ...c, values: [(c.values ?? [])[0] ?? null, v] }), `${k}:v1`, c.op, strings.to);
+        box.append(a, and, b);
+        if (f.type === "datetime") box.append(this.presetButton(path, f));
+        return;
+      }
+      case "list":
+        box.append(this.picker(f, c, (vals) => set({ ...c, values: vals }), k));
+        return;
+    }
+  }
+
+  /** An input for one value of field f. */
+  private scalarInput(f: FieldDef, v: Scalar, onChange: (v: Scalar) => void, focus: string, op: Op, label: string = strings.value): HTMLElement {
+    if (f.type === "bool") {
+      const s = select(
+        [
+          ["true", strings.yes],
+          ["false", strings.no],
+        ],
+        v === false ? "false" : "true",
+        label,
+      );
+      s.dataset.focus = focus;
+      s.addEventListener("change", () => onChange(s.value === "true"));
+      return s;
+    }
+    const input = document.createElement("input");
+    input.dataset.focus = focus;
+    input.setAttribute("aria-label", label);
+    input.className = "fb-input";
+    if (f.type === "datetime") {
+      input.type = "date";
+      input.value = typeof v === "string" ? v.slice(0, 10) : "";
+      input.addEventListener("input", () => onChange(input.value || null));
+      return input;
+    }
+    input.type = "text";
+    input.autocomplete = "off";
+    input.spellcheck = false;
+    input.value = v === null ? "" : String(v);
+    const numeric = f.type === "number" || f.type === "int";
+    if (numeric) input.inputMode = "decimal";
+    const upper = f.type === "code" && op !== "like" && op !== "notLike";
+    input.addEventListener("input", () => {
+      if (upper) {
+        const pos = input.selectionStart;
+        input.value = input.value.toUpperCase();
+        input.setSelectionRange(pos, pos);
+      }
+      const t = input.value;
+      if (t.trim() === "") onChange(null);
+      else if (numeric && /^-?(\d+\.?\d*|\.\d+)$/.test(t.trim())) onChange(numberValue(t.trim()));
+      else onChange(t);
+    });
+    if (op === "like" || op === "notLike") input.placeholder = "*";
+    return input;
+  }
+
+  private presetButton(path: number[], f: FieldDef): HTMLElement {
+    const b = iconButton("event", strings.presets, "g-icon-button fb-presets");
+    const set = (op: Op, a: string, z?: string) => {
+      const c: FilterCondition = z === undefined ? { field: f.name, op, value: a } : { field: f.name, op, values: [a, z] };
+      this.change(path, c, `${key(path)}:v0`);
+    };
+    b.addEventListener("click", () => {
+      const now = new Date();
+      const day = (d: Date) => isoDay(d);
+      const add = (n: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + n);
+      openMenu(
+        b,
+        [
+          { label: strings.today, icon: "today", run: () => set("eq", today()) },
+          { label: strings.yesterday, icon: "history", run: () => set("eq", day(add(-1))) },
+          { label: strings.last7, icon: "date_range", run: () => set("between", day(add(-6)), today()) },
+          {
+            label: strings.thisMonth,
+            icon: "calendar_month",
+            run: () => set("between", day(new Date(now.getFullYear(), now.getMonth(), 1)), day(new Date(now.getFullYear(), now.getMonth() + 1, 0))),
+          },
+          {
+            label: strings.lastMonth,
+            icon: "calendar_month",
+            run: () => set("between", day(new Date(now.getFullYear(), now.getMonth() - 1, 1)), day(new Date(now.getFullYear(), now.getMonth(), 0))),
+          },
+        ],
+        strings.presets,
+      );
+    });
+    return b;
+  }
+
+  /**
+   * The value picker for in/notIn: the chosen values as chips, and an input
+   * that suggests existing values (with their counts) as you type. Enter
+   * takes the highlighted suggestion, else the typed text.
+   */
+  private picker(f: FieldDef, c: FilterCondition, onChange: (vals: Scalar[]) => void, k: string): HTMLElement {
+    const box = document.createElement("div");
+    box.className = "fb-picker";
+    let values = [...(c.values ?? [])];
+    const chips = document.createElement("span");
+    chips.className = "fb-picked";
+    const input = document.createElement("input");
+    input.type = "text";
+    input.className = "fb-pickinput";
+    input.dataset.focus = `${k}:pick`;
+    input.autocomplete = "off";
+    input.spellcheck = false;
+    input.placeholder = strings.addValue;
+    input.setAttribute("role", "combobox");
+    input.setAttribute("aria-autocomplete", "list");
+    input.setAttribute("aria-expanded", "false");
+    input.setAttribute("aria-label", strings.addValue);
+    if (f.type === "number" || f.type === "int") input.inputMode = "decimal";
+    const list = document.createElement("ul");
+    list.className = "fb-suggest";
+    list.id = `${this.uid}-${k.replace(/\W/g, "_")}-list`;
+    list.setAttribute("role", "listbox");
+    list.hidden = true;
+    input.setAttribute("aria-controls", list.id);
+
+    let suggestions: ValueCount[] = [];
+    let highlighted = -1;
+    let abort: AbortController | undefined;
+    let timer = 0;
+
+    const same = (a: Scalar, b: Scalar) => a === b || (a !== null && b !== null && String(a) === String(b));
+    const renderChips = () => {
+      chips.replaceChildren();
+      values.forEach((v, i) => {
+        const chip = document.createElement("span");
+        chip.className = "fb-pickchip";
+        chip.textContent = formatKey(f, v);
+        const x = iconButton("close", strings.remove, "fb-chip-x");
+        x.addEventListener("click", () => {
+          values = values.filter((_, j) => j !== i);
+          onChange(values);
+          renderChips();
+          input.focus();
+        });
+        chip.append(x);
+        chips.append(chip);
+      });
+    };
+    const add = (v: Scalar) => {
+      if (!values.some((x) => same(x, v))) values = [...values, v];
+      onChange(values);
+      this.invalid.delete(k);
+      input.value = "";
+      renderChips();
+      load();
+    };
+    const renderList = () => {
+      list.replaceChildren();
+      const free = suggestions.filter((s) => !values.some((v) => same(v, s.value)));
+      if (free.length === 0) {
+        const li = document.createElement("li");
+        li.className = "fb-suggest-empty";
+        li.textContent = strings.noValues;
+        list.append(li);
+      }
+      free.forEach((s, i) => {
+        const li = document.createElement("li");
+        li.id = `${list.id}-${i}`;
+        li.setAttribute("role", "option");
+        li.setAttribute("aria-selected", String(i === highlighted));
+        li.className = i === highlighted ? "fb-hl" : "";
+        const t = document.createElement("span");
+        t.textContent = formatKey(f, s.value);
+        const n = document.createElement("span");
+        n.className = "fb-count";
+        n.textContent = formatCount(s.count);
+        n.title = strings.valueCount(formatCount(s.count));
+        li.append(t, n);
+        li.addEventListener("pointerdown", (ev) => {
+          ev.preventDefault(); // keep the focus in the input
+          add(s.value);
+        });
+        list.append(li);
+      });
+      if (highlighted >= 0) input.setAttribute("aria-activedescendant", `${list.id}-${highlighted}`);
+      else input.removeAttribute("aria-activedescendant");
+      return free;
+    };
+    const load = () => {
+      abort?.abort();
+      abort = new AbortController();
+      const signal = abort.signal;
+      const filter = withoutField(normalize(dropIncomplete(this.applied)), f.name);
+      this.source
+        .values(f.name, filter.items.length > 0 ? filter : undefined, "", input.value.trim(), signal)
+        .then((vals) => {
+          if (signal.aborted) return;
+          suggestions = vals;
+          highlighted = -1;
+          if (document.activeElement === input) open();
+        })
+        .catch(() => {
+          // No suggestions; typing still works.
+        });
+    };
+    const open = () => {
+      list.hidden = false;
+      input.setAttribute("aria-expanded", "true");
+      renderList();
+    };
+    const close = () => {
+      list.hidden = true;
+      input.setAttribute("aria-expanded", "false");
+      input.removeAttribute("aria-activedescendant");
+    };
+    input.addEventListener("focus", load);
+    input.addEventListener("blur", close);
+    input.addEventListener("input", () => {
+      clearTimeout(timer);
+      timer = window.setTimeout(load, 200);
+    });
+    input.addEventListener("keydown", (ev) => {
+      const free = suggestions.filter((s) => !values.some((v) => same(v, s.value)));
+      switch (ev.key) {
+        case "ArrowDown":
+          ev.preventDefault();
+          if (list.hidden) open();
+          highlighted = Math.min(free.length - 1, highlighted + 1);
+          renderList();
+          return;
+        case "ArrowUp":
+          ev.preventDefault();
+          highlighted = Math.max(-1, highlighted - 1);
+          renderList();
+          return;
+        case "Enter": {
+          if (ev.ctrlKey || ev.metaKey) return; // apply the filter
+          ev.preventDefault();
+          const s = free[highlighted];
+          if (s) add(s.value);
+          else if (input.value.trim() !== "") add(this.typed(f, input.value.trim()));
+          return;
+        }
+        case "Escape":
+          if (!list.hidden) {
+            ev.preventDefault();
+            close();
+          }
+          return;
+        case "Backspace":
+          if (input.value === "" && values.length > 0) {
+            values = values.slice(0, -1);
+            onChange(values);
+            renderChips();
+          }
+          return;
+      }
+    });
+    renderChips();
+    box.append(chips, input, list);
+    return box;
+  }
+
+  /** Typed text as a value of field f. */
+  private typed(f: FieldDef, t: string): Scalar {
+    switch (f.type) {
+      case "number":
+      case "int":
+        return /^-?(\d+\.?\d*|\.\d+)$/.test(t) ? numberValue(t) : t;
+      case "code":
+        return t.toUpperCase();
+      default:
+        return t;
+    }
+  }
+}
+
+function key(path: readonly number[]): string {
+  return path.length === 0 ? "r" : `r.${path.join(".")}`;
+}
+
+function select(options: [string, string][], value: string, label: string): HTMLSelectElement {
+  const s = document.createElement("select");
+  s.className = "fb-select";
+  s.setAttribute("aria-label", label);
+  for (const [v, t] of options) {
+    const o = document.createElement("option");
+    o.value = v;
+    o.textContent = t;
+    s.append(o);
+  }
+  s.value = value;
+  return s;
+}
+
+customElements.define("yawms-filterbar", YawmsFilterBar);

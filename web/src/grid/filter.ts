@@ -1,0 +1,259 @@
+// The filter model: operators, checks and helpers for the filter tree
+// (types.ts: FilterGroup, FilterCondition). The tree goes to the server
+// as is; the server checks it again (server/internal/list/filter.go).
+
+import { formatKey } from "./format.ts";
+import { type FieldDef, type FilterCondition, type FilterGroup, type FilterNode, isGroup, type Op, type Scalar } from "./types.ts";
+
+/** How many values an operator takes. */
+export type Arity = "none" | "one" | "two" | "list";
+
+export function arity(op: Op): Arity {
+  switch (op) {
+    case "empty":
+    case "notEmpty":
+      return "none";
+    case "between":
+      return "two";
+    case "in":
+    case "notIn":
+      return "list";
+    default:
+      return "one";
+  }
+}
+
+/** Operator labels for the builder and the chips, ready for the i18n catalog. */
+export const opLabels: Record<Op, string> = {
+  eq: "=",
+  ne: "≠",
+  like: "like",
+  notLike: "not like",
+  gt: ">",
+  ge: "≥",
+  lt: "<",
+  le: "≤",
+  between: "between",
+  in: "is one of",
+  notIn: "is none of",
+  empty: "is empty",
+  notEmpty: "is not empty",
+};
+
+/** Longer operator names, for the operator select. */
+export const opNames: Record<Op, string> = {
+  eq: "equals",
+  ne: "does not equal",
+  like: "like (contains, * ?)",
+  notLike: "not like",
+  gt: "greater than",
+  ge: "greater or equal",
+  lt: "less than",
+  le: "less or equal",
+  between: "between",
+  in: "is one of",
+  notIn: "is none of",
+  empty: "is empty",
+  notEmpty: "is not empty",
+};
+
+/** Date operators read better as before/after. */
+export const dateOpNames: Partial<Record<Op, string>> = {
+  eq: "on",
+  ne: "not on",
+  gt: "after",
+  ge: "on or after",
+  lt: "before",
+  le: "on or before",
+  between: "between",
+};
+
+export const strings = {
+  and: "and",
+  or: "or",
+  not: "not",
+} as const;
+
+export function emptyFilter(): FilterGroup {
+  return { op: "and", items: [] };
+}
+
+/** A new condition on field f with its first operator. */
+export function newCondition(f: FieldDef): FilterCondition {
+  const op = f.ops[0] ?? "eq";
+  return withOp({ field: f.name, op }, op, f);
+}
+
+/** c with operator op, keeping what values still fit. */
+export function withOp(c: FilterCondition, op: Op, f: FieldDef): FilterCondition {
+  const first = c.value ?? c.values?.[0] ?? (f.type === "bool" ? true : null);
+  switch (arity(op)) {
+    case "none":
+      return { field: c.field, op };
+    case "one":
+      return { field: c.field, op, value: first };
+    case "two":
+      return { field: c.field, op, values: [first, c.values?.[1] ?? null] };
+    case "list":
+      return { field: c.field, op, values: c.values?.filter((v) => v !== null) ?? (first === null ? [] : [first]) };
+  }
+}
+
+/** Whether c has the values its operator needs. */
+export function isComplete(c: FilterCondition): boolean {
+  const filled = (v: Scalar | undefined) => v !== undefined && v !== null && v !== "";
+  switch (arity(c.op)) {
+    case "none":
+      return true;
+    case "one":
+      return filled(c.value);
+    case "two":
+      return c.values?.length === 2 && c.values.every(filled);
+    case "list":
+      return (c.values?.length ?? 0) > 0;
+  }
+}
+
+/** Number of conditions in the tree. */
+export function countConditions(n: FilterNode): number {
+  return isGroup(n) ? n.items.reduce((s, i) => s + countConditions(i), 0) : 1;
+}
+
+/** Nesting depth of groups (a root without groups inside: 1). */
+export function depth(n: FilterNode): number {
+  return isGroup(n) ? 1 + Math.max(0, ...n.items.map(depth)) : 0;
+}
+
+/**
+ * The tree simplified: empty groups removed, a non-negated group with one
+ * item replaced by that item, non-negated groups merged into a parent with
+ * the same operator. The root stays a group.
+ */
+export function normalize(root: FilterGroup): FilterGroup {
+  const simplify = (n: FilterNode): FilterNode | undefined => {
+    if (!isGroup(n)) return n;
+    const items: FilterNode[] = [];
+    for (const i of n.items) {
+      const s = simplify(i);
+      if (!s) continue;
+      if (isGroup(s) && !s.not && s.op === n.op) items.push(...s.items);
+      else items.push(s);
+    }
+    if (items.length === 0) return undefined;
+    if (items.length === 1 && !n.not) return items[0];
+    return n.not ? { op: n.op, not: true, items } : { op: n.op, items };
+  };
+  const s = simplify(root);
+  if (!s) return emptyFilter();
+  if (isGroup(s) && !s.not) return s;
+  return { op: "and", items: [s] };
+}
+
+/** The tree without incomplete conditions. */
+export function dropIncomplete(root: FilterGroup): FilterGroup {
+  const walk = (g: FilterGroup): FilterGroup => ({
+    ...g,
+    items: g.items.flatMap((i): FilterNode[] => (isGroup(i) ? [walk(i)] : isComplete(i) ? [i] : [])),
+  });
+  return walk(root);
+}
+
+/**
+ * The tree relaxed so that it no longer restricts field (for the value
+ * picker: which values could the field take under the rest of the filter).
+ * Simply dropping the conditions would be wrong: inside an OR, dropping one
+ * makes the filter stricter. So each condition on field becomes "true" where
+ * it counts positively and "false" under an odd number of NOTs, and the
+ * constants are folded away. The result matches every row the tree matched.
+ */
+export function withoutField(root: FilterGroup, field: string): FilterGroup {
+  const walk = (g: FilterGroup, positive: boolean): FilterGroup | boolean => {
+    const inner = g.not ? !positive : positive;
+    const items: FilterNode[] = [];
+    let constant: boolean | undefined;
+    for (const i of g.items) {
+      const r = isGroup(i) ? walk(i, inner) : i.field === field ? inner : i;
+      if (typeof r !== "boolean") items.push(r);
+      // true decides an OR, false decides an AND; the other value is neutral.
+      else if (r === (g.op === "or")) constant = r;
+    }
+    let value: FilterGroup | boolean;
+    if (constant !== undefined) value = constant;
+    else if (items.length === 0 && g.items.length > 0) value = g.op === "and";
+    else return { ...g, items };
+    return g.not ? !value : value;
+  };
+  const r = walk(root, true);
+  // false means the tree matched nothing anyway: keep it as it is.
+  if (r === true) return emptyFilter();
+  return normalize(r === false ? root : r);
+}
+
+/** The node at path (indexes into items from the root). */
+export function nodeAt(root: FilterGroup, path: readonly number[]): FilterNode | undefined {
+  let n: FilterNode = root;
+  for (const i of path) {
+    if (!isGroup(n)) return undefined;
+    const next: FilterNode | undefined = n.items[i];
+    if (!next) return undefined;
+    n = next;
+  }
+  return n;
+}
+
+/** A copy of the tree with the node at path replaced (undefined removes it). */
+export function replaceAt(root: FilterGroup, path: readonly number[], node: FilterNode | undefined): FilterGroup {
+  if (path.length === 0) {
+    if (node && isGroup(node)) return node;
+    return node ? { op: "and", items: [node] } : emptyFilter();
+  }
+  const [i, ...rest] = path as [number, ...number[]];
+  const items = [...root.items];
+  const child = items[i];
+  if (rest.length === 0) {
+    if (node) items[i] = node;
+    else items.splice(i, 1);
+  } else if (child && isGroup(child)) {
+    items[i] = replaceAt(child, rest, node);
+  }
+  return { ...root, items };
+}
+
+/** A deep copy, for editing a draft. */
+export function clone<T extends FilterNode>(n: T): T {
+  return structuredClone(n);
+}
+
+export function fieldMap(fields: readonly FieldDef[]): Map<string, FieldDef> {
+  return new Map(fields.map((f) => [f.name, f]));
+}
+
+/** A value as shown in chips. */
+export function valueText(f: FieldDef | undefined, v: Scalar | undefined): string {
+  if (v === undefined) return "";
+  if (!f) return String(v);
+  if (f.type === "code" || f.type === "string" || f.type === "text") return v === null || v === "" ? formatKey(f, v) : `"${v}"`;
+  return formatKey(f, v);
+}
+
+/** A condition or group in words, for chips: Code like "F*", (Active = Yes or Max. load > 100 kg). */
+export function describe(n: FilterNode, fields: Map<string, FieldDef>, nested = false): string {
+  if (isGroup(n)) {
+    const inner = n.items.map((i) => describe(i, fields, true)).join(` ${n.op === "and" ? strings.and : strings.or} `);
+    const s = nested || n.not ? `(${inner})` : inner;
+    return n.not ? `${strings.not} ${s}` : s;
+  }
+  const f = fields.get(n.field);
+  const title = f?.title ?? n.field;
+  const op = f?.type === "datetime" ? (dateOpNames[n.op] ?? opLabels[n.op]) : opLabels[n.op];
+  switch (arity(n.op)) {
+    case "none":
+      return `${title} ${op}`;
+    case "one":
+      return `${title} ${op} ${valueText(f, n.value)}`;
+    case "two":
+      return `${title} ${op} ${valueText(f, n.values?.[0])} – ${valueText(f, n.values?.[1])}`;
+    case "list":
+      return `${title} ${op} ${(n.values ?? []).map((v) => valueText(f, v)).join(", ")}`;
+  }
+}

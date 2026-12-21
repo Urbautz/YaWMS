@@ -1,0 +1,369 @@
+package list
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
+
+	"github.com/Urbautz/YaWMS/server/internal/store"
+	"github.com/Urbautz/YaWMS/server/schema"
+)
+
+func deviceTypes(t *testing.T) *List {
+	t.Helper()
+	l, ok := Get("base.devicetype")
+	if !ok {
+		t.Fatal("list base.devicetype missing")
+	}
+	return l
+}
+
+func node(t *testing.T, js string) *Node {
+	t.Helper()
+	var n Node
+	if err := json.Unmarshal([]byte(js), &n); err != nil {
+		t.Fatalf("bad test JSON %s: %v", js, err)
+	}
+	return &n
+}
+
+// ext renders a document as relaxed extended JSON, for readable comparisons.
+func ext(t *testing.T, v any) string {
+	t.Helper()
+	b, err := bson.MarshalExtJSON(bson.D{{Key: "x", Value: v}}, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	return s[len(`{"x":`) : len(s)-1]
+}
+
+func TestCompileFilter(t *testing.T) {
+	l := deviceTypes(t)
+	berlin, _ := time.LoadLocation("Europe/Berlin")
+	tests := []struct {
+		filter, want string
+	}{
+		{`{"op":"and","items":[]}`, `{}`},
+		{`{"field":"code","op":"eq","value":"WEB"}`, `{"code":"WEB"}`},
+		{`{"field":"code","op":"ne","value":"WEB"}`, `{"code":{"$ne":"WEB"}}`},
+		{`{"field":"name","op":"like","value":"lift"}`, `{"name":{"$regularExpression":{"pattern":"lift","options":"i"}}}`},
+		{`{"field":"name","op":"like","value":"F*t?"}`, `{"name":{"$regularExpression":{"pattern":"^F.*t.$","options":"i"}}}`},
+		{`{"field":"name","op":"notLike","value":"a.b"}`, `{"name":{"$not":{"$regularExpression":{"pattern":"a\\.b","options":"i"}}}}`},
+		{`{"field":"maxWeightKg","op":"gt","value":1000}`, `{"maxWeightKg":{"$gt":1000}}`},
+		{`{"field":"maxWeightKg","op":"le","value":"12.5"}`, `{"maxWeightKg":{"$lte":{"$numberDecimal":"12.5"}}}`},
+		{`{"field":"maxWeightKg","op":"between","values":[1,2]}`, `{"maxWeightKg":{"$gte":1,"$lte":2}}`},
+		{`{"field":"code","op":"in","values":["WEB","FORKLIFT"]}`, `{"code":{"$in":["WEB","FORKLIFT"]}}`},
+		{`{"field":"code","op":"notIn","values":["WEB"]}`, `{"code":{"$nin":["WEB"]}}`},
+		{`{"field":"description","op":"empty"}`, `{"description":{"$in":[null,""]}}`},
+		{`{"field":"maxWeightKg","op":"notEmpty"}`, `{"maxWeightKg":{"$nin":[null]}}`},
+		{`{"field":"active","op":"eq","value":false}`, `{"active":false}`},
+		// A day in Berlin (UTC+1 in winter) is [23:00 the day before, 23:00).
+		{`{"field":"createdAt","op":"eq","value":"2026-12-21"}`,
+			`{"createdAt":{"$gte":{"$date":"2026-12-20T23:00:00Z"},"$lt":{"$date":"2026-12-21T23:00:00Z"}}}`},
+		{`{"field":"createdAt","op":"gt","value":"2026-12-21"}`, `{"createdAt":{"$gte":{"$date":"2026-12-21T23:00:00Z"}}}`},
+		{`{"field":"createdAt","op":"le","value":"2026-12-21"}`, `{"createdAt":{"$lt":{"$date":"2026-12-21T23:00:00Z"}}}`},
+		{`{"field":"createdAt","op":"between","values":["2026-12-01","2026-12-31"]}`,
+			`{"createdAt":{"$gte":{"$date":"2026-11-30T23:00:00Z"},"$lt":{"$date":"2026-12-31T23:00:00Z"}}}`},
+		// Brackets: (code = A or code = B) and not (active = false)
+		{`{"op":"and","items":[{"op":"or","items":[{"field":"code","op":"eq","value":"A"},{"field":"code","op":"eq","value":"B"}]},{"op":"and","not":true,"items":[{"field":"active","op":"eq","value":false}]}]}`,
+			`{"$and":[{"$or":[{"code":"A"},{"code":"B"}]},{"$nor":[{"active":false}]}]}`},
+	}
+	for _, tt := range tests {
+		c := &compiler{l: l, loc: berlin}
+		got, err := c.compileFilter(node(t, tt.filter))
+		if err != nil {
+			t.Errorf("%s: %v", tt.filter, err)
+			continue
+		}
+		if s := ext(t, got); s != tt.want {
+			t.Errorf("%s\n got %s\nwant %s", tt.filter, s, tt.want)
+		}
+	}
+}
+
+func TestCompileFilterErrors(t *testing.T) {
+	l := deviceTypes(t)
+	tests := []struct {
+		filter string
+		path   []int
+		reason string
+	}{
+		{`{"field":"nope","op":"eq","value":"x"}`, []int{}, ReasonUnknownField},
+		{`{"field":"code","op":"regex","value":"x"}`, []int{}, ReasonUnknownOp},
+		{`{"op":"xor","items":[]}`, []int{}, ReasonUnknownOp},
+		{`{"field":"active","op":"like","value":"x"}`, []int{}, ReasonOpNotAllowed},
+		{`{"field":"maxWeightKg","op":"eq","value":"abc"}`, []int{}, ReasonValue},
+		{`{"field":"maxWeightKg","op":"eq","value":"1/2"}`, []int{}, ReasonValue},
+		{`{"field":"code","op":"eq","values":["a"]}`, []int{}, ReasonValueCount},
+		{`{"field":"code","op":"in","values":[]}`, []int{}, ReasonValueCount},
+		{`{"field":"code","op":"between","values":["a"]}`, []int{}, ReasonValueCount},
+		{`{"field":"code","op":"eq","value":null}`, []int{}, ReasonValueCount},
+		{`{"field":"createdAt","op":"eq","value":"yesterday"}`, []int{}, ReasonValue},
+		{`{"field":"version","op":"eq","value":1.5}`, []int{}, ReasonValue},
+		{`{"op":"and","items":[{"field":"code","op":"eq","value":"A"},{"op":"or","items":[{"field":"x","op":"eq","value":1}]}]}`, []int{1, 0}, ReasonUnknownField},
+		{`{"field":"code","op":"eq","value":"` + strings.Repeat("A", maxValueLen+1) + `"}`, []int{}, ReasonTooLong},
+	}
+	for _, tt := range tests {
+		c := &compiler{l: l, loc: time.UTC}
+		_, err := c.compileFilter(node(t, tt.filter))
+		var fe *FilterError
+		if !errors.As(err, &fe) || fe.Reason != tt.reason || !slices.Equal(fe.Path, tt.path) {
+			t.Errorf("%.80s: err = %v, want %s at %v", tt.filter, err, tt.reason, tt.path)
+		}
+	}
+
+	// Too deep and too many.
+	deep := `{"field":"code","op":"eq","value":"A"}`
+	for range maxDepth + 1 {
+		deep = `{"op":"and","items":[` + deep + `]}`
+	}
+	c := &compiler{l: l, loc: time.UTC}
+	if _, err := c.compileFilter(node(t, deep)); !isReason(err, ReasonTooDeep) {
+		t.Errorf("deep: %v", err)
+	}
+	many := strings.Repeat(`{"field":"code","op":"eq","value":"A"},`, maxConditions+1)
+	c = &compiler{l: l, loc: time.UTC}
+	if _, err := c.compileFilter(node(t, `{"op":"or","items":[`+strings.TrimSuffix(many, ",")+`]}`)); !isReason(err, ReasonTooMany) {
+		t.Errorf("many: %v", err)
+	}
+}
+
+func isReason(err error, reason string) bool {
+	var fe *FilterError
+	return errors.As(err, &fe) && fe.Reason == reason
+}
+
+func TestLikePattern(t *testing.T) {
+	for in, want := range map[string]string{
+		"abc": "abc", "a.c": `a\.c`, "F*": "^F.*$", "?X": "^.X$", "(1)*": `^\(1\).*$`,
+	} {
+		if got := LikePattern(in); got != want {
+			t.Errorf("LikePattern(%q) = %q, want %q", in, got, want)
+		}
+		if _, err := regexp.Compile(LikePattern(in)); err != nil {
+			t.Errorf("%q: %v", in, err)
+		}
+	}
+}
+
+func TestCompileSearch(t *testing.T) {
+	c := &compiler{l: deviceTypes(t), loc: time.UTC}
+	got, err := c.compileSearch("  fork  lift ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"$and":[{"$or":[{"code":{"$regularExpression":{"pattern":"fork","options":"i"}}},{"name":{"$regularExpression":{"pattern":"fork","options":"i"}}},{"description":{"$regularExpression":{"pattern":"fork","options":"i"}}}]},` +
+		`{"$or":[{"code":{"$regularExpression":{"pattern":"lift","options":"i"}}},{"name":{"$regularExpression":{"pattern":"lift","options":"i"}}},{"description":{"$regularExpression":{"pattern":"lift","options":"i"}}}]}]}`
+	if s := ext(t, got); s != want {
+		t.Errorf("got %s", s)
+	}
+}
+
+func TestCompileQuery(t *testing.T) {
+	l := deviceTypes(t)
+
+	// Rows mode: match, then a facet with sorted page, total and totals.
+	c, err := l.Compile(Query{
+		Filter: node(t, `{"field":"active","op":"eq","value":true}`),
+		Sort:   []Sort{{Field: "maxWeightKg", Desc: true}},
+		Offset: 10, Limit: 5, Totals: true, Aggregate: []string{"code", "maxWeightKg"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := ext(t, c.Pipeline)
+	for _, want := range []string{
+		`{"$match":{"active":true}}`,
+		`{"$sort":{"maxWeightKg":-1,"_id":1}},{"$skip":10},{"$limit":5}`,
+		`"total":[{"$count":"n"}]`,
+		`{"$group":{"_id":null,"count":{"$sum":1},"d_code":{"$addToSet":"$code"},"d_maxWeightKg":{"$addToSet":"$maxWeightKg"},"s_maxWeightKg":{"$sum":"$maxWeightKg"}}}`,
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("pipeline lacks %s:\n%s", want, s)
+		}
+	}
+	if c.GroupField != nil || !c.Totals {
+		t.Errorf("rows mode expected")
+	}
+
+	// Groups mode, second level inside the group active = true; a datetime
+	// level groups by day.
+	c, err = l.Compile(Query{
+		Group:     []string{"active", "updatedAt"},
+		GroupPath: []json.RawMessage{json.RawMessage(`true`)},
+		Sort:      []Sort{{Field: "updatedAt", Desc: true}},
+		TimeZone:  "Europe/Berlin",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s = ext(t, c.Pipeline)
+	for _, want := range []string{
+		`{"$match":{"active":true}}`,
+		`{"$group":{"_id":{"$dateTrunc":{"date":"$updatedAt","unit":"day","timezone":"Europe/Berlin"}},"count":{"$sum":1}`,
+		`{"$sort":{"_id":-1}}`,
+		`"total":[{"$group":{"_id":{"$dateTrunc"`,
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("pipeline lacks %s:\n%s", want, s)
+		}
+	}
+	if c.GroupField == nil || c.GroupField.Name != "updatedAt" {
+		t.Errorf("GroupField = %v", c.GroupField)
+	}
+
+	// Invalid requests.
+	for _, q := range []Query{
+		{Sort: []Sort{{Field: "nope"}}},
+		{Sort: []Sort{{Field: "code"}, {Field: "code"}}},
+		{Group: []string{"description"}}, // text: not groupable
+		{Group: []string{"code", "code"}},
+		{Group: []string{"code"}, GroupPath: []json.RawMessage{json.RawMessage(`"A"`), json.RawMessage(`"B"`)}},
+		{TimeZone: "Mars/Olympus"},
+		{Aggregate: []string{"nope"}},
+	} {
+		if _, err := l.Compile(q); err == nil {
+			t.Errorf("Compile(%+v) succeeded", q)
+		}
+	}
+}
+
+func TestValidate(t *testing.T) {
+	l := deviceTypes(t)
+	raw := func(m map[string]string) map[string]json.RawMessage {
+		out := map[string]json.RawMessage{}
+		for k, v := range m {
+			out[k] = json.RawMessage(v)
+		}
+		return out
+	}
+
+	// Create: defaults fill in, numbers are long or decimal, empties left out.
+	ch, err := l.Validate(raw(map[string]string{"code": `" REACH "`, "name": `"Reach truck"`, "maxWeightKg": `"1500.5"`, "description": `""`}), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ext(t, ch.Set); got != `{"code":"REACH","name":"Reach truck","maxWeightKg":{"$numberDecimal":"1500.5"},"active":true}` {
+		t.Errorf("create set = %s", got)
+	}
+	ch, err = l.Validate(raw(map[string]string{"code": `"X"`, "name": `"X"`, "maxWeightKg": `2000`}), true)
+	if err != nil || ext(t, ch.Set) != `{"code":"X","name":"X","maxWeightKg":2000,"active":true}` {
+		t.Errorf("create set = %s, %v", ext(t, ch.Set), err)
+	}
+	if _, isLong := lookup(ch.Set, "maxWeightKg").(int64); !isLong {
+		t.Errorf("maxWeightKg is %T, want int64", lookup(ch.Set, "maxWeightKg"))
+	}
+
+	// Update: only the fields sent; empty optional fields are removed.
+	ch, err = l.Validate(raw(map[string]string{"name": `"New"`, "maxWeightKg": `null`, "description": `"  "`}), false)
+	if err != nil || ext(t, ch.Set) != `{"name":"New"}` || !slices.Equal(ch.Unset, []string{"description", "maxWeightKg"}) {
+		t.Errorf("update = %s %v, %v", ext(t, ch.Set), ch.Unset, err)
+	}
+
+	// Refused values.
+	_, err = l.Validate(raw(map[string]string{
+		"code": `"lower"`, "name": `""`, "maxWeightKg": `0`, "version": `3`, "nope": `1`, "active": `"yes"`,
+		"description": `"` + strings.Repeat("x", 1001) + `"`,
+	}), true)
+	var ve *ValidationError
+	if !errors.As(err, &ve) {
+		t.Fatalf("err = %v", err)
+	}
+	want := map[string]string{
+		"code": ReasonPattern, "name": ReasonRequired, "maxWeightKg": ReasonNotPositive, "version": ReasonReadOnly,
+		"nope": ReasonUnknown, "active": ReasonInvalid, "description": ReasonTooLongText,
+	}
+	if fmt.Sprint(ve.Fields) != fmt.Sprint(want) {
+		t.Errorf("fields = %v\nwant %v", ve.Fields, want)
+	}
+	_, err = l.Validate(raw(map[string]string{"code": `"NEW"`}), false)
+	if !errors.As(err, &ve) || ve.Fields["code"] != ReasonImmutable {
+		t.Errorf("immutable code: %v", err)
+	}
+	_, err = l.Validate(raw(map[string]string{}), true)
+	if !errors.As(err, &ve) || ve.Fields["code"] != ReasonRequired || ve.Fields["name"] != ReasonRequired || len(ve.Fields) != 2 {
+		t.Errorf("missing: %v", err)
+	}
+}
+
+func TestEncode(t *testing.T) {
+	id := bson.NewObjectID()
+	d128, _ := bson.ParseDecimal128("1500.5")
+	at := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	r := EncodeRow(bson.D{{Key: "_id", Value: id}, {Key: "n", Value: int32(3)}, {Key: "d", Value: d128},
+		{Key: "t", Value: bson.NewDateTimeFromTime(at)}, {Key: "a", Value: bson.A{"x"}}})
+	b, _ := json.Marshal(r)
+	want := `{"a":["x"],"d":"1500.5","id":"` + id.Hex() + `","n":3,"t":"2026-12-21T10:00:00.000Z"}`
+	if string(b) != want {
+		t.Errorf("got %s\nwant %s", b, want)
+	}
+}
+
+// TestListsMatchSchema keeps each list's fields in step with its
+// collection's $jsonSchema: every schema property is a field (so a new one
+// is not forgotten), and required fields, patterns and lengths agree.
+func TestListsMatchSchema(t *testing.T) {
+	defs, err := store.LoadDefinitions(schema.FS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, l := range lists {
+		if l.ID != id {
+			t.Errorf("list %s has ID %s", id, l.ID)
+		}
+		i := slices.IndexFunc(defs, func(c store.Collection) bool { return c.Name == l.Collection })
+		if i < 0 {
+			t.Errorf("%s: collection %s missing", id, l.Collection)
+			continue
+		}
+		sch := defs[i].Schema
+		props, _ := lookup(sch, "properties").(bson.D)
+		var required []string
+		if r, ok := lookup(sch, "required").(bson.A); ok {
+			for _, x := range r {
+				required = append(required, x.(string))
+			}
+		}
+		for _, p := range props {
+			if p.Key == "_id" {
+				continue
+			}
+			f, ok := l.Field(p.Key)
+			if !ok {
+				t.Errorf("%s: schema property %s is not a field of the list", id, p.Key)
+				continue
+			}
+			ps := p.Value.(bson.D)
+			if want := slices.Contains(required, p.Key); want != f.Required && !f.ReadOnly {
+				t.Errorf("%s.%s: Required = %v, schema says %v", id, f.Name, f.Required, want)
+			}
+			if pat, _ := lookup(ps, "pattern").(string); pat != f.Pattern {
+				t.Errorf("%s.%s: Pattern = %q, schema %q", id, f.Name, f.Pattern, pat)
+			}
+			if ml := lookup(ps, "maxLength"); ml != nil && toInt64(ml) != int64(f.MaxLength) && f.Type != TypeCode {
+				t.Errorf("%s.%s: MaxLength = %d, schema %v", id, f.Name, f.MaxLength, ml)
+			}
+			if ml := lookup(ps, "minLength"); ml != nil && toInt64(ml) != int64(f.MinLength) {
+				t.Errorf("%s.%s: MinLength = %d, schema %v", id, f.Name, f.MinLength, ml)
+			}
+		}
+		for _, f := range l.Fields {
+			if lookup(props, f.Name) == nil {
+				t.Errorf("%s: field %s is not in the schema", id, f.Name)
+			}
+		}
+		for _, n := range append(append([]string{l.Key, l.Label}, l.Search...), l.Unique...) {
+			if _, ok := l.Field(n); !ok {
+				t.Errorf("%s: %s is not a field", id, n)
+			}
+		}
+	}
+}

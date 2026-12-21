@@ -1,0 +1,135 @@
+/*
+ * A function tab that is an object list (listview.ts): it fills the tab's
+ * height, so the grid scrolls inside and its header, footer and the detail
+ * panel stay in view. The crumbs and the heading are compact.
+ */
+
+.tabpanel.fn-list {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  padding: var(--sp-4) var(--sp-5);
+}
+
+.fn.fn-list {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  max-width: none;
+  min-height: 0;
+
+  & .fn-crumbs ol {
+    margin-bottom: var(--sp-3);
+  }
+
+  & .fn-head {
+    gap: var(--sp-4);
+    margin-bottom: var(--sp-4);
+
+    & .empty-icon {
+      width: 32px;
+      height: 32px;
+      font-size: 18px;
+    }
+
+    & h1 {
+      margin: 0;
+    }
+  }
+
+  & .fn-content {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+  }
+}
+
+.lv {
+  --lv-panel: 420px;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--sp-4);
+  min-height: 0;
+}
+
+.lv-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-3);
+
+  & .primary {
+    height: var(--control-h);
+    padding: 0 var(--sp-5);
+  }
+}
+
+.lv-spacer {
+  flex: 1;
+}
+
+.lv-main {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+
+  & > yawms-grid {
+    flex: 1;
+  }
+
+  & > yawms-record {
+    flex: none;
+    width: var(--lv-panel);
+  }
+}
+
+.lv-split {
+  flex: none;
+  width: 10px;
+  cursor: col-resize;
+  touch-action: none;
+  position: relative;
+
+  &::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 4px;
+    width: 2px;
+    height: 32px;
+    margin-top: -16px;
+    background: var(--c-border-strong);
+    border-radius: 1px;
+  }
+
+  &:hover::after,
+  &:focus-visible::after {
+    background: var(--c-accent);
+  }
+
+  &:focus-visible {
+    outline: none;
+  }
+}
+
+/* Narrow: the panel covers the grid while it is open. */
+@container workarea (max-width: 760px) {
+  .lv-open .lv-main {
+    & > yawms-grid,
+    & > .lv-split {
+      display: none;
+    }
+
+    & > yawms-record {
+      flex: 1;
+      width: auto;
+    }
+  }
+
+  .fb-search {
+    width: 100%;
+  }
+}

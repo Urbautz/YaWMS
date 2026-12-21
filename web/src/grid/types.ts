@@ -1,0 +1,206 @@
+// Types of the data grid module (docs/TECH_STACK.md §5.3). The module is
+// standalone: it imports nothing from the rest of the app. The app plugs in
+// the data through a DataSource.
+//
+// The shapes match the server's list API (server/internal/list).
+
+export type FieldType = "code" | "string" | "text" | "number" | "int" | "bool" | "datetime";
+
+export type Op =
+  | "eq"
+  | "ne"
+  | "like"
+  | "notLike"
+  | "gt"
+  | "ge"
+  | "lt"
+  | "le"
+  | "between"
+  | "in"
+  | "notIn"
+  | "empty"
+  | "notEmpty";
+
+/** A single value: text, number (decimals may come as strings), bool or null (no value). */
+export type Scalar = string | number | boolean | null;
+
+/** A field of a list: column, filter field and form field. */
+export interface FieldDef {
+  name: string;
+  title: string;
+  type: FieldType;
+  unit?: string;
+  /** Not shown as a column until the user adds it. */
+  hidden?: boolean;
+  /** Managed by the server, never edited. */
+  readOnly?: boolean;
+  /** Set when created, then never changed. */
+  immutable?: boolean;
+  required?: boolean;
+  pattern?: string;
+  minLength?: number;
+  maxLength?: number;
+  /** Numbers must be > 0. */
+  positive?: boolean;
+  /** Value of a new record. */
+  default?: Scalar;
+  description?: string;
+  /** The filter operators the field allows. */
+  ops: Op[];
+  groupable: boolean;
+}
+
+export interface SortKey {
+  field: string;
+  desc?: boolean;
+}
+
+export interface Limits {
+  maxDepth: number;
+  maxConditions: number;
+  maxValues: number;
+  maxValueLength: number;
+  maxGroup: number;
+  maxLimit: number;
+}
+
+/** A list as the server describes it. */
+export interface ListMeta {
+  id: string;
+  title: string;
+  /** The field naming a record (its code) and a descriptive one (its name). */
+  key: string;
+  label: string;
+  fields: FieldDef[];
+  defaultSort: SortKey[];
+  search: string[];
+  limits: Limits;
+  canWrite: boolean;
+}
+
+/** A group of the filter: its items combined with and/or, possibly negated (brackets). */
+export interface FilterGroup {
+  op: "and" | "or";
+  not?: boolean;
+  items: FilterNode[];
+}
+
+/** A condition of the filter. between has two values, in/notIn a list, empty/notEmpty none. */
+export interface FilterCondition {
+  field: string;
+  op: Op;
+  value?: Scalar;
+  values?: Scalar[];
+}
+
+export type FilterNode = FilterGroup | FilterCondition;
+
+export function isGroup(n: FilterNode): n is FilterGroup {
+  return !("field" in n);
+}
+
+/** A record. id and version are always there. */
+export interface Row {
+  id: string;
+  version?: number;
+  [field: string]: unknown;
+}
+
+export interface Aggregates {
+  /** Distinct non-empty values. */
+  distinct: number;
+  /** Sum, for numbers; decimals come as strings. */
+  sum?: number | string;
+}
+
+export interface Totals {
+  count: number;
+  aggregates: Record<string, Aggregates>;
+}
+
+export interface GroupResult {
+  /** The group's value; days of datetimes as "YYYY-MM-DD"; null: no value. */
+  key: Scalar;
+  count: number;
+  aggregates: Record<string, Aggregates>;
+}
+
+export interface QueryRequest {
+  filter?: FilterGroup;
+  search?: string;
+  sort?: SortKey[];
+  group?: string[];
+  /** Keys of the opened groups, outermost first. */
+  groupPath?: Scalar[];
+  offset: number;
+  limit: number;
+  totals?: boolean;
+  /** Fields to compute aggregates for. */
+  aggregate?: string[];
+}
+
+export interface QueryResult {
+  rows?: Row[];
+  groups?: GroupResult[];
+  /** Rows, or groups in groups mode. */
+  total: number;
+  totals?: Totals;
+}
+
+export interface ValueCount {
+  value: Scalar;
+  count: number;
+}
+
+export interface SaveRequest {
+  /** Absent for a new record. */
+  id?: string;
+  version?: number;
+  values: Record<string, Scalar>;
+}
+
+/**
+ * Where the grid gets its data. Methods reject with a DataError for answers
+ * the user can act on (invalid filter, invalid values, version conflict …).
+ * The time zone for days is the data source's business.
+ */
+export interface DataSource {
+  query(q: QueryRequest, signal: AbortSignal): Promise<QueryResult>;
+  values(field: string, filter: FilterGroup | undefined, search: string, prefix: string, signal: AbortSignal): Promise<ValueCount[]>;
+  row(id: string): Promise<Row>;
+  save(req: SaveRequest): Promise<Row>;
+}
+
+/**
+ * A failed data request. code: "network", "forbidden", "notFound",
+ * "invalidFilter" (details: path, field, reason), "invalid" (details.fields:
+ * field → reason), "versionConflict", "unavailable" …
+ */
+export class DataError extends Error {
+  // Plain fields, not parameter properties: node:test runs this file with
+  // type stripping only.
+  readonly code: string;
+  readonly details: Record<string, unknown>;
+
+  constructor(code: string, details: Record<string, unknown> = {}) {
+    super(`data: ${code}`);
+    this.code = code;
+    this.details = details;
+  }
+}
+
+/** What a list view remembers (per tab): filter, layout and the open record. */
+export interface ViewState {
+  filter?: FilterGroup;
+  search?: string;
+  sort?: SortKey[];
+  group?: string[];
+  /** Visible columns, in order. */
+  columns?: string[];
+  /** Column widths in px. */
+  widths?: Record<string, number>;
+  /** Id of the record open in the detail panel. */
+  open?: string;
+  /** Width of the detail panel in px. */
+  panel?: number;
+}

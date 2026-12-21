@@ -117,8 +117,8 @@ func TestSessionSelectionPassword(t *testing.T) {
 	}
 
 	// Master data: a second warehouse (inactive: never offered), a picker
-	// role that operates forklifts, two forklifts (one inactive) and a reach
-	// truck of an inactive type.
+	// role that operates forklifts (FORKLIFT is created by Bootstrap), two
+	// forklifts (one inactive) and a reach truck of an inactive type.
 	insert := func(coll string, doc bson.D) {
 		t.Helper()
 		if _, err := s.InsertVersioned(ctx, coll, doc, "test"); err != nil {
@@ -127,7 +127,6 @@ func TestSessionSelectionPassword(t *testing.T) {
 	}
 	insert(CollWarehouse, bson.D{e("code", "WH2"), e("name", "Closed"), e("address", PlaceholderAddress()), e("active", false)})
 	insert(CollWarehouse, bson.D{e("code", "WH3"), e("name", "Three"), e("address", PlaceholderAddress()), e("active", true)})
-	insert(CollDeviceType, bson.D{e("code", "FORKLIFT"), e("name", "Forklift"), e("active", true)})
 	insert(CollDeviceType, bson.D{e("code", "REACH"), e("name", "Reach truck"), e("active", false)})
 	insert(CollRole, bson.D{e("code", "PICK"), e("name", "Picker"), e("permissions", bson.A{}), e("allowedDeviceTypes", bson.A{"FORKLIFT", "REACH"})})
 	insert(CollDevice, bson.D{e("code", "FL-2"), e("name", "Forklift 2"), e("deviceType", "FORKLIFT"), e("active", true)})

@@ -18,6 +18,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 
 	"github.com/Urbautz/YaWMS/server/internal/config"
+	"github.com/Urbautz/YaWMS/server/internal/list"
 	"github.com/Urbautz/YaWMS/server/internal/proc"
 	"github.com/Urbautz/YaWMS/server/internal/store"
 )
@@ -35,6 +36,7 @@ type fakeBackend struct {
 	actor     string
 	fail      error // returned by every call if set
 	closed    bool
+	listSaves []list.SaveRequest // ListSave calls (lists_test.go)
 }
 
 func (f *fakeBackend) Session(_ context.Context, id string) (store.Session, error) {

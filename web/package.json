@@ -5,8 +5,9 @@
   "description": "YaWMS web front end. Built into dist/, which the yawms binary embeds.",
   "license": "Unlicense",
   "scripts": {
-    "build": "tsc --noEmit && node build.mjs",
+    "build": "tsc --noEmit && node --test \"src/**/*.test.ts\" && node build.mjs",
     "check": "tsc --noEmit",
+    "test": "node --test \"src/**/*.test.ts\"",
     "watch": "node build.mjs --watch"
   },
   "devDependencies": {

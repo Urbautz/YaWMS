@@ -76,7 +76,7 @@ func TestVersionedLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res.Created) != 6 || !res.AdminHasInitialPassword {
+	if len(res.Created) != 9 || !res.AdminHasInitialPassword {
 		t.Fatalf("first bootstrap: %+v", res)
 	}
 	if res, err = Bootstrap(ctx, s, BootstrapOptions{AdminPassword: "wms"}); err != nil || len(res.Created) != 0 {

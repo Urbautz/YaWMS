@@ -1,0 +1,185 @@
+// Package list is the server side of the generic object list (the web
+// front end's <yawms-grid>, docs/TECH_STACK.md §5.3): which collections can
+// be listed, with which fields, and how a list request (filter, quick
+// search, sort, grouping, paging, aggregates) becomes a MongoDB aggregation.
+//
+// A list is defined in Go (registry.go), not by the client: the client can
+// only name fields and operators that the definition allows, and arbitrary
+// MongoDB queries are never passed through (docs/TECH_STACK.md §4).
+//
+// The package is split into pure parts, tested without a database
+// (filter.go, query.go, save.go, encode.go), and the parts that run them on
+// MongoDB (engine.go).
+package list
+
+import "slices"
+
+// FieldType says how a field is stored, shown, filtered and edited.
+type FieldType string
+
+const (
+	// TypeCode is a business key: uppercase, e.g. FORKLIFT.
+	TypeCode FieldType = "code"
+	// TypeString is a short single-line text.
+	TypeString FieldType = "string"
+	// TypeText is a long, possibly multi-line text; not groupable.
+	TypeText FieldType = "text"
+	// TypeNumber is int, long or decimal (never double, docs/DATA_MODEL.md §1).
+	TypeNumber FieldType = "number"
+	// TypeInt is int or long.
+	TypeInt      FieldType = "int"
+	TypeBool     FieldType = "bool"
+	TypeDateTime FieldType = "datetime"
+)
+
+// Filter operators (filter.go).
+const (
+	OpEq       = "eq"
+	OpNe       = "ne"
+	OpLike     = "like"
+	OpNotLike  = "notLike"
+	OpGt       = "gt"
+	OpGe       = "ge"
+	OpLt       = "lt"
+	OpLe       = "le"
+	OpBetween  = "between"
+	OpIn       = "in"
+	OpNotIn    = "notIn"
+	OpEmpty    = "empty"
+	OpNotEmpty = "notEmpty"
+)
+
+// opsByType are the operators a field of each type allows, in the order the
+// client offers them.
+var opsByType = map[FieldType][]string{
+	TypeCode:     {OpEq, OpNe, OpLike, OpNotLike, OpIn, OpNotIn, OpGt, OpGe, OpLt, OpLe, OpBetween, OpEmpty, OpNotEmpty},
+	TypeString:   {OpLike, OpNotLike, OpEq, OpNe, OpIn, OpNotIn, OpGt, OpGe, OpLt, OpLe, OpBetween, OpEmpty, OpNotEmpty},
+	TypeText:     {OpLike, OpNotLike, OpEq, OpNe, OpEmpty, OpNotEmpty},
+	TypeNumber:   {OpEq, OpNe, OpGt, OpGe, OpLt, OpLe, OpBetween, OpIn, OpNotIn, OpEmpty, OpNotEmpty},
+	TypeInt:      {OpEq, OpNe, OpGt, OpGe, OpLt, OpLe, OpBetween, OpIn, OpNotIn, OpEmpty, OpNotEmpty},
+	TypeBool:     {OpEq, OpNe},
+	TypeDateTime: {OpEq, OpNe, OpGt, OpGe, OpLt, OpLe, OpBetween, OpEmpty, OpNotEmpty},
+}
+
+// Field is one field of a listed collection: a column of the grid, a
+// condition field of the filter, and a field of the detail form.
+type Field struct {
+	// Name is the field in the MongoDB document, also its name in the API.
+	Name  string    `json:"name"`
+	Title string    `json:"title"`
+	Type  FieldType `json:"type"`
+	// Unit is shown after numbers, e.g. "kg".
+	Unit string `json:"unit,omitempty"`
+	// Hidden fields are not shown as columns until the user adds them.
+	Hidden bool `json:"hidden,omitempty"`
+	// ReadOnly fields are managed by the store (createdAt, version …) and
+	// never written through the list.
+	ReadOnly bool `json:"readOnly,omitempty"`
+	// Immutable fields are set when a document is created and never changed
+	// afterwards, e.g. a code that other documents refer to.
+	Immutable bool `json:"immutable,omitempty"`
+	Required  bool `json:"required,omitempty"`
+	// Pattern, MinLength and MaxLength (in characters) check text values;
+	// Positive requires a number > 0. They repeat the collection's
+	// $jsonSchema, so the user gets the error at the field (a test keeps
+	// them in step).
+	Pattern   string `json:"pattern,omitempty"`
+	MinLength int    `json:"minLength,omitempty"`
+	MaxLength int    `json:"maxLength,omitempty"`
+	Positive  bool   `json:"positive,omitempty"`
+	// Default is the value of a new document's field, e.g. active: true.
+	Default any `json:"default,omitempty"`
+	// Description is a short help text for the detail form.
+	Description string `json:"description,omitempty"`
+}
+
+// Ops returns the filter operators the field allows.
+func (f *Field) Ops() []string { return opsByType[f.Type] }
+
+// Groupable reports whether the list can be grouped by the field.
+func (f *Field) Groupable() bool { return f.Type != TypeText }
+
+// summable reports whether the field's aggregates include a sum.
+func (f *Field) summable() bool { return f.Type == TypeNumber || f.Type == TypeInt }
+
+func (f *Field) allows(op string) bool { return slices.Contains(f.Ops(), op) }
+
+// Sort is one sort key.
+type Sort struct {
+	Field string `json:"field"`
+	Desc  bool   `json:"desc,omitempty"`
+}
+
+// List defines a listable collection.
+type List struct {
+	// ID is the menu point the list belongs to (server/internal/auth/menu.go),
+	// also the permission resource: reading the list needs read on it,
+	// saving needs write.
+	ID         string
+	Collection string
+	Title      string
+	Fields     []Field
+	// Key is the field that names a document (its code); Label a second,
+	// descriptive one (its name). The detail panel shows "Key · Label".
+	Key, Label string
+	// DefaultSort applies when the request names no sort.
+	DefaultSort []Sort
+	// Search are the fields the quick search looks in.
+	Search []string
+	// Unique are fields with a unique index: a duplicate-key error on save
+	// is reported on the first of them that the document has.
+	Unique []string
+}
+
+// Field returns the field with the given name.
+func (l *List) Field(name string) (*Field, bool) {
+	for i := range l.Fields {
+		if l.Fields[i].Name == name {
+			return &l.Fields[i], true
+		}
+	}
+	return nil, false
+}
+
+// MetaField is a field as the client sees it.
+type MetaField struct {
+	Field
+	Ops       []string `json:"ops"`
+	Groupable bool     `json:"groupable"`
+}
+
+// Meta is the description of a list for the client.
+type Meta struct {
+	ID          string      `json:"id"`
+	Title       string      `json:"title"`
+	Key         string      `json:"key"`
+	Label       string      `json:"label"`
+	Fields      []MetaField `json:"fields"`
+	DefaultSort []Sort      `json:"defaultSort"`
+	Search      []string    `json:"search"`
+	Limits      Limits      `json:"limits"`
+}
+
+// Limits are the request limits, so the client can respect them.
+type Limits struct {
+	MaxDepth      int `json:"maxDepth"`
+	MaxConditions int `json:"maxConditions"`
+	MaxValues     int `json:"maxValues"`
+	MaxValueLen   int `json:"maxValueLength"`
+	MaxGroup      int `json:"maxGroup"`
+	MaxLimit      int `json:"maxLimit"`
+}
+
+var limits = Limits{
+	MaxDepth: maxDepth, MaxConditions: maxConditions, MaxValues: maxValues,
+	MaxValueLen: maxValueLen, MaxGroup: maxGroup, MaxLimit: maxLimit,
+}
+
+// Meta returns the list's description for the client.
+func (l *List) Meta() Meta {
+	m := Meta{ID: l.ID, Title: l.Title, Key: l.Key, Label: l.Label, DefaultSort: l.DefaultSort, Search: l.Search, Limits: limits}
+	for _, f := range l.Fields {
+		m.Fields = append(m.Fields, MetaField{Field: f, Ops: f.Ops(), Groupable: f.Groupable()})
+	}
+	return m
+}

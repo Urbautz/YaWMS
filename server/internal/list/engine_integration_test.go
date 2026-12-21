@@ -1,0 +1,220 @@
+package list
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"testing"
+	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
+
+	"github.com/Urbautz/YaWMS/server/internal/store"
+	"github.com/Urbautz/YaWMS/server/schema"
+)
+
+// Integration tests against a real MongoDB replica set, like the store's:
+// they run only when YAWMS_TEST_MONGO_URI is set, each in a throwaway
+// database that is dropped afterwards.
+
+func testEngine(t *testing.T) (context.Context, *Engine, *store.Store) {
+	t.Helper()
+	uri := os.Getenv("YAWMS_TEST_MONGO_URI")
+	if uri == "" {
+		t.Skip("set YAWMS_TEST_MONGO_URI to run MongoDB integration tests")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	t.Cleanup(cancel)
+	client, err := store.Connect(ctx, uri, "yawms-test", 10*time.Second)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	// An ObjectID, not the time alone: test packages run in parallel, and
+	// on Windows two of them can read the same nanosecond time.
+	db := client.Database("yawms_test_list_" + bson.NewObjectID().Hex())
+	t.Cleanup(func() {
+		_ = db.Drop(context.Background())
+		_ = client.Disconnect(context.Background())
+	})
+	defs, err := store.LoadDefinitions(schema.FS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.EnsureSchema(ctx, db, defs, "test", slog.New(slog.DiscardHandler)); err != nil {
+		t.Fatal(err)
+	}
+	s := store.New(db, defs)
+	// WEB, FORKLIFT (2500 kg), PALLET_JACK (2000 kg), MANUAL (25 kg)
+	if _, err := store.Bootstrap(ctx, s, store.BootstrapOptions{AdminPassword: "wms"}); err != nil {
+		t.Fatal(err)
+	}
+	return ctx, NewEngine(s), s
+}
+
+func codes(rows []Row) []string {
+	var out []string
+	for _, r := range rows {
+		out = append(out, r["code"].(string))
+	}
+	return out
+}
+
+func TestEngineQuery(t *testing.T) {
+	ctx, en, _ := testEngine(t)
+	l := deviceTypes(t)
+	q := func(js string) Query {
+		var q Query
+		if err := json.Unmarshal([]byte(js), &q); err != nil {
+			t.Fatal(err)
+		}
+		return q
+	}
+
+	// Default sort by code; totals: count, distinct, sum.
+	res, err := en.Query(ctx, l, q(`{"totals":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(codes(res.Rows)); got != "[FORKLIFT MANUAL PALLET_JACK WEB]" || res.Total != 4 {
+		t.Errorf("rows = %s, total %d", got, res.Total)
+	}
+	if tt := res.Totals; tt == nil || tt.Count != 4 || tt.Aggregates["code"].Distinct != 4 ||
+		tt.Aggregates["active"].Distinct != 1 || fmt.Sprint(tt.Aggregates["maxWeightKg"].Sum) != "4525" ||
+		tt.Aggregates["maxWeightKg"].Distinct != 3 {
+		t.Errorf("totals = %+v", res.Totals)
+	}
+
+	// (code like "F*" or maxWeightKg < 100) and active = true, sorted by weight desc.
+	res, err = en.Query(ctx, l, q(`{"filter":{"op":"and","items":[
+		{"op":"or","items":[{"field":"code","op":"like","value":"f*"},{"field":"maxWeightKg","op":"lt","value":100}]},
+		{"field":"active","op":"eq","value":true}]},
+		"sort":[{"field":"maxWeightKg","desc":true}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(codes(res.Rows)); got != "[FORKLIFT MANUAL]" {
+		t.Errorf("filtered rows = %s", got)
+	}
+
+	// Quick search, in, empty, paging.
+	for js, want := range map[string]string{
+		`{"search":"pallet"}`:      "[FORKLIFT PALLET_JACK]", // "lifts pallets"
+		`{"search":"pallet jack"}`: "[PALLET_JACK]",
+		`{"filter":{"field":"code","op":"in","values":["WEB","MANUAL"]}}`: "[MANUAL WEB]",
+		`{"filter":{"field":"maxWeightKg","op":"empty"}}`:                 "[WEB]",
+		`{"offset":1,"limit":2}`:                                          "[MANUAL PALLET_JACK]",
+		`{"filter":{"field":"createdAt","op":"eq","value":"1999-01-01"}}`: "[]",
+	} {
+		res, err := en.Query(ctx, l, q(js))
+		if err != nil {
+			t.Errorf("%s: %v", js, err)
+			continue
+		}
+		if got := fmt.Sprint(codes(res.Rows)); got != want {
+			t.Errorf("%s: rows = %s, want %s", js, got, want)
+		}
+	}
+
+	// Groups by active, then rows of one group.
+	res, err = en.Query(ctx, l, q(`{"group":["active"],"totals":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Groups) != 1 || res.Groups[0].Key != true || res.Groups[0].Count != 4 ||
+		fmt.Sprint(res.Groups[0].Aggregates["maxWeightKg"].Sum) != "4525" || res.Total != 1 ||
+		res.Totals == nil || res.Totals.Count != 4 {
+		t.Errorf("groups = %+v", res)
+	}
+	res, err = en.Query(ctx, l, q(`{"group":["active","updatedAt"],"groupPath":[true],"timeZone":"Europe/Berlin"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	today := time.Now().In(mustLoc(t, "Europe/Berlin")).Format(time.DateOnly)
+	if len(res.Groups) != 1 || res.Groups[0].Key != today {
+		t.Errorf("day groups = %+v, want key %s", res.Groups, today)
+	}
+	res, err = en.Query(ctx, l, q(`{"group":["active","updatedAt"],"groupPath":[true,"`+today+`"],"timeZone":"Europe/Berlin"}`))
+	if err != nil || res.Total != 4 {
+		t.Errorf("rows of a day group: %+v, %v", res, err)
+	}
+
+	// Values for the picker.
+	vals, err := en.Values(ctx, l, ValuesQuery{Field: "maxWeightKg"})
+	if err != nil || fmt.Sprint(vals) != "[{<nil> 1} {25 1} {2000 1} {2500 1}]" {
+		t.Errorf("values = %v, %v", vals, err)
+	}
+	vals, err = en.Values(ctx, l, ValuesQuery{Field: "code", Prefix: "a"})
+	if err != nil || fmt.Sprint(vals) != "[{MANUAL 1} {PALLET_JACK 1}]" {
+		t.Errorf("values with prefix = %v, %v", vals, err)
+	}
+}
+
+func mustLoc(t *testing.T, name string) *time.Location {
+	t.Helper()
+	loc, err := time.LoadLocation(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return loc
+}
+
+func TestEngineSave(t *testing.T) {
+	ctx, en, s := testEngine(t)
+	l := deviceTypes(t)
+	vals := func(js string) map[string]json.RawMessage {
+		var m map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(js), &m); err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+
+	row, err := en.Save(ctx, l, SaveRequest{Values: vals(`{"code":"REACH","name":"Reach truck","maxWeightKg":"1400.5"}`)}, "user:test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row["code"] != "REACH" || row["maxWeightKg"] != "1400.5" || row["active"] != true || row["version"] != int64(1) {
+		t.Errorf("created = %v", row)
+	}
+	id := row["id"].(string)
+
+	// Duplicate code.
+	_, err = en.Save(ctx, l, SaveRequest{Values: vals(`{"code":"REACH","name":"Again"}`)}, "user:test")
+	var ve *ValidationError
+	if !errors.As(err, &ve) || ve.Fields["code"] != ReasonDuplicate {
+		t.Errorf("duplicate: %v", err)
+	}
+
+	// Change: set name, clear the weight.
+	row, err = en.Save(ctx, l, SaveRequest{ID: id, Version: 1, Values: vals(`{"name":"Reach","maxWeightKg":null}`)}, "user:test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, has := row["maxWeightKg"]; has || row["name"] != "Reach" || row["version"] != int64(2) {
+		t.Errorf("changed = %v", row)
+	}
+	// Stale version.
+	if _, err := en.Save(ctx, l, SaveRequest{ID: id, Version: 1, Values: vals(`{"name":"Late"}`)}, "user:test"); !errors.Is(err, store.ErrVersionConflict) {
+		t.Errorf("stale save: %v", err)
+	}
+	// No change: same version back, also checked.
+	if row, err = en.Save(ctx, l, SaveRequest{ID: id, Version: 2, Values: vals(`{}`)}, "user:test"); err != nil || row["version"] != int64(2) {
+		t.Errorf("empty save: %v %v", row, err)
+	}
+	if _, err := en.Save(ctx, l, SaveRequest{ID: id, Version: 1, Values: vals(`{}`)}, "user:test"); !errors.Is(err, store.ErrVersionConflict) {
+		t.Errorf("empty stale save: %v", err)
+	}
+	if _, err := en.Save(ctx, l, SaveRequest{ID: bson.NewObjectID().Hex(), Version: 1, Values: vals(`{"name":"x"}`)}, "user:test"); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("unknown id: %v", err)
+	}
+
+	// The history has both versions, by the user.
+	oid, _ := bson.ObjectIDFromHex(id)
+	n, err := s.DB().Collection("base.devicetype.history").CountDocuments(ctx, bson.D{{Key: "docId", Value: oid}, {Key: "changedBy", Value: "user:test"}})
+	if err != nil || n != 2 {
+		t.Errorf("history entries = %d, %v", n, err)
+	}
+}

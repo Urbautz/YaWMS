@@ -8,6 +8,7 @@ import (
 	"mime"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -39,9 +40,11 @@ import (
 //	                             "items": [{"id", "title", "icon", "description", "rights": [{"name", "title"}]}]}]}
 //	                             the main menu as the session's role sees it (auth.MenuFor)
 //
-// Until the password is changed, the selection and menu API answer 409
-// {"error": "passwordChangeRequired"}; the menu also needs a selection (409
-// {"error": "selectionRequired"}).
+//	/api/list/…                  the object lists (lists.go)
+//
+// Until the password is changed, the selection, menu and list API answer 409
+// {"error": "passwordChangeRequired"}; the menu and the lists also need a
+// selection (409 {"error": "selectionRequired"}).
 
 const (
 	apiTimeout        = 10 * time.Second
@@ -105,6 +108,10 @@ func (h *handler) serveSession(w http.ResponseWriter, r *http.Request) {
 	case "/api/menu":
 		h.menu(w, r)
 	default:
+		if rest, ok := strings.CutPrefix(r.URL.Path, "/api/list/"); ok {
+			h.serveList(w, r, rest)
+			return
+		}
 		http.NotFound(w, r)
 	}
 }
@@ -292,14 +299,25 @@ func (h *handler) menu(w http.ResponseWriter, r *http.Request) {
 	if !allowMethods(w, r, http.MethodGet) {
 		return
 	}
+	st, _, perms, ok := h.rolePermissions(w, r)
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, menuResponse{Role: st.selection.Role.Code, Areas: auth.MenuFor(perms)})
+}
+
+// rolePermissions returns the permissions of the session's role, for the
+// requests that need a finished login (password changed, selection made).
+// It answers the request itself and returns false if that is not possible.
+func (h *handler) rolePermissions(w http.ResponseWriter, r *http.Request) (sessionState, backend, auth.Permissions, bool) {
 	st, db := h.snapshot()
 	switch {
 	case st.mustChangePassword:
 		writeJSONError(w, http.StatusConflict, "passwordChangeRequired")
-		return
+		return st, db, auth.Permissions{}, false
 	case st.selection == nil:
 		writeJSONError(w, http.StatusConflict, "selectionRequired")
-		return
+		return st, db, auth.Permissions{}, false
 	}
 	role := st.selection.Role.Code
 	ctx, cancel := context.WithTimeout(r.Context(), apiTimeout)
@@ -307,7 +325,7 @@ func (h *handler) menu(w http.ResponseWriter, r *http.Request) {
 	u, err := db.User(ctx, st.userID)
 	if err == nil && !u.Active {
 		writeJSONError(w, http.StatusForbidden, "userInactive")
-		return
+		return st, db, auth.Permissions{}, false
 	}
 	var perms []string
 	if err == nil && slices.Contains(u.Roles, role) {
@@ -319,9 +337,9 @@ func (h *handler) menu(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		h.log.Error("cannot read the permissions", "user", st.username, "role", role, "err", err)
 		writeJSONError(w, http.StatusServiceUnavailable, "unavailable")
-		return
+		return st, db, auth.Permissions{}, false
 	}
-	writeJSON(w, http.StatusOK, menuResponse{Role: role, Areas: auth.MenuFor(auth.NewPermissions(perms))})
+	return st, db, auth.NewPermissions(perms), true
 }
 
 type userOptions struct {
@@ -359,6 +377,11 @@ func (h *handler) loadOptions(w http.ResponseWriter, r *http.Request) (sessionSt
 // decodeJSONPost reads a POST with a JSON body into v. It answers the request
 // itself and returns false if the request is not one.
 func decodeJSONPost(w http.ResponseWriter, r *http.Request, v any) bool {
+	return decodeJSONPostMax(w, r, v, maxAPIBody)
+}
+
+// decodeJSONPostMax is decodeJSONPost with a body limit of max bytes.
+func decodeJSONPostMax(w http.ResponseWriter, r *http.Request, v any, max int64) bool {
 	if !allowMethods(w, r, http.MethodPost) {
 		return false
 	}
@@ -366,7 +389,7 @@ func decodeJSONPost(w http.ResponseWriter, r *http.Request, v any) bool {
 		writeJSONError(w, http.StatusUnsupportedMediaType, "jsonRequired")
 		return false
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxAPIBody)).Decode(v); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, max)).Decode(v); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "malformed")
 		return false
 	}

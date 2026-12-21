@@ -1,0 +1,166 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { countConditions, depth, describe, dropIncomplete, fieldMap, isComplete, normalize, nodeAt, replaceAt, withOp, withoutField } from "./filter.ts";
+import { parse, ParseError, print } from "./filterexpr.ts";
+import type { FieldDef, FilterGroup, Op } from "./types.ts";
+
+const text: Op[] = ["eq", "ne", "like", "notLike", "in", "notIn", "gt", "ge", "lt", "le", "between", "empty", "notEmpty"];
+const num: Op[] = ["eq", "ne", "gt", "ge", "lt", "le", "between", "in", "notIn", "empty", "notEmpty"];
+export const fields: FieldDef[] = [
+  { name: "code", title: "Code", type: "code", ops: text, groupable: true },
+  { name: "name", title: "Name", type: "string", ops: text, groupable: true },
+  { name: "description", title: "Description", type: "text", ops: ["like", "notLike", "eq", "ne", "empty", "notEmpty"], groupable: false },
+  { name: "maxWeightKg", title: "Max. load", type: "number", unit: "kg", ops: num, groupable: true },
+  { name: "active", title: "Active", type: "bool", ops: ["eq", "ne"], groupable: true },
+  { name: "createdAt", title: "Created", type: "datetime", ops: ["eq", "ne", "gt", "ge", "lt", "le", "between", "empty", "notEmpty"], groupable: true },
+  { name: "version", title: "Version", type: "int", ops: num, groupable: true },
+];
+
+test("parse: precedence, brackets, not", () => {
+  assert.deepEqual(parse("code = WEB and active = yes", fields), {
+    op: "and",
+    items: [
+      { field: "code", op: "eq", value: "WEB" },
+      { field: "active", op: "eq", value: true },
+    ],
+  });
+  // and binds tighter than or
+  assert.deepEqual(parse("code = A or code = B and active = false", fields), {
+    op: "or",
+    items: [
+      { field: "code", op: "eq", value: "A" },
+      {
+        op: "and",
+        items: [
+          { field: "code", op: "eq", value: "B" },
+          { field: "active", op: "eq", value: false },
+        ],
+      },
+    ],
+  });
+  assert.deepEqual(parse("(code = A or code = B) and not (description is empty)", fields), {
+    op: "and",
+    items: [
+      {
+        op: "or",
+        items: [
+          { field: "code", op: "eq", value: "A" },
+          { field: "code", op: "eq", value: "B" },
+        ],
+      },
+      { op: "and", not: true, items: [{ field: "description", op: "empty" }] },
+    ],
+  });
+});
+
+test("parse: operators and values", () => {
+  const one = (s: string) => parse(s, fields).items[0];
+  assert.deepEqual(one(`name like "F*"`), { field: "name", op: "like", value: "F*" });
+  assert.deepEqual(one(`name not like 'a"b'`), { field: "name", op: "notLike", value: 'a"b' });
+  assert.deepEqual(one(`[Max. load] >= 1000`), { field: "maxWeightKg", op: "ge", value: 1000 });
+  assert.deepEqual(one(`maxweightkg <> 12.5`), { field: "maxWeightKg", op: "ne", value: 12.5 });
+  assert.deepEqual(one(`maxWeightKg = 1500.50`), { field: "maxWeightKg", op: "eq", value: "1500.50" });
+  assert.deepEqual(one(`code not in (WEB, "FORKLIFT", null)`), { field: "code", op: "notIn", values: ["WEB", "FORKLIFT", null] });
+  assert.deepEqual(one(`createdAt between 2026-01-01 and 2026-12-31`), {
+    field: "createdAt",
+    op: "between",
+    values: ["2026-01-01", "2026-12-31"],
+  });
+  assert.deepEqual(one(`maxWeightKg is not empty`), { field: "maxWeightKg", op: "notEmpty" });
+  assert.deepEqual(parse("   ", fields), { op: "and", items: [] });
+});
+
+test("parse: errors carry the position", () => {
+  const err = (s: string): ParseError => {
+    let caught: unknown;
+    try {
+      parse(s, fields);
+    } catch (e) {
+      caught = e;
+    }
+    assert.ok(caught instanceof ParseError, `no ParseError for ${s}: ${String(caught)}`);
+    return caught;
+  };
+  assert.equal(err("nope = 1").start, 0);
+  assert.equal(err("code = A and").message, "The filter ends too early.");
+  assert.equal(err("maxWeightKg = abc").start, 14);
+  assert.match(err("active like x").message, /cannot be used/);
+  assert.match(err("version = 1.5").message, /whole number/);
+  assert.match(err('name = "open').message, /not closed/);
+  assert.match(err("(code = A").message, /too early/);
+  assert.match(err("code = A code = B").message, /Unexpected/);
+});
+
+test("print → parse round-trips normalized trees", () => {
+  const cases = [
+    `code = "WEB"`,
+    `(code like "F*" or maxWeightKg >= 1000) and active = true`,
+    `code = "A" or (code = "B" and active = false)`,
+    `not (code in ("A", "B", null)) and createdAt between 2026-01-01 and 2026-12-31`,
+    `description is empty and maxWeightKg is not empty and name not like "x\\"y"`,
+    `not (code = "A" or code = "B")`,
+    `maxWeightKg = 1500.50 and version != 3`,
+  ];
+  for (const c of cases) {
+    const tree = parse(c, fields);
+    assert.equal(print(tree, fields), c);
+    assert.deepEqual(parse(print(tree, fields), fields), tree);
+  }
+});
+
+test("normalize, depth, count", () => {
+  const t: FilterGroup = {
+    op: "and",
+    items: [
+      { op: "and", items: [{ field: "code", op: "eq", value: "A" }] },
+      { op: "or", items: [] },
+      { op: "and", items: [{ field: "name", op: "eq", value: "x" }, { op: "and", items: [{ field: "active", op: "eq", value: true }] }] },
+    ],
+  };
+  assert.deepEqual(normalize(t), {
+    op: "and",
+    items: [
+      { field: "code", op: "eq", value: "A" },
+      { field: "name", op: "eq", value: "x" },
+      { field: "active", op: "eq", value: true },
+    ],
+  });
+  assert.equal(countConditions(t), 3);
+  assert.equal(depth(t), 3);
+  assert.deepEqual(normalize({ op: "or", not: true, items: [{ field: "code", op: "empty" }] }), {
+    op: "and",
+    items: [{ op: "or", not: true, items: [{ field: "code", op: "empty" }] }],
+  });
+});
+
+test("paths, completeness, withoutField, describe", () => {
+  const t = parse(`code = A and (name = x or active = true)`, fields);
+  assert.deepEqual(nodeAt(t, [1, 0]), { field: "name", op: "eq", value: "x" });
+  assert.deepEqual(replaceAt(t, [1, 0], undefined).items[1], { op: "or", items: [{ field: "active", op: "eq", value: true }] });
+  // Inside an OR the condition becomes "true", so the whole OR goes; under NOT it becomes "false".
+  assert.deepEqual(withoutField(t, "name"), parse(`code = A`, fields));
+  assert.deepEqual(withoutField(t, "code"), parse(`name = x or active = true`, fields));
+  const n = parse(`code = A and not (name = x or active = true) and not (name = y and active = false)`, fields);
+  assert.deepEqual(withoutField(n, "name"), {
+    op: "and",
+    items: [
+      { field: "code", op: "eq", value: "A" },
+      { op: "or", not: true, items: [{ field: "active", op: "eq", value: true }] },
+    ],
+  });
+  assert.deepEqual(withoutField(parse(`name = x`, fields), "name"), { op: "and", items: [] });
+
+  const f = fields[0]!;
+  assert.equal(isComplete({ field: "code", op: "eq", value: "" }), false);
+  assert.equal(isComplete({ field: "code", op: "empty" }), true);
+  assert.deepEqual(withOp({ field: "code", op: "eq", value: "A" }, "in", f), { field: "code", op: "in", values: ["A"] });
+  assert.deepEqual(withOp({ field: "code", op: "in", values: ["A", "B"] }, "between", f), { field: "code", op: "between", values: ["A", "B"] });
+  assert.deepEqual(dropIncomplete({ op: "and", items: [{ field: "code", op: "eq", value: null }, { field: "code", op: "empty" }] }), {
+    op: "and",
+    items: [{ field: "code", op: "empty" }],
+  });
+
+  const m = fieldMap(fields);
+  assert.equal(describe(parse(`code like "F*"`, fields).items[0]!, m), `Code like "F*"`);
+  assert.equal(describe(parse(`active = true or maxWeightKg > 100`, fields), m), `Active = Yes or Max. load > 100 kg`);
+});

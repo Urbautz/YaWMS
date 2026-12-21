@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	_ "time/tzdata" // IANA time zones (list filters by day) also where the OS has none, e.g. Windows
 
 	"github.com/Urbautz/YaWMS/server/internal/child"
 	"github.com/Urbautz/YaWMS/server/internal/config"
