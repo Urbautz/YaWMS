@@ -7,11 +7,13 @@
 //   Home/End            first/last tab
 //   Delete              close the focused tab
 // Every tab has a close button (✕), for the mouse; "New tab" opens a tab
-// with the new tab page (newtab.ts: main menu with the favorites, scratchboard, dashboard).
+// with the new tab page (newtab.ts: main menu with the favorites, scratchpad, dashboard).
 // Closing the last tab leaves an empty work area with a "New tab" button.
 //
 // A menu point chosen on the new tab page turns that tab into the
-// function's tab (funcview.ts), or opens it in a new tab.
+// function's tab (funcview.ts), or opens it in a new tab; so does an object
+// of the scratchpad, as a record tab (recordview.ts). Back from such a
+// record tab leads to the new tab page again.
 //
 // Every tab has a history of its own: going back (goBack(): the browser's
 // Back button through backnav.ts, or "Menu" in a function's breadcrumb)
@@ -422,7 +424,9 @@ function navigate(id: string, next: Content): void {
 export function goBack(id = active): boolean {
   const tab = tabs.find((t) => t.id === id);
   if (!tab) return false;
-  if (tab.kind === "record" || tab.kind === "related") {
+  // A record or related list goes back to its list, unless it was opened in
+  // this tab from the new tab page (the scratchpad).
+  if ((tab.kind === "record" || tab.kind === "related") && (tab.parent || tab.back.length === 0)) {
     showList(tab);
     return true;
   }
@@ -712,6 +716,12 @@ function fill(panel: HTMLElement, t: Tab): void {
       open: (item, inNewTab) => {
         if (!inNewTab) return navigate(t.id, functionContent(item));
         if (openTab(functionTab(item), { background: true })) messageBar.info(strings.openedInNewTab(item.title));
+      },
+      openObject: (entry, inNewTab) => {
+        const title = entry.code || strings.linked;
+        const content: Content = { kind: "record", item: entry.list, record: entry.id, title, icon: recordIcon, state: {} };
+        if (!inNewTab) return navigate(t.id, content);
+        if (openTab({ ...content, id: newId(), back: [] }, { background: true })) messageBar.info(strings.openedInNewTab(title));
       },
     }),
   );

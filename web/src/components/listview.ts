@@ -53,6 +53,7 @@ import { recordName, type SelectionRef, type YawmsRecord } from "../grid/record.
 import { DataError, type DataSource, type FilterGroup, type HistoryResult, type ListMeta, type Row, type Use, type ViewState } from "../grid/types.ts";
 import { messageBar } from "./messagebar.ts";
 import { type OpenRelated, relatedTabs, type Scope, scopedFields, scopedLimits, scopedSource, scopeTitle } from "./related.ts";
+import { putOnScratchpad, scratchpadObject } from "./scratchpad.ts";
 
 const strings = {
   view: "View",
@@ -343,6 +344,7 @@ export function renderList(content: HTMLElement, meta: ListMeta, host: ListHost,
     canHistory: meta.canHistory,
     popOut: host.openRecord !== undefined && !subTabs,
     linkFor: (id) => recordLink(meta.id, id),
+    scratchpad: (row, withRemark) => void putOnScratchpad(scratchpadObject(meta, row), meta.title, withRemark),
     related: relatedTabs(meta, {
       ...(host.openRecord ? { openRecord: host.openRecord } : {}),
       ...(host.openRelated ? { openList: host.openRelated } : {}),

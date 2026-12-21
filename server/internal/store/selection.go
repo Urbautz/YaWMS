@@ -22,18 +22,19 @@ import (
 
 // User holds the fields of a base.user document that a session needs.
 type User struct {
-	ID                 bson.ObjectID  `bson:"_id"`
-	Username           string         `bson:"username"`
-	DisplayName        string         `bson:"displayName,omitempty"`
-	PasswordHash       string         `bson:"passwordHash"`
-	MustChangePassword bool           `bson:"mustChangePassword,omitempty"`
-	Roles              []string       `bson:"roles"`
-	Warehouses         []string       `bson:"warehouses"`
-	LastSelection      *LastSelection `bson:"lastSelection,omitempty"`
-	Preferences        *Preferences   `bson:"preferences,omitempty"`
-	Favorites          []string       `bson:"favorites,omitempty"`
-	Active             bool           `bson:"active"`
-	Version            int64          `bson:"version"`
+	ID                 bson.ObjectID     `bson:"_id"`
+	Username           string            `bson:"username"`
+	DisplayName        string            `bson:"displayName,omitempty"`
+	PasswordHash       string            `bson:"passwordHash"`
+	MustChangePassword bool              `bson:"mustChangePassword,omitempty"`
+	Roles              []string          `bson:"roles"`
+	Warehouses         []string          `bson:"warehouses"`
+	LastSelection      *LastSelection    `bson:"lastSelection,omitempty"`
+	Preferences        *Preferences      `bson:"preferences,omitempty"`
+	Favorites          []string          `bson:"favorites,omitempty"`
+	Scratchpad         []ScratchpadEntry `bson:"scratchpad,omitempty"`
+	Active             bool              `bson:"active"`
+	Version            int64             `bson:"version"`
 }
 
 // LastSelection is base.user lastSelection.

@@ -14,6 +14,8 @@
 <script type="application/json" id="preferences">{{.Preferences}}</script>
 <!-- The menu points the user starred (null: none), read by src/core/favorites.ts -->
 <script type="application/json" id="favorites">{{.Favorites}}</script>
+<!-- The objects the user put aside (null: none), read by src/core/scratchpad.ts -->
+<script type="application/json" id="scratchpad">{{.Scratchpad}}</script>
 <script type="module" src="/assets/home.js"></script>
 </head>
 <body class="app">
@@ -50,7 +52,7 @@
 
 <!--
   The new tab page, copied by tabs.ts into each new tab and filled by
-  src/components/newtab.ts: main menu (with the favorites), scratchboard and dashboard side by side.
+  src/components/newtab.ts: main menu (with the favorites), scratchpad and dashboard side by side.
 -->
 <template id="tab-start">
   <div class="newtab">
@@ -64,12 +66,9 @@
       </div>
       <div class="nt-menu-body" aria-live="polite"></div>
     </section>
-    <section class="nt-section nt-scratchboard">
-      <h2 class="nt-heading"><span class="icon" aria-hidden="true" translate="no">sticky_note_2</span>Scratchboard</h2>
-      <div class="nt-placeholder">
-        <span class="icon" aria-hidden="true" translate="no">push_pin</span>
-        <p>Objects you put aside, such as an order, a location or an article, will be kept here, for quick access.</p>
-      </div>
+    <section class="nt-section nt-scratchpad">
+      <h2 class="nt-heading"><span class="icon" aria-hidden="true" translate="no">sticky_note_2</span>Scratchpad</h2>
+      <div class="nt-scratchpad-body"></div>
     </section>
     <section class="nt-section nt-dashboard">
       <h2 class="nt-heading"><span class="icon" aria-hidden="true" translate="no">dashboard</span>Dashboard</h2>

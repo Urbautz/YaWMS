@@ -1,7 +1,6 @@
 // The page of a new tab (<template id="tab-start"> in home.html), in three
-// sections side by side: the main menu, the scratchboard and dashboard
-// tiles. The last two are placeholders for now (the scratchboard will keep
-// objects the user puts aside).
+// sections side by side: the main menu, the scratchpad (the objects the user
+// put aside: scratchpad.ts) and dashboard tiles (a placeholder for now).
 //
 // The main menu starts with the user's favorites (core/favorites.ts), then
 // lists the areas (Base, Topology, …) as disclosure buttons, each with its
@@ -24,6 +23,8 @@ import { query } from "../core/dom.ts";
 import { matchesAll } from "../core/text.ts";
 import { canWrite, loadMenu } from "./menuload.ts";
 import { messageBar } from "./messagebar.ts";
+import { renderScratchpad } from "./scratchpad.ts";
+import type { ScratchpadEntry } from "../core/scratchpad.ts";
 
 /** All user-visible strings of the page, ready for the i18n catalog. */
 const strings = {
@@ -51,6 +52,8 @@ const strings = {
 export interface NewTabHost {
   /** Opens a menu point in this tab, or in a new tab in the background. */
   open(item: MenuItem, inNewTab: boolean): void;
+  /** Opens an object of the scratchpad, in its current version, in this tab or a new one in the background. */
+  openObject(entry: ScratchpadEntry, inNewTab: boolean): void;
 }
 
 /** A view inside a tab panel. */
@@ -70,6 +73,7 @@ export function renderNewTab(panel: HTMLElement, template: HTMLTemplateElement, 
   const filter = query(panel, ".nt-filter", HTMLInputElement);
   filter.id = `${panel.id}-filter`;
   query(panel, ".nt-filter-label", HTMLLabelElement).htmlFor = filter.id;
+  renderScratchpad(query(panel, ".nt-scratchpad-body", HTMLElement), { open: (e, inNewTab) => host.openObject(e, inNewTab) });
   let menu: Menu | undefined;
   let loads = 0;
   // focus() before the menu is there: the filter gets it once it is usable.

@@ -9,10 +9,10 @@
   container: workarea / inline-size;
 }
 
-/* The menu is a narrow column of its own; scratchboard and dashboard share the rest. */
+/* The menu is a narrow column of its own; scratchpad and dashboard share the rest. */
 .newtab {
   display: grid;
-  grid-template-columns: minmax(16rem, 21rem) minmax(0, 0.9fr) minmax(0, 1.5fr);
+  grid-template-columns: minmax(16rem, 21rem) minmax(0, 1fr) minmax(0, 1fr);
   gap: var(--sp-5);
   align-items: start;
   max-width: 1600px;
@@ -318,7 +318,7 @@
   }
 }
 
-/* Scratchboard and dashboard: placeholders for now */
+/* Dashboard: a placeholder for now */
 
 .nt-placeholder {
   display: flex;

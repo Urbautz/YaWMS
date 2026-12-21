@@ -5,12 +5,14 @@
 // several rows are selected and the shown one is among them: setSelection),
 // previous / next record (through the selected rows, if so), History (with
 // the history right: the record's changes, newest first), Edit (with write
-// access), Delete (with the delete right), Get link (if configured: copies
-// a link that opens the record, in its current version), the pop-out to a
-// sub-tab (if configured), and in edit mode Save, "Save for all" (several
+// access), Delete (with the delete right), Share (if configured: a menu
+// with Get link, which copies a link that opens the record in its current
+// version, and Add to scratchpad, with or without a remark), the pop-out to
+// a sub-tab (if configured), and in edit mode Save, "Save for all" (several
 // rows selected: after a confirmation, the changed fields go to every
 // selected record) and Cancel. "New" in the list opens it empty, in edit
-// mode. A record shown "as of" a past time (setAsOf) is read-only.
+// mode. A record shown "as of" a past time (setAsOf) is read-only, and so
+// is a deleted one (showDeleted: its history, and its last state).
 //
 // Under the fields, a tab bar names the lists related to the record (config
 // related, e.g. the devices of a device type). All tabs start closed:
@@ -41,7 +43,7 @@
 
 import { copyText } from "./clipboard.ts";
 import { fieldTitle, formatTime, formatValue, isNumeric, numberInput, parseNumberInput } from "./format.ts";
-import { icon, iconButton } from "./popup.ts";
+import { icon, iconButton, type MenuEntry, openMenu } from "./popup.ts";
 import { DataError, type DataSource, type FieldDef, type HistoryEntry, type HistoryResult, type Row, type Scalar, type Use } from "./types.ts";
 
 export const strings = {
@@ -65,8 +67,11 @@ export const strings = {
     other: "failed",
   } as Record<string, string>,
   popOut: "Open in a sub-tab",
+  share: "Share",
+  shareHint: "Share this record: copy a link to it, or put it on your scratchpad",
   getLink: "Get link",
-  getLinkHint: "Copy a link that opens this record (always its current version)",
+  addToScratchpad: "Add to scratchpad",
+  addWithRemark: "Add to scratchpad with remark …",
   linkCopied: "Link copied (opens the record in its current version):",
   linkManual: "The browser does not allow copying here. Copy the link (right-click it):",
   cancel: "Cancel",
@@ -124,6 +129,7 @@ export const strings = {
   versionN: (v: number) => `Version ${v}`,
   system: "System",
   asOf: (t: string) => `As it was on ${t}. Past states cannot be changed.`,
+  deletedState: (t: string) => `Deleted on ${t}. This is its last state; it cannot be changed.`,
   related: "Related records",
   relatedOpen: (title: string) => `Show ${title}`,
   relatedClose: (title: string) => `Hide ${title}`,
@@ -144,8 +150,10 @@ export interface RecordConfig {
   popOut?: boolean;
   /** Shows previous / next even without a selection to go through (default true). */
   navigation?: boolean;
-  /** The link that opens record id, always in its current version ("Get link"). */
+  /** The link that opens record id, always in its current version (Share › Get link). */
   linkFor?(id: string): string;
+  /** Puts row on the user's scratchpad, asking for a remark first if withRemark (Share › Add to scratchpad). */
+  scratchpad?(row: Row, withRemark: boolean): void;
   /** Lists related to the record: a tab each under the fields, closed until the user opens it. */
   related?: RelatedTab[];
 }
@@ -191,6 +199,8 @@ export class YawmsRecord extends HTMLElement {
   private history: { id: string; result?: HistoryResult; failed?: boolean } | undefined;
   /** RFC 3339: the record is shown as it was then (read-only). */
   private asOf: string | undefined;
+  /** The record was deleted (showDeleted): asOf is when, row its last state. */
+  private deleted = false;
   /** The selected records of the list (setSelection). */
   private selection: SelectionRef[] = [];
 
@@ -262,6 +272,17 @@ export class YawmsRecord extends HTMLElement {
     this.say("", "");
     this.render();
     if (this.view === "history") void this.loadHistory();
+  }
+
+  /**
+   * Shows a deleted record, read-only: its history first, and from there its
+   * last state (row, from the history's delete entry, changed at deletedAt).
+   */
+  showDeleted(row: Row, deletedAt: string): void {
+    this.deleted = true;
+    this.asOf = deletedAt;
+    this.view = "history";
+    this.show(row);
   }
 
   /** Shows records as they were at asOf (RFC 3339), read-only; undefined: as they are. */
@@ -375,7 +396,8 @@ export class YawmsRecord extends HTMLElement {
     if (this.mode === "view" && this.asOf) {
       const p = document.createElement("p");
       p.className = "rec-asof";
-      p.append(icon("history", "icon-sm"), document.createTextNode(strings.asOf(formatTime(this.asOf))));
+      const t = formatTime(this.asOf);
+      p.append(icon(this.deleted ? "delete" : "history", "icon-sm"), document.createTextNode(this.deleted ? strings.deletedState(t) : strings.asOf(t)));
       this.body.append(p);
     }
     const dl = document.createElement("div");
@@ -462,11 +484,12 @@ export class YawmsRecord extends HTMLElement {
         del.addEventListener("click", () => void this.deleteRecord());
         tools.append(del);
       }
-      if (this.cfg.linkFor && this.row) {
-        const link = iconButton("link", strings.getLinkHint, "g-button rec-link", strings.getLink);
-        const id = this.row.id;
-        link.addEventListener("click", () => void this.copyLink(id));
-        tools.append(link);
+      if ((this.cfg.linkFor || this.cfg.scratchpad) && this.row) {
+        const share = iconButton("share", strings.shareHint, "g-button rec-share", strings.share);
+        share.setAttribute("aria-haspopup", "menu");
+        const row = this.row;
+        share.addEventListener("click", () => this.openShare(share, row));
+        tools.append(share);
       }
       if (this.cfg.popOut && this.row && !this.asOf) {
         const out = iconButton("open_in_new", strings.popOut, "g-icon-button rec-popout");
@@ -1051,7 +1074,7 @@ export class YawmsRecord extends HTMLElement {
 
   /** Loads the record again, dropping unsaved changes. */
   async reload(): Promise<void> {
-    if (!this.row) return;
+    if (!this.row || this.deleted) return;
     try {
       const row = await this.cfg.source.row(this.row.id, this.asOf);
       this.show(row);
@@ -1075,6 +1098,20 @@ export class YawmsRecord extends HTMLElement {
     if (!confirmed && !this.confirmDiscard()) return;
     this.mode = "view";
     this.dispatchEvent(new CustomEvent("close"));
+  }
+
+  /** The Share menu of row, under its button. */
+  private openShare(anchor: HTMLElement, row: Row): void {
+    const entries: MenuEntry[] = [];
+    if (this.cfg.linkFor) entries.push({ label: strings.getLink, icon: "link", run: () => void this.copyLink(row.id) });
+    const pad = this.cfg.scratchpad;
+    if (pad) {
+      entries.push(
+        { label: strings.addToScratchpad, icon: "push_pin", run: () => pad(row, false) },
+        { label: strings.addWithRemark, icon: "edit_note", run: () => pad(row, true) },
+      );
+    }
+    openMenu(anchor, entries, strings.share);
   }
 
   /**

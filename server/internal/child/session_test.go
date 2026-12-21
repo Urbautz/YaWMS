@@ -170,6 +170,37 @@ func (f *fakeBackend) SetFavorite(_ context.Context, userID bson.ObjectID, id st
 	return slices.Clone(f.user.Favorites), nil
 }
 
+func (f *fakeBackend) AddToScratchpad(_ context.Context, userID bson.ObjectID, e store.ScratchpadEntry, actor string) ([]store.ScratchpadEntry, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fail != nil {
+		return nil, f.fail
+	}
+	if userID != f.user.ID {
+		return nil, store.ErrNotFound
+	}
+	if len(e.Remark) > 500 {
+		return nil, &store.ScratchpadError{Field: "remark"}
+	}
+	rest := slices.DeleteFunc(slices.Clone(f.user.Scratchpad), func(x store.ScratchpadEntry) bool { return x.List == e.List && x.ID == e.ID })
+	if len(rest) >= store.MaxScratchpad {
+		return nil, store.ErrScratchpadFull
+	}
+	f.user.Scratchpad, f.actor = append([]store.ScratchpadEntry{e}, rest...), actor
+	return slices.Clone(f.user.Scratchpad), nil
+}
+
+func (f *fakeBackend) RemoveFromScratchpad(_ context.Context, userID bson.ObjectID, list, id, actor string) ([]store.ScratchpadEntry, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fail != nil {
+		return nil, f.fail
+	}
+	f.user.Scratchpad = slices.DeleteFunc(slices.Clone(f.user.Scratchpad), func(x store.ScratchpadEntry) bool { return x.List == list && x.ID == id })
+	f.actor = actor
+	return slices.Clone(f.user.Scratchpad), nil
+}
+
 func (f *fakeBackend) Close() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -505,6 +536,56 @@ func TestFavorites(t *testing.T) {
 	f.user.Active = false
 	f.mu.Unlock()
 	c.expect("POST", "/api/favorites", `{"id":"base.user","favorite":false}`, http.StatusForbidden, `"userInactive"`)
+}
+
+// TestScratchpad: objects are put on and taken off the scratchpad through
+// /api/scratchpad, which is embedded in the home page.
+func TestScratchpad(t *testing.T) {
+	f := newFake()
+	f.user.Roles = []string{"PICK", "ADMIN"}
+	f.roles = map[string][]string{
+		"PICK":  {"base.devicetype:read"},
+		"ADMIN": {"*"},
+	}
+	useBackend(t, f, nil)
+	c := startChild(t)
+	c.bindUser(f)
+	const dt = `{"op":"add","list":"base.devicetype","id":"665f1c2e9b1d4a0012345678","code":"FORKLIFT","name":"Forklift","remark":"check"}`
+
+	c.expect("GET", "/api/scratchpad", "", http.StatusConflict, `"passwordChangeRequired"`)
+	c.expect("POST", "/api/scratchpad", dt, http.StatusConflict, `"passwordChangeRequired"`)
+	c.expect("POST", "/api/password", `{"currentPassword":"initial-pw","newPassword":"new-pw-1"}`, http.StatusNoContent)
+
+	// Reading needs no selection; adding does (it checks the role's rights).
+	c.expect("GET", "/api/scratchpad", "", http.StatusOK, `{"entries":[]}`)
+	c.expect("POST", "/api/scratchpad", dt, http.StatusConflict, `"selectionRequired"`)
+	c.expect("POST", "/api/session/selection", `{"warehouse":"WH2","role":"PICK","device":"FL-1"}`, http.StatusNoContent)
+
+	c.expect("POST", "/api/scratchpad", `{"op":"move","list":"base.devicetype","id":"x"}`, http.StatusBadRequest, `"malformed"`)
+	c.expect("POST", "/api/scratchpad", `{"op":"add","list":"base.devicetype"}`, http.StatusBadRequest, `"malformed"`)
+	c.expect("POST", "/api/scratchpad", `{"op":"add","list":"base.nothing","id":"x","code":"x"}`, http.StatusUnprocessableEntity,
+		`"invalidEntry"`, `"field":"list"`)
+	c.expect("POST", "/api/scratchpad", `{"op":"add","list":"base.device","id":"x","code":"x"}`, http.StatusForbidden, `"forbidden"`)
+	c.expect("POST", "/api/scratchpad", `{"op":"add","list":"base.devicetype","id":"x","code":"x","remark":"`+strings.Repeat("x", 501)+`"}`,
+		http.StatusUnprocessableEntity, `"field":"remark"`)
+	c.expect("POST", "/api/scratchpad", dt, http.StatusOK,
+		`{"entries":[{"list":"base.devicetype","listTitle":"Device types","listIcon":"category","id":"665f1c2e9b1d4a0012345678","code":"FORKLIFT","name":"Forklift","remark":"check",`)
+	if f.actor != "user:anna" {
+		t.Errorf("changed by %q", f.actor)
+	}
+	c.expect("GET", "/", "", http.StatusOK, `<script type="application/json" id="scratchpad">[{"list":"base.devicetype","listTitle":"Device types"`)
+
+	// Taking off needs no rights on the list.
+	f.mu.Lock()
+	f.roles["PICK"] = nil
+	f.mu.Unlock()
+	c.expect("POST", "/api/scratchpad", `{"op":"remove","list":"base.devicetype","id":"665f1c2e9b1d4a0012345678"}`, http.StatusOK, `{"entries":[]}`)
+
+	f.mu.Lock()
+	f.roles["PICK"] = []string{"base.devicetype:read"}
+	f.user.Scratchpad = make([]store.ScratchpadEntry, store.MaxScratchpad)
+	f.mu.Unlock()
+	c.expect("POST", "/api/scratchpad", dt, http.StatusUnprocessableEntity, `"scratchpadFull"`, `"max":100`)
 }
 
 // TestBindFails: a bind that cannot be served ends the Child with an error,

@@ -213,6 +213,7 @@ A warehouse run by the operator. Any company can have stock in any warehouse, so
 | `lastSelection` | object | optional; what the user chose at the last login, preselected at the next: `warehouse`, `role` (codes), `device` (code, optional), `at` (date). Written only when the choice differs from the stored one |
 | `preferences` | object | optional; the user's settings (gear in the main menu): how values are shown and typed. Missing until first saved; until then the browser's conventions apply. Written by the user, only when changed. See below |
 | `favorites` | string[] | optional; ids of the menu points the user starred (e.g. `base.user`), in the order they were starred, at most 50, no duplicates. Shown at the top of the menu, as far as the role may read them. Only menu points of the menu can be starred; any id can be taken away. Written by the user, only when changed |
+| `scratchpad` | object[] | optional; the objects the user put aside (record panel, Share › Add to scratchpad), newest first, at most 100, one entry per object: `list` (menu point id of its list), `id` (record id), `code` and `name` (optional) as they were then, `remark` (optional, up to 500 characters), `at` (date). Adding an object again moves it to the top (keeping its remark unless a new one is given). An entry stays when its object is deleted. Written by the user |
 
 **`preferences`** (all fields but `openInSubTab` required once the object exists; the browser formats with them, `web/src/grid/prefs.ts`):
 

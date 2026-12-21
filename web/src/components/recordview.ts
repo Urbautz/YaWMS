@@ -15,6 +15,11 @@
 // being edited. Deleting the record or closing it (✕, Escape) closes the
 // sub-tab.
 //
+// A record that no longer exists (opened from the scratchpad or a link, or
+// deleted elsewhere while shown) shows its history, read-only, with its last
+// state behind the History button, if the role may see the history; else
+// it says so, also in the message bar.
+//
 // Under the fields are the record's related lists (related.ts), closed
 // until the user opens one. A record of a related list can open in a
 // sub-tab of the list it was opened from (e.g. a device under the device
@@ -31,6 +36,7 @@ import { loadMenu } from "./menuload.ts";
 import { messageBar } from "./messagebar.ts";
 import type { View } from "./newtab.ts";
 import { type OpenRelated, relatedTabs } from "./related.ts";
+import { putOnScratchpad, scratchpadObject } from "./scratchpad.ts";
 import type { OpenRecord } from "./listview.ts";
 
 /** All user-visible strings of the view, ready for the i18n catalog. */
@@ -42,6 +48,8 @@ const strings = {
   failedText: "The record could not be loaded.",
   notFound: "Not found",
   notFoundText: "This record no longer exists. It may have been deleted.",
+  deletedTitle: "Deleted",
+  deletedNoHistory: "This record no longer exists: it has been deleted. Your role may not see its history.",
   retry: "Try again",
   problem: (name: string, message: string) => `${name}: ${message}`,
   saved: (name: string) => `${name} saved.`,
@@ -138,7 +146,26 @@ export function renderRecordTab(panel: HTMLElement, template: HTMLTemplateElemen
     if (n !== loads) return;
     if (!meta) throw new DataError("unknownList");
     const source = remoteSource(meta.id);
-    const row = await source.row(current);
+    // A deleted record: its last state, from the history.
+    let row: Row;
+    let deletedAt: string | undefined;
+    try {
+      row = await source.row(current);
+    } catch (err) {
+      if (!(err instanceof DataError && err.code === "notFound")) throw err;
+      if (!meta.canHistory) {
+        if (n !== loads) return;
+        record = undefined;
+        head("search_off", strings.deletedTitle, strings.deletedNoHistory);
+        content.replaceChildren();
+        messageBar.error(strings.deletedNoHistory);
+        return;
+      }
+      const last = (await source.history(current)).entries[0];
+      if (last?.op !== "delete") throw err;
+      row = last.row;
+      deletedAt = last.changedAt;
+    }
     if (n !== loads) return;
 
     const name = (r: Row | undefined) => recordName(r, meta.key, meta.label) || meta.title;
@@ -149,15 +176,20 @@ export function renderRecordTab(panel: HTMLElement, template: HTMLTemplateElemen
       keyField: meta.key,
       labelField: meta.label,
       listTitle: meta.title,
-      canWrite: meta.canWrite,
-      canDelete: meta.canDelete,
+      canWrite: meta.canWrite && !deletedAt,
+      canDelete: meta.canDelete && !deletedAt,
       canHistory: meta.canHistory,
       navigation: false,
       linkFor: (id) => recordLink(itemId, id),
-      related: relatedTabs(meta, {
-        ...(host.openRecord ? { openRecord: host.openRecord } : {}),
-        ...(host.openRelated ? { openList: host.openRelated } : {}),
-      }),
+      scratchpad: (r, withRemark) => void putOnScratchpad(scratchpadObject(meta, r), meta.title, withRemark),
+      ...(deletedAt
+        ? {}
+        : {
+            related: relatedTabs(meta, {
+              ...(host.openRecord ? { openRecord: host.openRecord } : {}),
+              ...(host.openRelated ? { openList: host.openRelated } : {}),
+            }),
+          }),
     });
     const state = (host.state ?? {}) as RecordState;
     rec.setSelection(Array.isArray(state.selection) ? state.selection.slice(0, maxSelection) : []);
@@ -172,10 +204,16 @@ export function renderRecordTab(panel: HTMLElement, template: HTMLTemplateElemen
       host.setRecord(r.id, name(r));
     };
     const remember = () => host.saveState({ selection: rec.selected } satisfies RecordState);
-    showRow(row);
-    if (state.edit) {
-      rec.edit();
-      remember(); // once: a reload shows the record again, not in edit mode
+    if (deletedAt) {
+      rec.showDeleted(row, deletedAt);
+      crumbItem.textContent = name(row);
+      host.setRecord(row.id, name(row));
+    } else {
+      showRow(row);
+      if (state.edit) {
+        rec.edit();
+        remember(); // once: a reload shows the record again, not in edit mode
+      }
     }
 
     rec.addEventListener("close", () => host.close());
@@ -224,7 +262,7 @@ export function renderRecordTab(panel: HTMLElement, template: HTMLTemplateElemen
     onRecordChange(panel, meta.id, (change) => {
       if (record !== rec) return;
       if (change.deleted?.includes(current)) {
-        if (!rec.dirty) failed(new DataError("notFound"));
+        if (!rec.dirty) load(); // now shows its history
         return;
       }
       const r = change.rows?.find((x) => x.id === current);

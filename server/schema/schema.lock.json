@@ -24,8 +24,8 @@
     "validatorSha256": "0293fa6315faf257ca399de0d3351bbef3245f2f418b603f3bff96bd42ef75d8"
   },
   "base.user": {
-    "version": 8,
-    "validatorSha256": "068a771fcb21b0a94fa7c11183aac423f56849906351f9f47407d70a064bcd18"
+    "version": 9,
+    "validatorSha256": "bf2880ab02ee5bcf33b34ca6bc2924256fee4ddeb27674bf07b296944187be65"
   },
   "base.warehouse": {
     "version": 2,

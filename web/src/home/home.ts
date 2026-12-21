@@ -7,10 +7,12 @@ import { goBack, initTabs, reloadTabs } from "../components/tabs.ts";
 import { takeRecordLink } from "../core/deeplink.ts";
 import { initFavorites } from "../core/favorites.ts";
 import { initPreferences } from "../core/preferences.ts";
+import { initScratchpad } from "../core/scratchpad.ts";
 
 // The user's settings first: everything after formats by them.
 initPreferences();
 initFavorites();
+initScratchpad();
 initMessageBar();
 initMainMenu();
 // Opened by a link to a record (core/deeplink.ts): open it.

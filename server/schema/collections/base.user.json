@@ -1,6 +1,6 @@
 {
   "name": "base.user",
-  "version": 8,
+  "version": 9,
   "changelog": [
     "v1: initial",
     "v2: optional mustChangePassword (set for the bootstrapped admin user)",
@@ -9,7 +9,8 @@
     "v5: optional lastSelection: the warehouse, role and device chosen at the last login, preselected at the next",
     "v6: optional preferences: how numbers, amounts, dates, times, weights and lengths are shown to the user",
     "v7: optional preferences.openInSubTab: records opened from a list always open in a sub-tab",
-    "v8: optional favorites: the menu points the user starred, shown at the top of the menu"
+    "v8: optional favorites: the menu points the user starred, shown at the top of the menu",
+    "v9: optional scratchpad: objects the user put aside (list, record id, code, name, remark), shown on the new tab page"
   ],
   "history": true,
   "historyExclude": ["passwordHash"],
@@ -92,6 +93,24 @@
         "uniqueItems": true,
         "maxItems": 50,
         "items": { "bsonType": "string", "description": "Menu point id, e.g. base.user", "pattern": "^[a-z][a-z0-9]*(\\.[a-z][a-z0-9_-]*)+$", "maxLength": 64 }
+      },
+      "scratchpad": {
+        "bsonType": "array",
+        "description": "Optional: objects the user put aside, newest first; shown on the new tab page. An entry stays when its object is deleted",
+        "maxItems": 100,
+        "items": {
+          "bsonType": "object",
+          "required": ["list", "id", "code", "at"],
+          "additionalProperties": false,
+          "properties": {
+            "list": { "bsonType": "string", "description": "The object's list (menu point id), e.g. base.device", "pattern": "^[a-z][a-z0-9]*(\\.[a-z][a-z0-9_-]*)+$", "maxLength": 64 },
+            "id": { "bsonType": "string", "description": "The object's record id in its list", "pattern": "^[A-Za-z0-9_.:~-]{1,200}$" },
+            "code": { "bsonType": "string", "description": "The object's code when it was put aside; \"\" if it has none", "maxLength": 200 },
+            "name": { "bsonType": "string", "description": "Optional: the object's name when it was put aside", "minLength": 1, "maxLength": 200 },
+            "remark": { "bsonType": "string", "description": "Optional: the user's remark", "minLength": 1, "maxLength": 500 },
+            "at": { "bsonType": "date", "description": "When it was put aside (last)" }
+          }
+        }
       },
       "active": { "bsonType": "bool", "description": "Inactive users cannot log in" },
       "createdAt": { "bsonType": "date", "description": "When the document was created" },

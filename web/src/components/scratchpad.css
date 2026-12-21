@@ -1,0 +1,192 @@
+/*
+ * The scratchpad (scratchpad.ts): its list on the new tab page and the
+ * dialog that asks for a remark. Uses only the tokens from tokens.css.
+ */
+
+/* The list on the new tab page */
+
+.sp-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sp-entry {
+  display: flex;
+  align-items: center;
+  border-radius: var(--radius);
+
+  &:hover {
+    background: var(--c-surface-2);
+  }
+}
+
+.sp-open {
+  display: flex;
+  flex: 1;
+  align-items: flex-start;
+  gap: var(--sp-4);
+  min-width: 0;
+  min-height: var(--control-h);
+  padding: var(--sp-2) var(--sp-3);
+  background: none;
+  border: 0;
+  border-radius: var(--radius);
+  color: var(--c-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+
+  &:focus-visible {
+    outline: 2px solid var(--c-accent);
+    outline-offset: -2px;
+  }
+}
+
+.sp-icon {
+  margin-top: 2px;
+  color: var(--c-accent);
+}
+
+.sp-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.sp-code {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.sp-name {
+  color: var(--c-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.sp-remark {
+  color: var(--c-text-muted);
+  font-size: var(--fs-sm);
+  font-style: italic;
+  overflow-wrap: anywhere;
+}
+
+/* The object type */
+.sp-type {
+  flex: none;
+  padding: 1px var(--sp-2);
+  border: 1px solid var(--c-border-strong);
+  border-radius: var(--radius-sm);
+  color: var(--c-text-muted);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+
+.sp-remove {
+  display: inline-flex;
+  flex: none;
+  align-self: flex-start;
+  align-items: center;
+  justify-content: center;
+  width: var(--control-h);
+  height: var(--control-h);
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: var(--radius);
+  color: var(--c-text-faint);
+  cursor: pointer;
+
+  &:hover {
+    background: var(--c-surface-3);
+    color: var(--c-text);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--c-accent);
+    outline-offset: -2px;
+  }
+}
+
+/* With a mouse, ✕ shows only on its row; touch screens always show it. */
+@media (hover: hover) {
+  .sp-remove:not(:focus-visible) {
+    opacity: 0;
+  }
+
+  .sp-entry:hover .sp-remove {
+    opacity: 1;
+  }
+}
+
+.sp-empty {
+  border-left: 0;
+  padding: var(--sp-2) 0;
+}
+
+/* The remark dialog */
+
+.sp-dialog {
+  width: min(460px, calc(100vw - 2 * var(--sp-6)));
+  padding: 0;
+  background: var(--c-surface);
+  border: 1px solid var(--c-border-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
+  color: var(--c-text);
+
+  &::backdrop {
+    background: rgb(0 0 0 / 0.55);
+  }
+
+  & form {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-4);
+    padding: var(--sp-6);
+  }
+
+  & h2 {
+    margin: 0;
+    font-size: var(--fs-lg);
+    font-weight: 650;
+  }
+
+  & input {
+    width: 100%;
+  }
+}
+
+.sp-dialog-object {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  margin: 0 0 var(--sp-3);
+  color: var(--c-text-muted);
+
+  & .icon {
+    color: var(--c-accent);
+  }
+}
+
+.sp-dialog-what {
+  color: var(--c-text);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.sp-dialog-field {
+  color: var(--c-text-muted);
+  font-size: var(--fs-sm);
+}
+
+.sp-dialog-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--sp-4);
+  margin-top: var(--sp-3);
+}
