@@ -19,6 +19,13 @@
 // Saves and deletes are announced (announceChange), so other tabs of the
 // same list (and its sub-tabs) show them.
 //
+// Under the fields, the detail panel has a tab per related list (e.g. the
+// devices of a device type, related.ts), closed and not loaded until the
+// user opens one. A list can itself be such a related list in a sub-tab:
+// renderList with a scope shows only the records of one record (e.g.
+// deviceType = FORKLIFT), on top of the user's filter; New starts with the
+// scope's field set.
+//
 // Filter (with the history time), sort, grouping, columns (order, widths,
 // totals, frozen ones), the open record and the auto-refresh interval are
 // the view's state: the tab keeps it
@@ -45,6 +52,7 @@ import { iconButton, openMenu } from "../grid/popup.ts";
 import { recordName, type SelectionRef, type YawmsRecord } from "../grid/record.ts";
 import { DataError, type DataSource, type FilterGroup, type HistoryResult, type ListMeta, type Row, type Use, type ViewState } from "../grid/types.ts";
 import { messageBar } from "./messagebar.ts";
+import { type OpenRelated, relatedTabs, type Scope, scopedFields, scopedLimits, scopedSource, scopeTitle } from "./related.ts";
 
 const strings = {
   view: "View",
@@ -166,12 +174,26 @@ export function remoteSource(id: string): DataSource {
   };
 }
 
+/** A record to open in a sub-tab: of the list, or (list) of another one, e.g. a related list. */
+export interface OpenRecord {
+  /** The record's list, if it is not the list's own. */
+  list?: string;
+  id: string;
+  title: string;
+  /** The selected rows to go through, if the record is one of them. */
+  selection: SelectionRef[];
+  /** Open it in edit mode. */
+  edit?: boolean;
+}
+
 export interface ListHost {
   /** The view's state as the tab remembers it. */
   state: ViewState | undefined;
   saveState(state: ViewState): void;
   /** Opens a record in a sub-tab of the list's tab, with the selected rows if it is one of them; edit: in edit mode. */
-  openRecord?(record: { id: string; title: string; selection: SelectionRef[]; edit?: boolean }): void;
+  openRecord?(record: OpenRecord): void;
+  /** Opens a related list of a record in a sub-tab (the pop-out of a related list). */
+  openRelated?(rel: OpenRelated): void;
 }
 
 /** Shows the detail panel's messages (e.g. "Link copied:" with the link) in the message bar. */
@@ -200,9 +222,14 @@ export function reportListError(err: unknown): void {
   else messageBar.error(strings.failed);
 }
 
-/** Fills content with the list view of meta. Returns a function that focuses it. */
-export function renderList(content: HTMLElement, meta: ListMeta, host: ListHost): { focus(): void } {
-  const source = remoteSource(meta.id);
+/**
+ * Fills content with the list view of meta; with scope, only the records of
+ * scope (a related list). Returns a function that focuses it.
+ */
+export function renderList(content: HTMLElement, meta: ListMeta, host: ListHost, scope?: Scope): { focus(): void } {
+  const source = scope ? scopedSource(remoteSource(meta.id), () => scope) : remoteSource(meta.id);
+  /** The list's name in messages: "Devices", or "Devices of FORKLIFT". */
+  const listTitle = scope ? scopeTitle(meta.title, scope) : meta.title;
   const state: ViewState = { ...(host.state ?? {}) };
   const save = () => host.saveState({ ...state });
   const label = (row: Row) => String(row[meta.key] ?? row[meta.label] ?? meta.title);
@@ -216,7 +243,7 @@ export function renderList(content: HTMLElement, meta: ListMeta, host: ListHost)
   const toolbar = document.createElement("div");
   toolbar.className = "lv-toolbar";
   toolbar.setAttribute("role", "toolbar");
-  toolbar.setAttribute("aria-label", meta.title);
+  toolbar.setAttribute("aria-label", listTitle);
   // Refresh, with its arrow for auto-refresh: a split button.
   const refreshGroup = document.createElement("div");
   refreshGroup.className = "lv-refresh-group";
@@ -253,7 +280,7 @@ export function renderList(content: HTMLElement, meta: ListMeta, host: ListHost)
     add.addEventListener("click", () => {
       if (state.asOf || !record.confirmDiscard()) return;
       openPanel();
-      record.create();
+      record.create(scope ? { [scope.field]: scope.value } : {});
     });
     toolbar.append(add);
   }
@@ -288,7 +315,7 @@ export function renderList(content: HTMLElement, meta: ListMeta, host: ListHost)
   filterbar.configure({
     fields: meta.fields,
     source,
-    limits: meta.limits,
+    limits: scope ? scopedLimits(meta.limits) : meta.limits,
     searchFields: searchTitles,
     history: meta.canHistory,
     ...(state.filter ? { filter: state.filter } : {}),
@@ -298,12 +325,12 @@ export function renderList(content: HTMLElement, meta: ListMeta, host: ListHost)
   if (!meta.canHistory) delete state.asOf;
   onFilterBarReady();
   grid.configure({
-    fields: meta.fields,
+    fields: scope ? scopedFields(meta.fields, scope) : meta.fields,
     source,
     state,
     defaultSort: meta.defaultSort,
     maxGroup: meta.limits.maxGroup,
-    label: meta.title,
+    label: listTitle,
   });
   record.configure({
     fields: meta.fields,
@@ -316,6 +343,10 @@ export function renderList(content: HTMLElement, meta: ListMeta, host: ListHost)
     canHistory: meta.canHistory,
     popOut: host.openRecord !== undefined && !subTabs,
     linkFor: (id) => recordLink(meta.id, id),
+    related: relatedTabs(meta, {
+      ...(host.openRecord ? { openRecord: host.openRecord } : {}),
+      ...(host.openRelated ? { openList: host.openRelated } : {}),
+    }),
   });
   record.setAsOf(state.asOf);
 
@@ -487,7 +518,7 @@ export function renderList(content: HTMLElement, meta: ListMeta, host: ListHost)
     if (count === undefined) return;
     const s = formatDecimal(ms / 1000, 2, 2);
     messageBar.status(
-      state.asOf ? strings.loadedAsOf(meta.title, strings.rows(count), s, formatTime(state.asOf)) : strings.loaded(meta.title, strings.rows(count), s),
+      state.asOf ? strings.loadedAsOf(listTitle, strings.rows(count), s, formatTime(state.asOf)) : strings.loaded(listTitle, strings.rows(count), s),
       state.asOf ? "history" : "check",
     );
   });
@@ -563,7 +594,7 @@ export function renderList(content: HTMLElement, meta: ListMeta, host: ListHost)
   del?.addEventListener("click", async () => {
     const rows = grid.selectedRows;
     if (rows.length === 0 || state.asOf) return;
-    if (!window.confirm(strings.deleteConfirm(rows.length, meta.title))) return;
+    if (!window.confirm(strings.deleteConfirm(rows.length, listTitle))) return;
     del.disabled = true;
     let done = 0;
     const failed: string[] = [];
@@ -681,7 +712,8 @@ export function renderList(content: HTMLElement, meta: ListMeta, host: ListHost)
   return { focus: () => grid.focusGrid() };
 }
 
-function queryOf(filter: FilterGroup, search: string, asOf: string | undefined): { filter?: FilterGroup; search?: string; asOf?: string } {
+/** The grid's query for what the filter bar applies. */
+export function queryOf(filter: FilterGroup, search: string, asOf: string | undefined): { filter?: FilterGroup; search?: string; asOf?: string } {
   return { ...(filter.items.length > 0 ? { filter } : {}), ...(search ? { search } : {}), ...(asOf ? { asOf } : {}) };
 }
 

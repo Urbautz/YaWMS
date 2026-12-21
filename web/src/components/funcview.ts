@@ -5,12 +5,12 @@
 
 import { findItem, type Menu } from "../core/menu.ts";
 import { query } from "../core/dom.ts";
-import type { SelectionRef } from "../grid/record.ts";
 import type { ViewState } from "../grid/types.ts";
-import { loadListMeta, renderList, reportListError } from "./listview.ts";
+import { loadListMeta, type OpenRecord, renderList, reportListError } from "./listview.ts";
 import { loadMenu } from "./menuload.ts";
 import type { View } from "./newtab.ts";
 import { text } from "./newtab.ts";
+import type { OpenRelated } from "./related.ts";
 
 /** All user-visible strings of the view, ready for the i18n catalog. */
 const strings = {
@@ -34,8 +34,10 @@ export interface FunctionHost {
   state: unknown;
   /** Remembers the view's state in this tab. */
   saveState(state: unknown): void;
-  /** Opens a record of the list in a sub-tab of this tab (recordview.ts). */
-  openRecord(record: { id: string; title: string; selection: SelectionRef[]; edit?: boolean }): void;
+  /** Opens a record of the list (or of a related list) in a sub-tab of this tab (recordview.ts). */
+  openRecord(record: OpenRecord): void;
+  /** Opens a related list of a record in a sub-tab of this tab (related.ts). */
+  openRelated(rel: OpenRelated): void;
 }
 
 /** Fills panel with the function itemId from template. */
@@ -106,6 +108,7 @@ export function renderFunction(panel: HTMLElement, template: HTMLTemplateElement
             host.saveState(st);
           },
           openRecord: (r) => host.openRecord(r),
+          openRelated: (rel) => host.openRelated(rel),
         });
       },
       (err: unknown) => {

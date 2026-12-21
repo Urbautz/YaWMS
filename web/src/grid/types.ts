@@ -45,6 +45,8 @@ export interface FieldDef {
   /** Value of a new record. */
   default?: Scalar;
   description?: string;
+  /** The list whose records the field names by their key, e.g. base.devicetype. */
+  refersTo?: string;
   /** The filter operators the field allows. */
   ops: Op[];
   groupable: boolean;
@@ -79,6 +81,15 @@ export interface ListMeta {
   canDelete: boolean;
   /** May see the history of records and the list as of a past time. */
   canHistory: boolean;
+  /** Lists whose records refer to this list's records (only those the role may read). */
+  related?: Relation[];
+}
+
+/** A list of records that refer to a record by its key: the records of list with field = the key. */
+export interface Relation {
+  list: string;
+  field: string;
+  title: string;
 }
 
 /** A group of the filter: its items combined with and/or, possibly negated (brackets). */

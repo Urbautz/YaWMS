@@ -39,9 +39,34 @@ var lists = map[string]*List{
 		Search:      []string{"code", "name", "description"},
 		Unique:      []string{"code"},
 		References: []Reference{
-			{Collection: "base.device", Field: "deviceType", Title: "Devices"},
+			{Collection: "base.device", Field: "deviceType", Title: "Devices", List: "base.device"},
+			// No list for roles yet: not shown as related, still checked on delete.
 			{Collection: "base.role", Field: "allowedDeviceTypes", Title: "Roles"},
 		},
+	},
+	"base.device": {
+		ID:         "base.device",
+		Collection: "base.device",
+		Title:      "Devices",
+		Key:        "code",
+		Label:      "name",
+		Fields: []Field{
+			{Name: "code", Title: "Code", Type: TypeCode, Required: true, Immutable: true, Pattern: codePattern, MaxLength: 32,
+				Description: "Unique; uppercase letters, digits and _ . -. Cannot be changed later."},
+			{Name: "name", Title: "Name", Type: TypeString, Required: true, MinLength: 1, MaxLength: 100},
+			{Name: "deviceType", Title: "Device type", Type: TypeCode, Required: true, Pattern: codePattern, MaxLength: 32,
+				RefersTo: "base.devicetype", Description: "Code of an existing device type, e.g. FORKLIFT."},
+			{Name: "serialNumber", Title: "Serial number", Type: TypeString, MinLength: 1, MaxLength: 100},
+			{Name: "description", Title: "Description", Type: TypeText, MaxLength: 1000, Hidden: true},
+			{Name: "active", Title: "Active", Type: TypeBool, Required: true, Default: true,
+				Description: "Inactive devices cannot be used."},
+			createdAtField,
+			updatedAtField,
+			versionField,
+		},
+		DefaultSort: []Sort{{Field: "code"}},
+		Search:      []string{"code", "name", "serialNumber", "description"},
+		Unique:      []string{"code"},
 	},
 }
 

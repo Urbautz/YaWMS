@@ -341,13 +341,21 @@ yawms-grid {
   border: 1px solid var(--c-border);
 }
 
+/* The bars on top of the grid and of the detail panel: side by side, so one height and one colour */
+yawms-grid,
+yawms-record {
+  --g-bar-h: max(40px, calc(var(--control-h) + 2 * var(--sp-2) + 1px));
+}
+
 .g-groupbar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-3);
+  min-height: var(--g-bar-h);
   padding: var(--sp-2) var(--sp-4);
-  border-bottom: 1px solid var(--c-border);
+  background: var(--c-surface-2);
+  border-bottom: 1px solid var(--c-border-strong);
   color: var(--c-text-muted);
   font-size: var(--fs-sm);
 }
@@ -1370,7 +1378,7 @@ yawms-record {
   display: flex;
   align-items: center;
   gap: var(--sp-3);
-  min-height: 40px;
+  min-height: var(--g-bar-h);
   padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-4);
   background: var(--c-surface-2);
   border-bottom: 1px solid var(--c-border-strong);
@@ -1435,15 +1443,72 @@ yawms-record {
   }
 }
 
-.rec-body {
+/* the fields and the related lists, scrolling under the bar */
+.rec-scroll {
   flex: 1;
   min-height: 0;
   overflow: auto;
+}
+
+.rec-body {
   padding: var(--sp-4) var(--sp-5) var(--sp-6);
 
   &[aria-busy="true"] {
     opacity: 0.7;
   }
+}
+
+/* The related lists under the fields: a tab bar, all tabs closed at first */
+.rec-related {
+  border-top: 1px solid var(--c-border-strong);
+}
+
+.rec-reltabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+  padding: 0 var(--sp-3);
+  background: var(--c-surface-2);
+  border-bottom: 1px solid var(--c-border);
+}
+
+.rec-reltab {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: var(--control-h);
+  margin-bottom: -1px;
+  padding: var(--sp-2) var(--sp-3);
+  background: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  color: var(--c-text-muted);
+  font: inherit;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+
+  &:hover {
+    color: var(--c-text);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--c-accent);
+    outline-offset: -2px;
+  }
+
+  &.rec-reltab-open {
+    border-bottom-color: var(--c-accent);
+    color: var(--c-text);
+    font-weight: 600;
+  }
+
+  & .rec-relcaret {
+    margin-right: calc(-1 * var(--sp-1));
+  }
+}
+
+.rec-relpanel {
+  padding: var(--sp-3) var(--sp-4) var(--sp-4);
 }
 
 .rec-fields {

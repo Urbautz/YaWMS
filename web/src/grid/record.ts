@@ -12,6 +12,12 @@
 // selected record) and Cancel. "New" in the list opens it empty, in edit
 // mode. A record shown "as of" a past time (setAsOf) is read-only.
 //
+// Under the fields, a tab bar names the lists related to the record (config
+// related, e.g. the devices of a device type). All tabs start closed:
+// nothing is loaded until the user opens one, and a click on the open tab
+// closes it again. An open tab stays open for the next record shown, and
+// shows its related records. The host fills the tab (RelatedTab.show).
+//
 // Problems are shown in the panel (and reported, "problem"); success is not:
 // the host reports it in its message bar ("saved", "savedall", "message").
 //
@@ -93,6 +99,7 @@ export const strings = {
     immutable: "Cannot be changed after creation.",
     unknown: "Unknown field.",
     duplicate: "This value is already used by another record.",
+    noReference: "No record with this code exists.",
     number: "Enter a number, e.g. 1500 or 12.5.",
     integer: "Enter a whole number.",
   } as Record<string, string>,
@@ -117,6 +124,9 @@ export const strings = {
   versionN: (v: number) => `Version ${v}`,
   system: "System",
   asOf: (t: string) => `As it was on ${t}. Past states cannot be changed.`,
+  related: "Related records",
+  relatedOpen: (title: string) => `Show ${title}`,
+  relatedClose: (title: string) => `Hide ${title}`,
 } as const;
 
 export interface RecordConfig {
@@ -136,6 +146,20 @@ export interface RecordConfig {
   navigation?: boolean;
   /** The link that opens record id, always in its current version ("Get link"). */
   linkFor?(id: string): string;
+  /** Lists related to the record: a tab each under the fields, closed until the user opens it. */
+  related?: RelatedTab[];
+}
+
+/** A list of records related to the shown one (e.g. the devices of a device type). */
+export interface RelatedTab {
+  title: string;
+  /**
+   * Shows the records related to row in container: called when the user
+   * opens the tab, and again with the next record shown while it is open
+   * (or when it is opened again after another record was shown). Nothing
+   * is called before the tab is first opened.
+   */
+  show(container: HTMLElement, row: Row): void;
 }
 
 /** A selected record, as the list knows it. */
@@ -174,6 +198,14 @@ export class YawmsRecord extends HTMLElement {
   private bar!: HTMLElement;
   private body!: HTMLElement;
   private message!: HTMLElement;
+  /** The related lists under the fields (config related): the tab bar and a panel per tab. */
+  private relatedEl: HTMLElement | undefined;
+  private relatedTabs: HTMLButtonElement[] = [];
+  private relatedPanels: HTMLElement[] = [];
+  /** The open related tab (-1: none, the start). */
+  private relatedOpen = -1;
+  /** The record each related panel shows (its id), so it is filled again only for another one. */
+  private relatedShown: string[] = [];
 
   configure(cfg: RecordConfig): void {
     this.cfg = cfg;
@@ -194,7 +226,12 @@ export class YawmsRecord extends HTMLElement {
       ev.preventDefault();
       void this.save();
     });
-    this.replaceChildren(this.bar, this.message, this.body);
+    // The fields and the related lists scroll together, under the bar.
+    const scroll = document.createElement("div");
+    scroll.className = "rec-scroll";
+    scroll.append(this.body);
+    if (cfg.related && cfg.related.length > 0) scroll.append(this.buildRelated(cfg.related));
+    this.replaceChildren(this.bar, this.message, scroll);
     this.addEventListener("keydown", (ev) => this.onKey(ev));
   }
 
@@ -238,12 +275,12 @@ export class YawmsRecord extends HTMLElement {
     return this.cfg.canWrite && this.asOf === undefined;
   }
 
-  /** Opens an empty record in create mode. */
-  create(): void {
+  /** Opens an empty record in create mode; preset: values to start with, e.g. the device type in a list of its devices. */
+  create(preset: Record<string, Scalar> = {}): void {
     this.row = undefined;
     this.view = "fields";
     this.mode = "create";
-    this.startValues((f) => f.default ?? (f.type === "bool" ? false : null));
+    this.startValues((f) => preset[f.name] ?? f.default ?? (f.type === "bool" ? false : null));
     this.errors = {};
     this.say("", "");
     this.render();
@@ -328,6 +365,7 @@ export class YawmsRecord extends HTMLElement {
 
   private render(): void {
     this.renderBar();
+    this.renderRelated();
     this.body.replaceChildren();
     this.body.setAttribute("aria-busy", String(this.busy));
     if (this.mode === "view" && this.view === "history") {
@@ -464,6 +502,78 @@ export class YawmsRecord extends HTMLElement {
     close.addEventListener("click", () => this.close());
     tools.append(close);
     this.bar.replaceChildren(this.titleEl, tools);
+  }
+
+  // --- related lists ---
+
+  private buildRelated(related: RelatedTab[]): HTMLElement {
+    const section = document.createElement("section");
+    section.className = "rec-related";
+    section.setAttribute("aria-label", strings.related);
+    section.hidden = true;
+    const bar = document.createElement("div");
+    bar.className = "rec-reltabs";
+    bar.setAttribute("role", "group");
+    bar.setAttribute("aria-label", strings.related);
+    const uid = Math.random().toString(36).slice(2, 7);
+    related.forEach((rel, i) => {
+      // A disclosure styled as a tab: none is open at the start.
+      const tab = document.createElement("button");
+      tab.type = "button";
+      tab.className = "rec-reltab";
+      tab.setAttribute("aria-expanded", "false");
+      tab.setAttribute("aria-controls", `rec-rel-${uid}-${i}`);
+      const label = document.createElement("span");
+      label.textContent = rel.title;
+      tab.append(icon("table_rows", "icon-sm"), label, icon("expand_more", "icon-sm rec-relcaret"));
+      tab.addEventListener("click", () => this.toggleRelated(i));
+      const panel = document.createElement("div");
+      panel.className = "rec-relpanel";
+      panel.id = `rec-rel-${uid}-${i}`;
+      panel.setAttribute("role", "region");
+      panel.setAttribute("aria-label", rel.title);
+      panel.hidden = true;
+      bar.append(tab);
+      this.relatedTabs.push(tab);
+      this.relatedPanels.push(panel);
+      this.relatedShown.push("");
+    });
+    section.append(bar, ...this.relatedPanels);
+    this.relatedEl = section;
+    return section;
+  }
+
+  /** Opens related tab i (closing the open one), or closes it if it is the open one. */
+  private toggleRelated(i: number): void {
+    this.relatedOpen = this.relatedOpen === i ? -1 : i;
+    this.renderRelated();
+  }
+
+  /**
+   * The related lists: shown with a record in view mode (not as of a past
+   * time, not with the history); the open tab is filled for the record.
+   */
+  private renderRelated(): void {
+    const section = this.relatedEl;
+    if (!section) return;
+    const row = this.row;
+    const visible = this.mode === "view" && this.view === "fields" && row !== undefined && this.asOf === undefined;
+    section.hidden = !visible;
+    const related = this.cfg.related ?? [];
+    this.relatedTabs.forEach((tab, i) => {
+      const open = i === this.relatedOpen;
+      const title = related[i]?.title ?? "";
+      tab.setAttribute("aria-expanded", String(open));
+      tab.classList.toggle("rec-reltab-open", open);
+      tab.title = open ? strings.relatedClose(title) : strings.relatedOpen(title);
+      const caret = tab.querySelector(".rec-relcaret");
+      if (caret) caret.textContent = open ? "expand_less" : "expand_more";
+      this.relatedPanels[i]!.hidden = !open;
+    });
+    const i = this.relatedOpen;
+    if (!visible || i < 0 || this.relatedShown[i] === row.id) return;
+    this.relatedShown[i] = row.id;
+    related[i]?.show(this.relatedPanels[i]!, row);
   }
 
   private fieldEl(f: FieldDef): HTMLElement {
@@ -992,6 +1102,8 @@ export class YawmsRecord extends HTMLElement {
   }
 
   private onKey(ev: KeyboardEvent): void {
+    // The related lists have keys of their own (Escape, Alt+arrows in their grid).
+    if (this.relatedEl?.contains(ev.target as Node)) return;
     if ((ev.ctrlKey || ev.metaKey) && (ev.key === "s" || ev.key === "S")) {
       ev.preventDefault();
       void this.save();

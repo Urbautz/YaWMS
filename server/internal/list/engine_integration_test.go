@@ -234,6 +234,19 @@ func TestEngineSave(t *testing.T) {
 		t.Errorf("unknown id: %v", err)
 	}
 
+	// A device must name an existing device type (RefersTo).
+	devices, _ := Get("base.device")
+	if _, err := en.Save(ctx, devices, SaveRequest{Values: vals(`{"code":"FL-9","name":"Forklift 9","deviceType":"NOPE"}`)}, "user:test"); !errors.As(err, &ve) || ve.Fields["deviceType"] != ReasonNoReference {
+		t.Errorf("device of an unknown type: %v", err)
+	}
+	dev, err := en.Save(ctx, devices, SaveRequest{Values: vals(`{"code":"FL-9","name":"Forklift 9","deviceType":"REACH"}`)}, "user:test")
+	if err != nil || dev["deviceType"] != "REACH" {
+		t.Fatalf("device: %v %v", dev, err)
+	}
+	if _, err := en.Save(ctx, devices, SaveRequest{ID: dev["id"].(string), Version: 1, Values: vals(`{"deviceType":"NOPE"}`)}, "user:test"); !errors.As(err, &ve) || ve.Fields["deviceType"] != ReasonNoReference {
+		t.Errorf("device changed to an unknown type: %v", err)
+	}
+
 	// The history has both versions, by the user.
 	oid, _ := bson.ObjectIDFromHex(id)
 	n, err := s.DB().Collection("base.devicetype.history").CountDocuments(ctx, bson.D{{Key: "docId", Value: oid}, {Key: "changedBy", Value: "user:test"}})

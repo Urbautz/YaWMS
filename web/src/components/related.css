@@ -1,0 +1,57 @@
+/*
+ * A related list in the detail panel (related.ts): a small toolbar (Refresh,
+ * search, Filter, pop-out), the filter's chips and editor, and a grid of a
+ * fixed height that the user can drag taller or shorter.
+ */
+
+.rl {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.rl-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+
+  & .fb-search {
+    flex: 1 1 140px;
+    width: auto;
+    max-width: 260px;
+  }
+}
+
+/* the filter bar's search and Filter button, placed in the toolbar */
+.rl-filter {
+  display: contents;
+}
+
+.rl-popout {
+  margin-left: auto;
+}
+
+.rl > yawms-grid {
+  height: 320px;
+  min-height: 160px;
+  overflow: hidden;
+  resize: vertical;
+}
+
+/* Narrow panels: the Filter button shows its icon only (its title names it). */
+@container rec (max-width: 360px) {
+  .rl-toolbar .fb-filterbutton .btn-text {
+    display: none;
+  }
+}
+
+.rl-note {
+  margin: 0 0 var(--sp-2);
+  color: var(--c-text-muted);
+  font-size: var(--fs-sm);
+
+  &.rl-error {
+    color: var(--c-danger);
+  }
+}

@@ -107,7 +107,8 @@ func TestListAPI(t *testing.T) {
 
 	// Read-only role: meta, query, values and rows, but no save.
 	c.expect("POST", "/api/session/selection", `{"warehouse":"WH1","role":"PICK","device":"FL-1"}`, http.StatusNoContent)
-	c.expect("GET", base+"/meta", "", http.StatusOK, `"canWrite":false`, `"name":"maxWeightKg"`, `"ops":[`)
+	// Devices refer to device types, but the role may not read them: not offered.
+	c.expect("GET", base+"/meta", "", http.StatusOK, `"canWrite":false`, `"name":"maxWeightKg"`, `"ops":[`, `"related":[]`)
 	c.expect("POST", base+"/query", `{"filter":{"field":"code","op":"like","value":"W*"}}`, http.StatusOK, `"rows":[{`, `"total":1`)
 	c.expect("POST", base+"/query", `{"filter":{"op":"and","items":[{"field":"nope","op":"eq","value":1}]}}`,
 		http.StatusUnprocessableEntity, `"invalidFilter"`, `"path":[0]`, `"reason":"unknownField"`)
@@ -148,7 +149,8 @@ func TestListAPI(t *testing.T) {
 
 	// Admin: save, with validation and version errors.
 	c.expect("POST", "/api/session/selection", `{"warehouse":"WH1","role":"ADMIN"}`, http.StatusNoContent)
-	c.expect("GET", base+"/meta", "", http.StatusOK, `"canWrite":true`, `"canDelete":true`, `"canHistory":true`)
+	c.expect("GET", base+"/meta", "", http.StatusOK, `"canWrite":true`, `"canDelete":true`, `"canHistory":true`,
+		`"related":[{"list":"base.device","field":"deviceType","title":"Devices"}]`)
 	c.expect("POST", base+"/save", `{"values":{"code":"REACH","name":"Reach truck"}}`, http.StatusOK, `"row":{`)
 	if len(f.listSaves) != 1 || f.actor != "user:anna" {
 		t.Errorf("saves = %+v, actor %q", f.listSaves, f.actor)

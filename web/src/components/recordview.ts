@@ -14,6 +14,11 @@
 // show them; the record follows changes made elsewhere while it is not
 // being edited. Deleting the record or closing it (✕, Escape) closes the
 // sub-tab.
+//
+// Under the fields are the record's related lists (related.ts), closed
+// until the user opens one. A record of a related list can open in a
+// sub-tab of the list it was opened from (e.g. a device under the device
+// types' tab); the breadcrumb then leads back to that list.
 
 import { recordLink } from "../core/deeplink.ts";
 import { findItem } from "../core/menu.ts";
@@ -25,6 +30,8 @@ import { announceChange, forwardMessages, loadListMeta, onRecordChange, remoteSo
 import { loadMenu } from "./menuload.ts";
 import { messageBar } from "./messagebar.ts";
 import type { View } from "./newtab.ts";
+import { type OpenRelated, relatedTabs } from "./related.ts";
+import type { OpenRecord } from "./listview.ts";
 
 /** All user-visible strings of the view, ready for the i18n catalog. */
 const strings = {
@@ -49,6 +56,12 @@ export interface RecordHost {
   setRecord(id: string, title: string): void;
   /** Shows the list the record was opened from. */
   toList(): void;
+  /** The name of the list Back leads to, if it is not the record's own list. */
+  readonly backTitle: string | undefined;
+  /** Opens a record of a related list in a sub-tab. */
+  openRecord?(record: OpenRecord): void;
+  /** Opens a related list of the record in a sub-tab. */
+  openRelated?(rel: OpenRelated): void;
   /** Closes the sub-tab. */
   close(): void;
   /** What the view remembered in this tab (RecordState). */
@@ -120,7 +133,7 @@ export function renderRecordTab(panel: HTMLElement, template: HTMLTemplateElemen
       content.replaceChildren();
       return;
     }
-    listName.textContent = found.item.title;
+    listName.textContent = host.backTitle ?? found.item.title;
     const meta = await loadListMeta(itemId);
     if (n !== loads) return;
     if (!meta) throw new DataError("unknownList");
@@ -141,6 +154,10 @@ export function renderRecordTab(panel: HTMLElement, template: HTMLTemplateElemen
       canHistory: meta.canHistory,
       navigation: false,
       linkFor: (id) => recordLink(itemId, id),
+      related: relatedTabs(meta, {
+        ...(host.openRecord ? { openRecord: host.openRecord } : {}),
+        ...(host.openRelated ? { openList: host.openRelated } : {}),
+      }),
     });
     const state = (host.state ?? {}) as RecordState;
     rec.setSelection(Array.isArray(state.selection) ? state.selection.slice(0, maxSelection) : []);

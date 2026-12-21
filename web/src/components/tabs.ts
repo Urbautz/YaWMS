@@ -24,6 +24,12 @@
 // shows its list. If the list's tab moves on to something else, its
 // sub-tabs stay, as tabs of their own.
 //
+// A related list (related.ts: e.g. the devices of a device type) popped out
+// of a detail panel gets a sub-tab too ("related"), and so does a record
+// opened from a related list (a record tab of another list than its
+// parent's). Sub-tabs are one level deep: what a sub-tab opens becomes a
+// sub-tab of the same list's tab.
+//
 // A deep link to a record (core/deeplink.ts) opens it in a sub-tab of a tab
 // with its list, else in a tab of its own.
 //
@@ -39,11 +45,13 @@
 import type { RecordLink } from "../core/deeplink.ts";
 import { byId } from "../core/dom.ts";
 import { invalidateMenu, type MenuItem } from "../core/menu.ts";
-import type { SelectionRef } from "../grid/record.ts";
+import type { YawmsRecord } from "../grid/record.ts";
 import { renderFunction } from "./funcview.ts";
+import type { OpenRecord } from "./listview.ts";
 import { messageBar } from "./messagebar.ts";
 import { renderNewTab, type View } from "./newtab.ts";
 import { maxSelection, renderRecordTab, type RecordState } from "./recordview.ts";
+import { type OpenRelated, renderRelatedTab, type Scope, scopeTitle } from "./related.ts";
 
 /** All user-visible strings of the tabs, ready for the i18n catalog. */
 const strings = {
@@ -60,8 +68,8 @@ const strings = {
   openedInNewTab: (title: string) => `${title} opened in a new tab.`,
 } as const;
 
-/** What a tab shows: the new tab page, a function of the main menu, or one record of a list. */
-type TabKind = "start" | "function" | "record";
+/** What a tab shows: the new tab page, a function of the main menu, one record of a list, or a related list of a record. */
+type TabKind = "start" | "function" | "record" | "related";
 
 /** What a tab shows at one point of its history. */
 interface Content {
@@ -70,6 +78,8 @@ interface Content {
   item?: string;
   /** The record of a record tab. */
   record?: string;
+  /** What a related tab shows of its list (item): the records that refer to one record. */
+  scope?: Scope;
   title: string;
   icon: string;
   /** What the function's view remembers, e.g. a list's filter (FunctionHost.saveState). */
@@ -85,6 +95,7 @@ interface Tab extends Content {
 }
 
 const recordIcon = "description";
+const relatedIcon = "table_rows";
 
 interface Saved {
   tabs: Tab[];
@@ -255,6 +266,7 @@ function functionContent(item: MenuItem): Content {
 function contentOf(t: Tab): Content {
   const c: Content = t.item === undefined ? { kind: t.kind, title: t.title, icon: t.icon } : { kind: t.kind, item: t.item, title: t.title, icon: t.icon };
   if (t.record !== undefined) c.record = t.record;
+  if (t.scope !== undefined) c.scope = { ...t.scope };
   if (t.state !== undefined) c.state = t.state;
   return c;
 }
@@ -285,20 +297,26 @@ function openTab(tab: Tab, { focus = true, background = false, at = tabs.length 
   return true;
 }
 
-/**
- * Opens record of the list in tab parentId in a sub-tab, after the list's
- * other sub-tabs, and shows it; edit: in edit mode. A sub-tab of the list
- * that has the record already is shown instead, with the new selection (if
- * one is given, or edit) unless its record is being edited.
- */
-function openSubTab(parentId: string, record: { id: string; title: string; selection: SelectionRef[]; edit?: boolean }): void {
-  const parent = tabs.find((t) => t.id === parentId);
-  if (!parent?.item) return;
-  const state: RecordState = {
+function recordState(record: OpenRecord): RecordState {
+  return {
     ...(record.selection.length > 1 ? { selection: record.selection.slice(0, maxSelection) } : {}),
     ...(record.edit ? { edit: true } : {}),
   };
-  const open = tabs.find((t) => t.parent === parentId && t.record === record.id);
+}
+
+/**
+ * Opens record in a sub-tab of tab parentId, after the list's other
+ * sub-tabs, and shows it; edit: in edit mode. The record is of the tab's
+ * list, or of record.list (a related list). A sub-tab of the list that has
+ * the record already is shown instead, with the new selection (if one is
+ * given, or edit) unless its record is being edited.
+ */
+function openSubTab(parentId: string, record: OpenRecord): void {
+  const parent = tabs.find((t) => t.id === parentId);
+  const item = record.list ?? parent?.item;
+  if (!parent || !item) return;
+  const state = recordState(record);
+  const open = tabs.find((t) => t.parent === parentId && t.kind === "record" && t.item === item && t.record === record.id);
   if (open) {
     select(open.id, true);
     if (record.selection.length > 1 || record.edit) {
@@ -308,10 +326,71 @@ function openSubTab(parentId: string, record: { id: string; title: string; selec
     }
     return;
   }
+  openChild(parentId, { kind: "record", item, record: record.id, title: record.title, icon: recordIcon, state, id: newId(), back: [] });
+}
+
+/** Opens tab as a sub-tab of tab parentId, after its other sub-tabs; without that tab, as a tab of its own. */
+function openChild(parentId: string | undefined, tab: Tab): void {
+  const parent = tabs.find((t) => t.id === parentId);
+  if (!parent) {
+    openTab(tab);
+    return;
+  }
+  tab.parent = parent.id;
   let at = tabs.indexOf(parent) + 1;
-  while (tabs[at]?.parent === parentId) at++;
-  const tab: Tab = { kind: "record", item: parent.item, record: record.id, title: record.title, icon: recordIcon, state, id: newId(), back: [], parent: parentId };
+  while (tabs[at]?.parent === parent.id) at++;
   openTab(tab, { at });
+}
+
+/** The tab what tab from opens becomes a sub-tab of: from itself (a list), or the list's tab of a sub-tab. */
+function parentFor(from: Tab): string | undefined {
+  return from.kind === "function" ? from.id : from.parent;
+}
+
+/** Opens record from tab from (a sub-tab, see parentFor); a record of from's list unless record.list says otherwise. */
+function openRecordFrom(from: Tab, record: OpenRecord): void {
+  // Of from's list, not of the parent's (they differ for a related list).
+  const item = record.list ?? from.item;
+  if (!item) return;
+  const parentId = parentFor(from);
+  if (parentId && tabs.some((t) => t.id === parentId)) {
+    openSubTab(parentId, { ...record, list: item });
+    return;
+  }
+  openTab({ kind: "record", item, record: record.id, title: record.title, icon: recordIcon, state: recordState(record), id: newId(), back: [] });
+}
+
+/**
+ * Opens a related list from tab from in a sub-tab (see parentFor), with the
+ * filter and layout it had. A sub-tab with the same related list is shown
+ * instead, with the new filter and layout, unless a record is being edited
+ * there.
+ */
+function openRelatedFrom(from: Tab, rel: OpenRelated): void {
+  const parentId = parentFor(from);
+  const open = tabs.find(
+    (t) => t.kind === "related" && t.parent === parentId && t.item === rel.list && t.scope?.field === rel.scope.field && t.scope.value === rel.scope.value,
+  );
+  if (open) {
+    select(open.id, true);
+    const editing = [...(panels.get(open.id)?.querySelectorAll("yawms-record") ?? [])].some((r) => (r as YawmsRecord).dirty);
+    if (!editing) {
+      open.state = rel.state;
+      save();
+      views.get(open.id)?.refresh();
+    }
+    return;
+  }
+  openChild(parentId, {
+    kind: "related",
+    item: rel.list,
+    scope: { ...rel.scope },
+    title: scopeTitle(rel.title, rel.scope),
+    icon: relatedIcon,
+    state: rel.state,
+    id: newId(),
+    back: [],
+  });
 }
 
 /** Shows something else in tab id, with back as its history. Its sub-tabs become tabs of their own. */
@@ -343,7 +422,7 @@ function navigate(id: string, next: Content): void {
 export function goBack(id = active): boolean {
   const tab = tabs.find((t) => t.id === id);
   if (!tab) return false;
-  if (tab.kind === "record") {
+  if (tab.kind === "record" || tab.kind === "related") {
     showList(tab);
     return true;
   }
@@ -354,10 +433,23 @@ export function goBack(id = active): boolean {
   return true;
 }
 
-/** From record tab t to its list: the list's tab, or (without one) the list in t. */
+/**
+ * From sub-tab t to its list: the list's tab, or (without one) the list in
+ * t: the record's list, or for a related list the list of the record it
+ * belongs to.
+ */
 function showList(t: Tab): void {
-  if (t.parent && tabs.some((x) => x.id === t.parent)) select(t.parent, true);
-  else if (t.item) replaceTab(t.id, { kind: "function", item: t.item, title: t.item, icon: "widgets" }, []);
+  if (t.parent && tabs.some((x) => x.id === t.parent)) {
+    select(t.parent, true);
+    return;
+  }
+  const item = t.kind === "related" ? t.scope?.list : t.item;
+  if (item) replaceTab(t.id, { kind: "function", item, title: item, icon: "widgets" }, []);
+}
+
+/** The tab of sub-tab t's list, if it is open. */
+function parentOf(t: Tab): Tab | undefined {
+  return t.parent ? tabs.find((p) => p.id === t.parent) : undefined;
 }
 
 /** Loads the content of every tab again, e.g. on the Reload key. */
@@ -537,6 +629,9 @@ function fill(panel: HTMLElement, t: Tab): void {
         openRecord: (record) => {
           if (tabs.includes(t)) openSubTab(t.id, record);
         },
+        openRelated: (rel) => {
+          if (tabs.includes(t)) openRelatedFrom(t, rel);
+        },
       }),
     );
     return;
@@ -553,6 +648,17 @@ function fill(panel: HTMLElement, t: Tab): void {
           save();
         },
         toList: () => showList(t),
+        // A record of a related list: Back leads to the list it was opened from.
+        get backTitle() {
+          const p = parentOf(t);
+          return p && p.item !== t.item ? p.title : undefined;
+        },
+        openRecord: (record) => {
+          if (tabs.includes(t)) openRecordFrom(t, record);
+        },
+        openRelated: (rel) => {
+          if (tabs.includes(t)) openRelatedFrom(t, rel);
+        },
         get state() {
           return t.state;
         },
@@ -568,6 +674,33 @@ function fill(panel: HTMLElement, t: Tab): void {
           if (!tabs.includes(t)) return;
           t.state = state;
           save();
+        },
+      }),
+    );
+    return;
+  }
+  if (t.kind === "related" && t.item && t.scope) {
+    views.set(
+      t.id,
+      renderRelatedTab(panel, recordTemplate, t.item, t.scope, {
+        setTitle: (title, icon) => retitle(t, title, icon),
+        toList: () => showList(t),
+        get backTitle() {
+          return parentOf(t)?.title;
+        },
+        get state() {
+          return t.state;
+        },
+        saveState: (state) => {
+          if (!tabs.includes(t)) return;
+          t.state = state;
+          save();
+        },
+        openRecord: (record) => {
+          if (tabs.includes(t)) openRecordFrom(t, record);
+        },
+        openRelated: (rel) => {
+          if (tabs.includes(t)) openRelatedFrom(t, rel);
         },
       }),
     );
@@ -615,7 +748,7 @@ function restore(): Saved | undefined {
     .map((t): Tab | undefined => {
       const content = parseContent(t);
       if (!content) return undefined;
-      if (content.kind === "record") {
+      if (content.kind === "record" || content.kind === "related") {
         // A sub-tab, if its list's tab comes before it.
         const tab: Tab = { ...content, id: t.id, back: [] };
         if (typeof t.parent === "string") tab.parent = t.parent;
@@ -629,8 +762,8 @@ function restore(): Saved | undefined {
   for (const [i, t] of valid.entries()) {
     if (t.parent === undefined) continue;
     const p = valid.findIndex((x) => x.id === t.parent);
-    // Right after the list's tab or its other sub-tabs, as openSubTab puts it.
-    const ok = p >= 0 && p < i && valid[p]!.kind === "function" && valid[p]!.item === t.item && valid.slice(p + 1, i).every((x) => x.parent === t.parent);
+    // Right after the list's tab or its other sub-tabs, as openChild puts it.
+    const ok = p >= 0 && p < i && valid[p]!.kind === "function" && valid.slice(p + 1, i).every((x) => x.parent === t.parent);
     if (!ok) delete t.parent;
   }
   if (valid.length === 0) return undefined;
@@ -659,5 +792,25 @@ function parseContent(raw: unknown): Content | undefined {
     if (typeof c.state === "object" && c.state !== null && JSON.stringify(c.state).length <= maxRecordStateSize) out.state = c.state;
     return out;
   }
+  if (c.kind === "related" && typeof c.item === "string" && itemPattern.test(c.item)) {
+    const scope = parseScope(c.scope);
+    if (!scope) return undefined;
+    const title = typeof c.title === "string" && c.title.length <= 300 ? c.title : c.item;
+    const icon = typeof c.icon === "string" && /^[a-z0-9_]{1,40}$/.test(c.icon) ? c.icon : relatedIcon;
+    const out: Content = { kind: "related", item: c.item, scope, title, icon };
+    if (typeof c.state === "object" && c.state !== null && JSON.stringify(c.state).length <= maxStateSize) out.state = c.state;
+    return out;
+  }
   return undefined;
+}
+
+/** A related tab's scope as saved, if it is usable. */
+function parseScope(raw: unknown): Scope | undefined {
+  if (typeof raw !== "object" || raw === null) return undefined;
+  const s = raw as Partial<Scope>;
+  if (typeof s.field !== "string" || !/^[a-zA-Z][a-zA-Z0-9_]{0,39}$/.test(s.field)) return undefined;
+  if (typeof s.value !== "string" || s.value.length === 0 || s.value.length > 200) return undefined;
+  if (typeof s.list !== "string" || !itemPattern.test(s.list)) return undefined;
+  const label = typeof s.label === "string" && s.label.length <= 300 ? s.label : s.value;
+  return { field: s.field, value: s.value, label, list: s.list };
 }

@@ -17,6 +17,7 @@
 @import "../components/messagebar.css";
 @import "../grid/grid.css";
 @import "../components/listview.css";
+@import "../components/related.css";
 
 .app {
   display: grid;

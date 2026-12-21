@@ -387,3 +387,47 @@ func TestListsMatchSchema(t *testing.T) {
 		}
 	}
 }
+
+// TestReferences: every reference with a list names that collection's list
+// and one of its fields, which refers back; every RefersTo field is covered
+// by a reference of the list it refers to, so deletes check it.
+func TestReferences(t *testing.T) {
+	for id, l := range lists {
+		for _, r := range l.References {
+			if r.List == "" {
+				continue
+			}
+			rl, ok := Get(r.List)
+			if !ok {
+				t.Errorf("%s: reference %s.%s names unknown list %s", id, r.Collection, r.Field, r.List)
+				continue
+			}
+			if rl.Collection != r.Collection {
+				t.Errorf("%s: reference %s.%s: list %s is of %s", id, r.Collection, r.Field, r.List, rl.Collection)
+			}
+			f, ok := rl.Field(r.Field)
+			if !ok {
+				t.Errorf("%s: reference field %s is not a field of %s", id, r.Field, r.List)
+			} else if f.RefersTo != id {
+				t.Errorf("%s: %s.%s has RefersTo %q", id, r.List, r.Field, f.RefersTo)
+			}
+		}
+		for _, f := range l.Fields {
+			if f.RefersTo == "" {
+				continue
+			}
+			target, ok := Get(f.RefersTo)
+			if !ok {
+				t.Errorf("%s.%s: RefersTo unknown list %s", id, f.Name, f.RefersTo)
+				continue
+			}
+			if !slices.ContainsFunc(target.References, func(r Reference) bool { return r.Collection == l.Collection && r.Field == f.Name && r.List == id }) {
+				t.Errorf("%s.%s: %s has no reference {%s %s List: %s}", id, f.Name, f.RefersTo, l.Collection, f.Name, id)
+			}
+		}
+	}
+	m := lists["base.devicetype"].Meta()
+	if want := []Relation{{List: "base.device", Field: "deviceType", Title: "Devices"}}; !slices.Equal(m.Related, want) {
+		t.Errorf("related = %+v, want %+v", m.Related, want)
+	}
+}

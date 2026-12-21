@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/Urbautz/YaWMS/server/internal/auth"
@@ -17,7 +18,8 @@ import (
 // A save needs write, a delete delete, the history of a row and every
 // request "as of" a past time (asOf) history.
 //
-//	GET  /api/list/{id}/meta                → list.Meta + {"canWrite", "canDelete", "canHistory"}
+//	GET  /api/list/{id}/meta                → list.Meta + {"canWrite", "canDelete", "canHistory"};
+//	                                          "related": only the lists the role may read
 //	POST /api/list/{id}/query               list.Query → list.Result: {"rows", "total", "totals"} or {"groups", "total"}
 //	POST /api/list/{id}/values              list.ValuesQuery → {"values": [{"value", "count"}]}
 //	GET  /api/list/{id}/row/{rowId}[?asOf=] → {"row"} (asOf: RFC 3339, the row as it was then)
@@ -30,7 +32,7 @@ import (
 //	404 {"error": "unknownList"} | {"error": "notFound"}             no such list or row
 //	403 {"error": "forbidden"}                                       the role lacks the right
 //	422 {"error": "invalidFilter", "path", "field", "reason"}       list.FilterError
-//	422 {"error": "invalid", "fields": {field: reason}}             list.ValidationError
+//	422 {"error": "invalid", "fields": {field: reason}}             list.ValidationError (reason e.g. "noReference")
 //	409 {"error": "versionConflict"}                                changed by someone else: reload
 //	409 {"error": "inUse", "uses": [{"title", "count"}]}            still referred to: not deleted
 //	503 {"error": "unavailable"}
@@ -104,8 +106,11 @@ func (h *handler) serveList(w http.ResponseWriter, r *http.Request, rest string)
 	defer cancel()
 	switch action {
 	case "meta":
+		meta := l.Meta()
+		// Related lists the role may not read are not offered.
+		meta.Related = slices.DeleteFunc(meta.Related, func(r list.Relation) bool { return !perms.Allows(r.List, auth.Read) })
 		writeJSON(w, http.StatusOK, metaResponse{
-			Meta:       l.Meta(),
+			Meta:       meta,
 			CanWrite:   perms.Allows(l.ID, auth.Write),
 			CanDelete:  perms.Allows(l.ID, auth.Delete),
 			CanHistory: perms.Allows(l.ID, auth.History),

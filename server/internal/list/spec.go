@@ -91,6 +91,11 @@ type Field struct {
 	Default any `json:"default,omitempty"`
 	// Description is a short help text for the detail form.
 	Description string `json:"description,omitempty"`
+	// RefersTo is the list whose documents the field names by their Key,
+	// e.g. a device's deviceType names a base.devicetype. A save is refused
+	// when no such document exists (ReasonNoReference). The list referred
+	// to has a Reference back, so the document is not deleted while in use.
+	RefersTo string `json:"refersTo,omitempty"`
 }
 
 // Ops returns the filter operators the field allows.
@@ -141,6 +146,18 @@ type Reference struct {
 	Field      string
 	// Title names the referring documents for the user, e.g. "Devices".
 	Title string
+	// List is the list of the referring collection, if it has one: the
+	// detail panel then shows the referring documents (Meta.Related).
+	List string
+}
+
+// Relation is a list of documents that refer to a document of this list
+// (a Reference with a List): the detail panel shows them, filtered to the
+// shown document by Field = its Key.
+type Relation struct {
+	List  string `json:"list"`
+	Field string `json:"field"`
+	Title string `json:"title"`
 }
 
 // Field returns the field with the given name.
@@ -170,6 +187,9 @@ type Meta struct {
 	DefaultSort []Sort      `json:"defaultSort"`
 	Search      []string    `json:"search"`
 	Limits      Limits      `json:"limits"`
+	// Related are the lists that refer to this one's documents. The API
+	// leaves out those the role may not read.
+	Related []Relation `json:"related"`
 }
 
 // Limits are the request limits, so the client can respect them.
@@ -192,6 +212,12 @@ func (l *List) Meta() Meta {
 	m := Meta{ID: l.ID, Title: l.Title, Key: l.Key, Label: l.Label, DefaultSort: l.DefaultSort, Search: l.Search, Limits: limits}
 	for _, f := range l.Fields {
 		m.Fields = append(m.Fields, MetaField{Field: f, Ops: f.Ops(), Groupable: f.Groupable()})
+	}
+	m.Related = []Relation{}
+	for _, r := range l.References {
+		if r.List != "" {
+			m.Related = append(m.Related, Relation{List: r.List, Field: r.Field, Title: r.Title})
+		}
 	}
 	return m
 }

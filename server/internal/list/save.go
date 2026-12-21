@@ -49,6 +49,8 @@ const (
 	ReasonImmutable   = "immutable"
 	ReasonUnknown     = "unknown"
 	ReasonDuplicate   = "duplicate"
+	// ReasonNoReference: a RefersTo field names no existing document.
+	ReasonNoReference = "noReference"
 	// ReasonRejected: the database refused the document (its validator),
 	// although the list's own checks passed.
 	ReasonRejected = "rejected"

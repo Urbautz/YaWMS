@@ -91,6 +91,9 @@ func (en *Engine) Save(ctx context.Context, l *List, req SaveRequest, actor stri
 	if err != nil {
 		return nil, err
 	}
+	if err := en.checkReferences(ctx, l, ch.Set); err != nil {
+		return nil, err
+	}
 	if create {
 		id, err := en.s.InsertVersioned(ctx, l.Collection, ch.Set, actor)
 		if err != nil {
@@ -119,6 +122,35 @@ func (en *Engine) Save(ctx context.Context, l *List, req SaveRequest, actor stri
 		return nil, en.writeError(l, ch.Set, err)
 	}
 	return en.Row(ctx, l, req.ID)
+}
+
+// checkReferences refuses values of RefersTo fields that name no document
+// of the list referred to. Like the reference check of Delete, it runs
+// before the write, not in its transaction (see there).
+func (en *Engine) checkReferences(ctx context.Context, l *List, set bson.D) error {
+	errs := map[string]string{}
+	for _, e := range set {
+		f, ok := l.Field(e.Key)
+		if !ok || f.RefersTo == "" {
+			continue
+		}
+		target, ok := Get(f.RefersTo)
+		if !ok {
+			return fmt.Errorf("list %s: field %s refers to unknown list %s", l.ID, f.Name, f.RefersTo)
+		}
+		n, err := en.s.DB().Collection(target.Collection).CountDocuments(ctx,
+			bson.D{{Key: target.Key, Value: e.Value}}, options.Count().SetLimit(1))
+		if err != nil {
+			return fmt.Errorf("list %s: check %s: %w", l.ID, f.Name, err)
+		}
+		if n == 0 {
+			errs[f.Name] = ReasonNoReference
+		}
+	}
+	if len(errs) > 0 {
+		return &ValidationError{Fields: errs}
+	}
+	return nil
 }
 
 // writeError maps database errors of a save to what the user can fix.
