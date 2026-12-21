@@ -2,7 +2,7 @@
 // public/partials.html). From left to right:
 //
 //   logo and name   link to the home page
-//   command bar     disabled until it is built
+//   command bar     opens a function, with a search text (commandbar.ts)
 //   workplace       warehouse, role and device: find-as-you-type comboboxes.
 //                   A change is saved at once (POST /api/session/selection).
 //                   Switching to a role that operates devices asks for the

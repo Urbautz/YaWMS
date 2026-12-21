@@ -15,6 +15,10 @@
 // of the scratchpad, as a record tab (recordview.ts). Back from such a
 // record tab leads to the new tab page again.
 //
+// The command bar (commandbar.ts) opens a function, with a search text
+// prefilled, or an object of the scratchpad through openFunction() and
+// openObject(): in the shown tab if it is a new tab page, else in a new tab.
+//
 // Every tab has a history of its own: going back (goBack(): the browser's
 // Back button through backnav.ts, or "Menu" in a function's breadcrumb)
 // shows what the tab showed before; a function tab without history goes
@@ -47,6 +51,7 @@
 import type { RecordLink } from "../core/deeplink.ts";
 import { byId } from "../core/dom.ts";
 import { invalidateMenu, type MenuItem } from "../core/menu.ts";
+import type { ScratchpadEntry } from "../core/scratchpad.ts";
 import type { YawmsRecord } from "../grid/record.ts";
 import { renderFunction } from "./funcview.ts";
 import type { OpenRecord } from "./listview.ts";
@@ -263,6 +268,32 @@ function startContent(): Content {
 
 function functionContent(item: MenuItem): Content {
   return { kind: "function", item: item.id, title: item.title, icon: item.icon };
+}
+
+/** A record tab with an object of the scratchpad. */
+function objectContent(entry: ScratchpadEntry): Content {
+  return { kind: "record", item: entry.list, record: entry.id, title: entry.code || strings.linked, icon: recordIcon, state: {} };
+}
+
+/**
+ * Opens the function item, with state for its view (e.g. { search } to
+ * prefill a list's simple search): in the shown tab if it is a new tab
+ * page, else in a new tab. The focus goes into it.
+ */
+export function openFunction(item: MenuItem, state?: unknown): void {
+  show(state === undefined ? functionContent(item) : { ...functionContent(item), state });
+}
+
+/** Opens an object of the scratchpad, like openFunction(). */
+export function openObject(entry: ScratchpadEntry): void {
+  show(objectContent(entry));
+}
+
+function show(content: Content): void {
+  const shown = tabs.find((t) => t.id === active);
+  if (shown?.kind === "start") return navigate(shown.id, content);
+  const tab: Tab = { ...content, id: newId(), back: [] };
+  if (openTab(tab, { focus: false })) views.get(tab.id)?.focus();
 }
 
 function contentOf(t: Tab): Content {
@@ -718,10 +749,9 @@ function fill(panel: HTMLElement, t: Tab): void {
         if (openTab(functionTab(item), { background: true })) messageBar.info(strings.openedInNewTab(item.title));
       },
       openObject: (entry, inNewTab) => {
-        const title = entry.code || strings.linked;
-        const content: Content = { kind: "record", item: entry.list, record: entry.id, title, icon: recordIcon, state: {} };
+        const content = objectContent(entry);
         if (!inNewTab) return navigate(t.id, content);
-        if (openTab({ ...content, id: newId(), back: [] }, { background: true })) messageBar.info(strings.openedInNewTab(title));
+        if (openTab({ ...content, id: newId(), back: [] }, { background: true })) messageBar.info(strings.openedInNewTab(content.title));
       },
     }),
   );

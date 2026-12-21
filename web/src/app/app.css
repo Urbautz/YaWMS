@@ -11,6 +11,7 @@
 @import "../styles/base.css";
 @import "../components/combobox.css";
 @import "../components/menu.css";
+@import "../components/commandbar.css";
 @import "../components/settings.css";
 @import "../components/tabs.css";
 @import "../components/newtab.css";

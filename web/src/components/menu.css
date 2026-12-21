@@ -10,7 +10,7 @@
 
 .menu {
   position: relative;
-  z-index: 20;
+  z-index: 25; /* its popups (the command bar's suggestions) over the collapsed tab rail (20) */
   display: grid;
   grid-template-columns: auto minmax(160px, 1fr) auto auto auto;
   grid-template-areas: "brand command context settings user";
@@ -48,7 +48,7 @@
   height: 26px;
 }
 
-/* Command bar (disabled for now) */
+/* Command bar: its own styles are in commandbar.css */
 
 .menu-command {
   grid-area: command;
@@ -56,25 +56,6 @@
   justify-self: center;
   width: 100%;
   max-width: 520px;
-
-  & .icon {
-    position: absolute;
-    top: 0;
-    left: var(--sp-4);
-    height: var(--control-h);
-    line-height: var(--control-h);
-    color: var(--c-text-faint);
-    pointer-events: none;
-  }
-
-  & input {
-    padding-left: calc(var(--sp-4) + var(--icon-size) + var(--sp-3));
-    background: var(--c-bg);
-  }
-
-  & input:disabled {
-    cursor: not-allowed;
-  }
 }
 
 /* Workplace: warehouse, role, device */

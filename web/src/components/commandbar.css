@@ -1,0 +1,199 @@
+/*
+ * The command bar in the main menu (commandbar.ts; its place in the menu's
+ * grid is in menu.css). Uses only the tokens from tokens.css.
+ */
+
+.menu-command {
+  & .cmd-lead {
+    position: absolute;
+    top: 0;
+    left: var(--sp-4);
+    height: var(--control-h);
+    line-height: var(--control-h);
+    color: var(--c-text-faint);
+    pointer-events: none;
+  }
+
+  &:focus-within .cmd-lead {
+    color: var(--c-accent);
+  }
+
+  & input {
+    padding-left: calc(var(--sp-4) + var(--icon-size) + var(--sp-3));
+    padding-right: calc(var(--sp-4) + 4.5em);
+    background: var(--c-bg);
+  }
+
+  &:focus-within input {
+    padding-right: var(--sp-4);
+  }
+}
+
+/* The ghost: the typed text, invisible, then the hint, exactly over the input's text */
+.cmd-ghost {
+  position: absolute;
+  top: 0;
+  right: var(--sp-4);
+  left: calc(var(--sp-4) + var(--icon-size) + var(--sp-3) + 1px); /* + the input's border */
+  height: var(--control-h);
+  overflow: hidden;
+  line-height: var(--control-h);
+  white-space: pre;
+  pointer-events: none;
+
+  &[hidden] {
+    display: none;
+  }
+}
+
+.cmd-typed {
+  color: transparent;
+}
+
+.cmd-hint {
+  color: var(--c-text-faint);
+}
+
+/* Ctrl E, while the bar is not in use */
+.cmd-key {
+  position: absolute;
+  top: 50%;
+  right: var(--sp-4);
+  padding: 0 var(--sp-3);
+  border: 1px solid var(--c-border-strong);
+  border-radius: var(--radius-sm);
+  color: var(--c-text-faint);
+  font-family: var(--font-sans);
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+  pointer-events: none;
+  transform: translateY(-50%);
+
+  .menu-command:focus-within & {
+    display: none;
+  }
+}
+
+/* The suggestions */
+.cmd-list {
+  position: absolute;
+  z-index: 10;
+  top: calc(100% + var(--sp-1));
+  right: 0;
+  left: 0;
+  max-height: min(420px, 60vh);
+  margin: 0;
+  padding: var(--sp-2);
+  overflow-y: auto;
+  list-style: none;
+  background: var(--c-surface-3);
+  border: 1px solid var(--c-border-strong);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+
+  &[hidden] {
+    display: none;
+  }
+}
+
+.cmd-heading {
+  padding: var(--sp-3) var(--sp-4) var(--sp-2);
+  color: var(--c-text-faint);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.cmd-option {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  min-height: calc(var(--control-h) - 4px);
+  padding: var(--sp-2) var(--sp-4);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+
+  &.active {
+    background: var(--c-accent-soft);
+  }
+}
+
+.cmd-icon {
+  flex: none;
+  color: var(--c-text-faint);
+
+  .cmd-option.active & {
+    color: var(--c-accent);
+  }
+}
+
+.cmd-code {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+
+.cmd-title {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--c-text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cmd-meta {
+  flex: none;
+  max-width: 40%;
+  margin-left: auto;
+  overflow: hidden;
+  color: var(--c-text-faint);
+  font-size: var(--fs-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cmd-action {
+  color: var(--c-accent);
+}
+
+.cmd-note {
+  padding: var(--sp-3) var(--sp-4);
+  color: var(--c-text-faint);
+  font-size: var(--fs-sm);
+
+  .cmd-option ~ & {
+    margin-top: var(--sp-2);
+    border-top: 1px solid var(--c-border);
+  }
+}
+
+/* Touch screens: inputs have 16px text (base.css), so has the ghost */
+@media (pointer: coarse) {
+  .cmd-ghost {
+    font-size: 16px;
+  }
+
+  .cmd-key {
+    display: none;
+  }
+
+  .menu-command input {
+    padding-right: var(--sp-4);
+  }
+}
+
+@media (max-width: 720px) {
+  .cmd-key {
+    display: none;
+  }
+
+  .menu-command input {
+    padding-right: var(--sp-4);
+  }
+
+  .cmd-meta {
+    display: none;
+  }
+}

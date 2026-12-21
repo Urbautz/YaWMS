@@ -48,9 +48,18 @@
     <span class="menu-name" aria-hidden="true">YaWMS</span>
   </a>
 
+  <!-- The command bar: src/components/commandbar.ts -->
   <div class="menu-command" role="search">
-    <span class="icon" aria-hidden="true" translate="no">search</span>
-    <input id="command" type="search" aria-label="Command bar" placeholder="Search or run a command (coming soon)" disabled>
+    <span class="icon cmd-lead" aria-hidden="true" translate="no">search</span>
+    <input id="command" type="text" role="combobox" aria-label="Command bar" aria-describedby="command-help"
+      aria-autocomplete="both" aria-expanded="false" aria-controls="command-list" aria-keyshortcuts="Control+E"
+      placeholder="Commandbar" title="Command bar (Ctrl+E)"
+      autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="go">
+    <!-- light grey after the text: the rest of the function's id, then the search option -->
+    <div class="cmd-ghost" aria-hidden="true" hidden><span class="cmd-typed" id="command-typed"></span><span class="cmd-hint" id="command-hint"></span></div>
+    <kbd class="cmd-key" aria-hidden="true">Ctrl E</kbd>
+    <ul class="cmd-list" id="command-list" role="listbox" aria-label="Suggestions" hidden></ul>
+    <p class="visually-hidden" id="command-help">Type a function, such as base.device, then a space and a search text. Tab completes, Enter opens.</p>
   </div>
 
   <div class="menu-context" role="group" aria-label="Workplace">
