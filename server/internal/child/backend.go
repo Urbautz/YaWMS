@@ -29,6 +29,9 @@ type backend interface {
 	SaveSelection(ctx context.Context, sessionID string, userID bson.ObjectID, sel store.Selection, actor string) error
 	// SavePreferences returns a *store.PreferencesError if p is not allowed.
 	SavePreferences(ctx context.Context, userID bson.ObjectID, p store.Preferences, actor string) error
+	// SetFavorite stars a menu point or takes the star away, and returns the
+	// favorites; store.ErrUnknownMenuPoint or store.ErrTooManyFavorites if refused.
+	SetFavorite(ctx context.Context, userID bson.ObjectID, id string, favorite bool, actor string) ([]string, error)
 
 	// The object lists (lists.go, package list).
 	ListQuery(ctx context.Context, l *list.List, q list.Query) (list.Result, error)
@@ -100,6 +103,10 @@ func (b *dbBackend) SaveSelection(ctx context.Context, sessionID string, userID 
 
 func (b *dbBackend) SavePreferences(ctx context.Context, userID bson.ObjectID, p store.Preferences, actor string) error {
 	return b.s.SavePreferences(ctx, userID, p, actor)
+}
+
+func (b *dbBackend) SetFavorite(ctx context.Context, userID bson.ObjectID, id string, favorite bool, actor string) ([]string, error) {
+	return b.s.SetFavorite(ctx, userID, id, favorite, actor)
 }
 
 func (b *dbBackend) ListQuery(ctx context.Context, l *list.List, q list.Query) (list.Result, error) {

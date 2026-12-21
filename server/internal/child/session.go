@@ -43,10 +43,14 @@ import (
 //	                             null until first saved
 //	POST /api/preferences        {…store.Preferences} → 204
 //	                             422 {"error": "invalidPreferences", "field"}
+//	GET  /api/favorites          → {"favorites": [menu point id, …]}: the menu points the user starred
+//	POST /api/favorites          {"id", "favorite": true|false} → 200 {"favorites": […]}: stars the menu
+//	                             point (at the end) or takes the star away
+//	                             422 {"error": "unknownMenuPoint"} | {"error": "tooManyFavorites", "max"}
 //
 //	/api/list/…                  the object lists (lists.go)
 //
-// Until the password is changed, the selection, menu, preferences and list
+// Until the password is changed, the selection, menu, preferences, favorites and list
 // API answer 409 {"error": "passwordChangeRequired"}; the menu and the lists
 // also need a selection (409 {"error": "selectionRequired"}).
 
@@ -113,6 +117,8 @@ func (h *handler) serveSession(w http.ResponseWriter, r *http.Request) {
 		h.menu(w, r)
 	case "/api/preferences":
 		h.preferences(w, r)
+	case "/api/favorites":
+		h.favorites(w, r)
 	default:
 		if rest, ok := strings.CutPrefix(r.URL.Path, "/api/list/"); ok {
 			h.serveList(w, r, rest)
@@ -134,6 +140,9 @@ type pageData struct {
 	// Preferences (home.html) are the user's settings; nil: not saved yet,
 	// or not readable (the page then uses the browser's conventions).
 	Preferences *store.Preferences
+	// Favorites (home.html) are the menu points the user starred; nil: none,
+	// or not readable.
+	Favorites []string
 }
 
 // Name is how the user is greeted: the display name, else the username.
@@ -177,7 +186,7 @@ func (h *handler) page(w http.ResponseWriter, r *http.Request, want string) {
 		if u, err := db.User(ctx, st.userID); err != nil {
 			h.log.Warn("cannot read the preferences; the page uses the browser's", "user", st.username, "err", err)
 		} else {
-			data.Preferences = u.Preferences
+			data.Preferences, data.Favorites = u.Preferences, u.Favorites
 		}
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -369,6 +378,67 @@ func (h *handler) preferences(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, preferencesResponse{Preferences: u.Preferences})
+}
+
+type favoriteRequest struct {
+	ID       string `json:"id"`
+	Favorite *bool  `json:"favorite"`
+}
+
+type favoritesResponse struct {
+	Favorites []string `json:"favorites"`
+}
+
+// favorites answers (GET) or changes (POST) the menu points the user
+// starred. They belong to the user, not to the role, so no selection is
+// needed; the menu shows only those the role may read.
+func (h *handler) favorites(w http.ResponseWriter, r *http.Request) {
+	if !allowMethods(w, r, http.MethodGet, http.MethodHead, http.MethodPost) {
+		return
+	}
+	var req favoriteRequest
+	if r.Method == http.MethodPost {
+		if !decodeJSONPost(w, r, &req) {
+			return
+		}
+		if req.ID == "" || len(req.ID) > 64 || req.Favorite == nil {
+			writeJSONError(w, http.StatusBadRequest, "malformed")
+			return
+		}
+	}
+	st, db := h.snapshot()
+	if st.mustChangePassword {
+		writeJSONError(w, http.StatusConflict, "passwordChangeRequired")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), apiTimeout)
+	defer cancel()
+	u, err := db.User(ctx, st.userID)
+	if err == nil && !u.Active {
+		writeJSONError(w, http.StatusForbidden, "userInactive")
+		return
+	}
+	favs := u.Favorites
+	if err == nil && r.Method == http.MethodPost {
+		favs, err = db.SetFavorite(ctx, st.userID, req.ID, *req.Favorite, st.actor())
+		switch {
+		case errors.Is(err, store.ErrUnknownMenuPoint):
+			writeJSONError(w, http.StatusUnprocessableEntity, "unknownMenuPoint")
+			return
+		case errors.Is(err, store.ErrTooManyFavorites):
+			writeJSONError(w, http.StatusUnprocessableEntity, "tooManyFavorites", "max", store.MaxFavorites)
+			return
+		}
+	}
+	if err != nil {
+		h.log.Error("cannot read or save the favorites", "user", st.username, "err", err)
+		writeJSONError(w, http.StatusServiceUnavailable, "unavailable")
+		return
+	}
+	if favs == nil {
+		favs = []string{}
+	}
+	writeJSON(w, http.StatusOK, favoritesResponse{Favorites: favs})
 }
 
 // rolePermissions returns the permissions of the session's role, for the

@@ -212,6 +212,7 @@ A warehouse run by the operator. Any company can have stock in any warehouse, so
 | `active` | bool | Inactive users cannot log in |
 | `lastSelection` | object | optional; what the user chose at the last login, preselected at the next: `warehouse`, `role` (codes), `device` (code, optional), `at` (date). Written only when the choice differs from the stored one |
 | `preferences` | object | optional; the user's settings (gear in the main menu): how values are shown and typed. Missing until first saved; until then the browser's conventions apply. Written by the user, only when changed. See below |
+| `favorites` | string[] | optional; ids of the menu points the user starred (e.g. `base.user`), in the order they were starred, at most 50, no duplicates. Shown at the top of the menu, as far as the role may read them. Only menu points of the menu can be starred; any id can be taken away. Written by the user, only when changed |
 
 **`preferences`** (all fields but `openInSubTab` required once the object exists; the browser formats with them, `web/src/grid/prefs.ts`):
 

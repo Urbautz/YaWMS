@@ -9,9 +9,10 @@
   container: workarea / inline-size;
 }
 
+/* The menu is a narrow column of its own; scratchboard and dashboard share the rest. */
 .newtab {
   display: grid;
-  grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr) minmax(0, 1.4fr);
+  grid-template-columns: minmax(16rem, 21rem) minmax(0, 0.9fr) minmax(0, 1.5fr);
   gap: var(--sp-5);
   align-items: start;
   max-width: 1600px;
@@ -19,7 +20,7 @@
 
 @container workarea (max-width: 1000px) {
   .newtab {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-columns: minmax(16rem, 21rem) minmax(0, 1fr);
   }
 
   .nt-dashboard {
@@ -81,6 +82,43 @@
   margin: 0;
   color: var(--c-text-muted);
   font-size: var(--fs-sm);
+}
+
+/* Favorites at the top of the menu, set off from the areas by a line */
+
+.nt-favs {
+  display: flex;
+  flex-direction: column;
+  padding-bottom: var(--sp-4);
+  margin-bottom: var(--sp-3);
+  border-bottom: 1px solid var(--c-border);
+
+  & .nt-items {
+    margin-left: calc(var(--sp-3) + var(--icon-size) / 2);
+  }
+
+  & .nt-area-icon {
+    color: var(--c-warning);
+  }
+}
+
+.nt-favs-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  height: var(--control-h);
+  margin: 0;
+  padding: 0 var(--sp-3);
+  font-size: inherit;
+  font-weight: 600;
+}
+
+.nt-favs-empty {
+  margin-left: calc(var(--sp-3) + var(--icon-size) / 2);
+
+  & .icon {
+    vertical-align: -3px;
+  }
 }
 
 /* Areas: disclosure buttons, each with its menu points */
@@ -222,7 +260,65 @@
   overflow-wrap: anywhere;
 }
 
-/* Favorites and dashboard: placeholders for now */
+.nt-item-area {
+  flex: none;
+  color: var(--c-text-faint);
+  font-size: var(--fs-xs);
+}
+
+/* A menu point and its star in one row */
+
+.nt-entry {
+  display: flex;
+  align-items: center;
+
+  & .nt-item {
+    flex: 1;
+    min-width: 0;
+  }
+}
+
+.nt-star {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--control-h);
+  height: var(--control-h);
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: var(--radius);
+  color: var(--c-text-faint);
+  cursor: pointer;
+
+  &:hover {
+    background: var(--c-surface-2);
+    color: var(--c-text);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--c-accent);
+    outline-offset: -2px;
+  }
+
+  &.is-favorite {
+    color: var(--c-warning);
+  }
+}
+
+/* With a mouse, an empty star shows only on its row; touch screens always show it. */
+@media (hover: hover) {
+  .nt-star:not(.is-favorite, :focus-visible) {
+    opacity: 0;
+  }
+
+  .nt-entry:hover .nt-star {
+    opacity: 1;
+  }
+}
+
+/* Scratchboard and dashboard: placeholders for now */
 
 .nt-placeholder {
   display: flex;

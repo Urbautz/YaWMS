@@ -7,7 +7,7 @@
 //   Home/End            first/last tab
 //   Delete              close the focused tab
 // Every tab has a close button (✕), for the mouse; "New tab" opens a tab
-// with the new tab page (newtab.ts: main menu, favorites, dashboard).
+// with the new tab page (newtab.ts: main menu with the favorites, scratchboard, dashboard).
 // Closing the last tab leaves an empty work area with a "New tab" button.
 //
 // A menu point chosen on the new tab page turns that tab into the

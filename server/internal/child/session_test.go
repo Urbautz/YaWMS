@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -17,6 +18,7 @@ import (
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 
+	"github.com/Urbautz/YaWMS/server/internal/auth"
 	"github.com/Urbautz/YaWMS/server/internal/config"
 	"github.com/Urbautz/YaWMS/server/internal/list"
 	"github.com/Urbautz/YaWMS/server/internal/proc"
@@ -141,6 +143,31 @@ func (f *fakeBackend) SavePreferences(_ context.Context, userID bson.ObjectID, p
 	}
 	f.user.Preferences, f.actor = &p, actor
 	return nil
+}
+
+func (f *fakeBackend) SetFavorite(_ context.Context, userID bson.ObjectID, id string, favorite bool, actor string) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fail != nil {
+		return nil, f.fail
+	}
+	if userID != f.user.ID {
+		return nil, store.ErrNotFound
+	}
+	if _, ok := auth.ItemByID(id); favorite && !ok {
+		return nil, store.ErrUnknownMenuPoint
+	}
+	has := slices.Contains(f.user.Favorites, id)
+	switch {
+	case favorite && !has && len(f.user.Favorites) >= store.MaxFavorites:
+		return nil, store.ErrTooManyFavorites
+	case favorite && !has:
+		f.user.Favorites = append(slices.Clone(f.user.Favorites), id)
+	case !favorite && has:
+		f.user.Favorites = slices.DeleteFunc(slices.Clone(f.user.Favorites), func(s string) bool { return s == id })
+	}
+	f.actor = actor
+	return slices.Clone(f.user.Favorites), nil
 }
 
 func (f *fakeBackend) Close() {
@@ -437,6 +464,47 @@ func TestPreferences(t *testing.T) {
 	f.user.Active = false
 	f.mu.Unlock()
 	c.expect("POST", "/api/preferences", valid, http.StatusForbidden, `"userInactive"`)
+}
+
+// TestFavorites: the starred menu points are read and changed through
+// /api/favorites and embedded in the home page.
+func TestFavorites(t *testing.T) {
+	f := newFake()
+	useBackend(t, f, nil)
+	c := startChild(t)
+	c.bindUser(f)
+
+	// Not before the password is changed.
+	c.expect("GET", "/api/favorites", "", http.StatusConflict, `"passwordChangeRequired"`)
+	c.expect("POST", "/api/favorites", `{"id":"base.user","favorite":true}`, http.StatusConflict, `"passwordChangeRequired"`)
+	c.expect("POST", "/api/password", `{"currentPassword":"initial-pw","newPassword":"new-pw-1"}`, http.StatusNoContent)
+
+	// None yet: an empty list, not null. No selection is needed.
+	c.expect("GET", "/api/favorites", "", http.StatusOK, `{"favorites":[]}`)
+	c.expect("PUT", "/api/favorites", `{"id":"base.user","favorite":true}`, http.StatusMethodNotAllowed)
+	c.expect("POST", "/api/favorites", `{"id":"base.user"}`, http.StatusBadRequest, `"malformed"`)
+	c.expect("POST", "/api/favorites", `{"favorite":true}`, http.StatusBadRequest, `"malformed"`)
+	c.expect("POST", "/api/favorites", `{"id":"base.nothing","favorite":true}`, http.StatusUnprocessableEntity, `"unknownMenuPoint"`)
+	c.expect("POST", "/api/favorites", `{"id":"base.user","favorite":true}`, http.StatusOK, `{"favorites":["base.user"]}`)
+	c.expect("POST", "/api/favorites", `{"id":"base.role","favorite":true}`, http.StatusOK, `{"favorites":["base.user","base.role"]}`)
+	c.expect("POST", "/api/favorites", `{"id":"base.user","favorite":false}`, http.StatusOK, `{"favorites":["base.role"]}`)
+	if f.actor != "user:anna" {
+		t.Errorf("changed by %q", f.actor)
+	}
+	c.expect("GET", "/api/favorites", "", http.StatusOK, `{"favorites":["base.role"]}`)
+
+	c.expect("POST", "/api/session/selection", `{"warehouse":"WH1","role":"ADMIN"}`, http.StatusNoContent)
+	c.expect("GET", "/", "", http.StatusOK, `<script type="application/json" id="favorites">["base.role"]</script>`)
+
+	f.mu.Lock()
+	f.user.Favorites = make([]string, store.MaxFavorites)
+	f.mu.Unlock()
+	c.expect("POST", "/api/favorites", `{"id":"base.user","favorite":true}`, http.StatusUnprocessableEntity, `"tooManyFavorites"`, `"max":50`)
+
+	f.mu.Lock()
+	f.user.Active = false
+	f.mu.Unlock()
+	c.expect("POST", "/api/favorites", `{"id":"base.user","favorite":false}`, http.StatusForbidden, `"userInactive"`)
 }
 
 // TestBindFails: a bind that cannot be served ends the Child with an error,

@@ -1,6 +1,6 @@
 {
   "name": "base.user",
-  "version": 7,
+  "version": 8,
   "changelog": [
     "v1: initial",
     "v2: optional mustChangePassword (set for the bootstrapped admin user)",
@@ -8,7 +8,8 @@
     "v4: required warehouses and companies the user may work in/for; [\"*\"] = all",
     "v5: optional lastSelection: the warehouse, role and device chosen at the last login, preselected at the next",
     "v6: optional preferences: how numbers, amounts, dates, times, weights and lengths are shown to the user",
-    "v7: optional preferences.openInSubTab: records opened from a list always open in a sub-tab"
+    "v7: optional preferences.openInSubTab: records opened from a list always open in a sub-tab",
+    "v8: optional favorites: the menu points the user starred, shown at the top of the menu"
   ],
   "history": true,
   "historyExclude": ["passwordHash"],
@@ -84,6 +85,13 @@
           "lengthUnit": { "enum": ["mm", "cm", "m", "in", "yd"], "description": "Unit lengths are shown and entered in" },
           "openInSubTab": { "bsonType": "bool", "description": "Optional: records opened from a list open in a sub-tab, not in the detail panel; missing = false" }
         }
+      },
+      "favorites": {
+        "bsonType": "array",
+        "description": "Optional: ids of the menu points (auth.Menu) the user starred, in the order they were starred; shown at the top of the menu",
+        "uniqueItems": true,
+        "maxItems": 50,
+        "items": { "bsonType": "string", "description": "Menu point id, e.g. base.user", "pattern": "^[a-z][a-z0-9]*(\\.[a-z][a-z0-9_-]*)+$", "maxLength": 64 }
       },
       "active": { "bsonType": "bool", "description": "Inactive users cannot log in" },
       "createdAt": { "bsonType": "date", "description": "When the document was created" },
