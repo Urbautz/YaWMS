@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { countConditions, depth, describe, dropIncomplete, fieldMap, isComplete, normalize, nodeAt, replaceAt, withOp, withoutField } from "./filter.ts";
 import { highlight, parse, ParseError, print } from "./filterexpr.ts";
+import { defaultPreferences, setPreferences } from "./prefs.ts";
 import type { FieldDef, FilterGroup, Op } from "./types.ts";
+
+// Fixed preferences, so that describe() shows the same text (kg, separators) whatever the machine's locale.
+setPreferences(defaultPreferences("de-DE"));
 
 const text: Op[] = ["eq", "ne", "like", "notLike", "in", "notIn", "gt", "ge", "lt", "le", "between", "empty", "notEmpty"];
 const num: Op[] = ["eq", "ne", "gt", "ge", "lt", "le", "between", "in", "notIn", "empty", "notEmpty"];
