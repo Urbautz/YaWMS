@@ -18,23 +18,26 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 
 	"github.com/Urbautz/YaWMS/server/internal/config"
+	"github.com/Urbautz/YaWMS/server/internal/list"
 	"github.com/Urbautz/YaWMS/server/internal/proc"
 	"github.com/Urbautz/YaWMS/server/internal/store"
 )
 
 // fakeBackend is an in-memory backend: one session, one user.
 type fakeBackend struct {
-	mu        sync.Mutex
-	session   store.Session
-	user      store.User
-	password  string
-	minLength int
-	options   store.SelectionOptions
-	saved     *store.Selection
-	roles     map[string][]string // permissions by role code
-	actor     string
-	fail      error // returned by every call if set
-	closed    bool
+	mu          sync.Mutex
+	session     store.Session
+	user        store.User
+	password    string
+	minLength   int
+	options     store.SelectionOptions
+	saved       *store.Selection
+	roles       map[string][]string // permissions by role code
+	actor       string
+	fail        error // returned by every call if set
+	closed      bool
+	listSaves   []list.SaveRequest   // ListSave calls (lists_test.go)
+	listDeletes []list.DeleteRequest // ListDelete calls
 }
 
 func (f *fakeBackend) Session(_ context.Context, id string) (store.Session, error) {
@@ -121,6 +124,22 @@ func (f *fakeBackend) SaveSelection(_ context.Context, id string, userID bson.Ob
 		return store.ErrNotFound
 	}
 	f.saved, f.actor = &sel, actor
+	return nil
+}
+
+func (f *fakeBackend) SavePreferences(_ context.Context, userID bson.ObjectID, p store.Preferences, actor string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fail != nil {
+		return f.fail
+	}
+	if userID != f.user.ID {
+		return store.ErrNotFound
+	}
+	if err := p.Check(); err != nil {
+		return err
+	}
+	f.user.Preferences, f.actor = &p, actor
 	return nil
 }
 
@@ -376,6 +395,48 @@ func TestNoPasswordChange(t *testing.T) {
 	f.user.Active, f.fail = true, errors.New("down")
 	f.mu.Unlock()
 	c.expect("GET", "/api/session/options", "", http.StatusServiceUnavailable, `"unavailable"`)
+}
+
+// TestPreferences: the user's settings are read and saved through
+// /api/preferences and embedded in the home page.
+func TestPreferences(t *testing.T) {
+	f := newFake()
+	useBackend(t, f, nil)
+	c := startChild(t)
+	c.bindUser(f)
+	const valid = `{"decimalSeparator":",","thousandsSeparator":".","currencyPosition":"after","currencySpace":true,` +
+		`"currencyDecimals":"currency","currencyNegative":"trailing","dateFormat":"DD.MM.YYYY","timeFormat":"24h",` +
+		`"showSeconds":true,"timeZone":"Europe/Vienna","weightUnit":"lb","lengthUnit":"in"}`
+
+	// Not before the password is changed.
+	c.expect("GET", "/api/preferences", "", http.StatusConflict, `"passwordChangeRequired"`)
+	c.expect("POST", "/api/preferences", valid, http.StatusConflict, `"passwordChangeRequired"`)
+	c.expect("POST", "/api/password", `{"currentPassword":"initial-pw","newPassword":"new-pw-1"}`, http.StatusNoContent)
+
+	// None saved yet: null, and the page embeds null. No selection is needed.
+	c.expect("GET", "/api/preferences", "", http.StatusOK, `{"preferences":null}`)
+	c.expect("PUT", "/api/preferences", valid, http.StatusMethodNotAllowed)
+	c.expect("POST", "/api/preferences", strings.Replace(valid, `"thousandsSeparator":"."`, `"thousandsSeparator":","`, 1),
+		http.StatusUnprocessableEntity, `"invalidPreferences"`, `"field":"thousandsSeparator"`)
+	c.expect("POST", "/api/preferences", strings.Replace(valid, "Europe/Vienna", "Mars/Olympus", 1),
+		http.StatusUnprocessableEntity, `"field":"timeZone"`)
+	c.expect("POST", "/api/preferences", `{"decimalSeparator":","}`, http.StatusUnprocessableEntity, `"invalidPreferences"`)
+	if f.user.Preferences != nil {
+		t.Fatalf("invalid preferences saved: %+v", f.user.Preferences)
+	}
+	c.expect("POST", "/api/preferences", valid, http.StatusNoContent)
+	if p := f.user.Preferences; p == nil || p.WeightUnit != "lb" || p.TimeZone != "Europe/Vienna" || !p.ShowSeconds || f.actor != "user:anna" {
+		t.Fatalf("saved %+v by %q", p, f.actor)
+	}
+	c.expect("GET", "/api/preferences", "", http.StatusOK, `"weightUnit":"lb"`, `"currencyNegative":"trailing"`)
+
+	c.expect("POST", "/api/session/selection", `{"warehouse":"WH1","role":"ADMIN"}`, http.StatusNoContent)
+	c.expect("GET", "/", "", http.StatusOK, `<script type="application/json" id="preferences">`, `"timeZone":"Europe/Vienna"`, `"lengthUnit":"in"`)
+
+	f.mu.Lock()
+	f.user.Active = false
+	f.mu.Unlock()
+	c.expect("POST", "/api/preferences", valid, http.StatusForbidden, `"userInactive"`)
 }
 
 // TestBindFails: a bind that cannot be served ends the Child with an error,

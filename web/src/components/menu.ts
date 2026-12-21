@@ -7,7 +7,8 @@
 //                   A change is saved at once (POST /api/session/selection).
 //                   Switching to a role that operates devices asks for the
 //                   device first; the device field is shown only for such roles.
-//   settings        no function yet
+//   settings        opens the user's settings (settings.ts): number, date and
+//                   time formats, time zone, units
 //   user menu       the user's name; opens "Change password" and "Sign out"
 //                   (WAI-ARIA menu button: Enter, Space or the arrow keys open
 //                   it, arrow keys / Home / End move, Escape closes)
@@ -29,6 +30,7 @@ import {
 } from "../core/session.ts";
 import { YawmsCombobox } from "./combobox.ts";
 import { messageBar } from "./messagebar.ts";
+import { initSettings } from "./settings.ts";
 
 /** All user-visible strings of the menu, ready for the i18n catalog. */
 const messages = {
@@ -52,6 +54,7 @@ const messages = {
 export function initMainMenu(): void {
   initUserMenu();
   initWorkplace();
+  initSettings();
   // Confirmation after a voluntary password change (password.ts).
   const url = new URL(location.href);
   if (url.searchParams.get("password") === "changed") {

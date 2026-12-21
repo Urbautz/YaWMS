@@ -1,6 +1,6 @@
 # YaWMS – Data Model
 
-> Status: **Draft v0.3** · Last updated: 2026-12-19
+> Status: **Draft v0.3** · Last updated: 2026-12-21
 > Source of truth: the JSON schema files in [server/schema/](../server/schema/). This document gives an overview.
 
 ---
@@ -77,6 +77,7 @@ All writes to versioned collections go through the store (`server/internal/store
 |--------|--------|
 | `InsertVersioned(coll, doc, actor)` | Creates the document with version 1; history entry `op: "create"` |
 | `UpdateVersioned(coll, id, expectedVersion, set, actor)` | `$set` + `version+1` + `updatedAt`, only if the version still matches; history entry `op: "update"` |
+| `UpdateVersionedUnset(coll, id, expectedVersion, set, unset, actor)` | Like `UpdateVersioned`, and also removes the fields in `unset` (e.g. an optional field the user cleared); they count as changed fields |
 | `DeleteVersioned(coll, id, expectedVersion, actor)` | Removes the document; history entry `op: "delete"` with its last state |
 
 - **One transaction:** the change and its history entry are written together. Either both happen or neither does; this is covered by an integration test. Transactions are why MongoDB must run as a replica set.
@@ -130,7 +131,7 @@ History indexes: `docId_version_unique`, `changedAt`, `changedBy_changedAt`.
 | `base.devicetype` | yes | 3 |
 | `base.device` | yes | 2 |
 | `base.role` | yes | 3 |
-| `base.user` | yes, `passwordHash` excluded | 5 |
+| `base.user` | yes, `passwordHash` excluded | 6 |
 | `base.warehouse` | yes | 2 |
 | `sys.process` | no (runtime state) | 1 |
 | `sys.session` | no (runtime state) | 1 |
@@ -210,6 +211,26 @@ A warehouse run by the operator. Any company can have stock in any warehouse, so
 | `companies` | string[] | Company codes the user may work for; `["*"]` = all, `[]` = none |
 | `active` | bool | Inactive users cannot log in |
 | `lastSelection` | object | optional; what the user chose at the last login, preselected at the next: `warehouse`, `role` (codes), `device` (code, optional), `at` (date). Written only when the choice differs from the stored one |
+| `preferences` | object | optional; the user's settings (gear in the main menu): how values are shown and typed. Missing until first saved; until then the browser's conventions apply. Written by the user, only when changed. See below |
+
+**`preferences`** (all fields required once the object exists; the browser formats with them, `web/src/grid/prefs.ts`):
+
+| Field | Values | Notes |
+|-------|--------|-------|
+| `decimalSeparator` | `.` `,` | |
+| `thousandsSeparator` | `""` (none), `" "`, `'`, `.`, `,` | Never equal to `decimalSeparator` (checked in Go) |
+| `currencyPosition` | `before`, `after` | €1.12 or 1.12 € |
+| `currencySpace` | bool | A space between amount and symbol |
+| `currencyDecimals` | `currency`, `all` | The currency's minor units (1.12 €), or every stored decimal (1.1200000111 €) |
+| `currencyNegative` | `leading`, `trailing`, `parentheses` | -1.12 €, 1.12 €-, (1.12 €) |
+| `dateFormat` | `YYYY-MM-DD`, `DD.MM.YYYY`, `DD/MM/YYYY`, `MM/DD/YYYY`, `DD-MM-YYYY`, `YYYY/MM/DD` | |
+| `timeFormat` | `24h`, `12h` | |
+| `showSeconds` | bool | |
+| `timeZone` | IANA name, or `""` | `""` = the browser's. Also the zone of days in list filters and grouping. Existence checked in Go |
+| `weightUnit` | `mg`, `g`, `kg`, `lb` | Weights are shown, filtered and typed in this unit |
+| `lengthUnit` | `mm`, `cm`, `m`, `in`, `yd` | Lengths likewise |
+
+Units only change what the user sees and types: a field keeps its stored unit (e.g. `maxWeightKg` in kg), and typed values are converted to it exactly (1 lb = 0.45359237 kg, 1 in = 0.0254 m). The filter's text expression keeps the stored units.
 
 The database enforces the shape of `warehouses` and `companies`: either exactly `["*"]`, or a list of distinct codes. The application has to check that the codes exist and that the access is honoured.
 
@@ -232,7 +253,7 @@ Access is granted per **menu point** of the main menu. The menu is defined in co
 | `<area>.*:<right>` | the right on all menu points of an area, e.g. `base.*:read` |
 | `*:<right>` | the right on all menu points, e.g. `*:history` |
 
-The rights are `read` (see the list and the details), `history` (see the change history) and `write` (create, change, deactivate), plus **detailed rights** that a menu point may define under them, such as `write.password` on `base.user`. `*` as the right means all rights. Rules:
+The rights are `read` (see the list and the details), `history` (see the change history, and lists as they were at a past time), `write` (create, change, deactivate) and `delete` (remove for good; refused while other documents still refer to the document, and the history keeps its last state), plus **detailed rights** that a menu point may define under them, such as `write.password` on `base.user`. `*` as the right means all rights. Rules:
 
 - A right includes its detailed rights: `write` includes `write.password`.
 - **Any** right on a menu point includes `read`: nobody can work with what they cannot see. So `base.user:write.password` alone shows the user list and allows setting passwords, nothing more.
@@ -300,6 +321,9 @@ After the schema step, Dad creates these documents if they are missing (`store.B
 |------------|----------|--------------|---------|
 | `base.config` | `system` | missing | `purgeAllowed: false` (`true` only when `testreset` has just purged a purgeable database), `maxChildren: { dad: 8, mum: 500 }`, `passwordMinLength: 5` |
 | `base.devicetype` | `WEB` | missing | Web client (browser on desktop, tablet or handheld), no `maxWeightKg` |
+| `base.devicetype` | `FORKLIFT` "Forklift" | missing | Counterbalance forklift; lifts pallets to rack levels. `maxWeightKg: 2500` |
+| `base.devicetype` | `PALLET_JACK` "Pallet jack" | missing | Manual or electric pallet jack; moves pallets at floor level only. `maxWeightKg: 2000` |
+| `base.devicetype` | `MANUAL` "Manual transport" | missing | By hand or with a trolley or cart, without powered equipment. `maxWeightKg: 25` |
 | `base.role` | `ADMIN` | missing | permissions `["*"]`, allowedDeviceTypes `["WEB"]` |
 | `base.company` | `OWN` "Own Company" | no company has `own: true` | `own: true`, placeholder address |
 | `base.warehouse` | `WH1` "Warehouse 1" | no warehouse exists | placeholder address, no time zone yet |
@@ -313,7 +337,7 @@ The own company and the first warehouse may be renamed and recoded; they are not
 
 **Purging** (test tooling only): `store.PurgeDatabase` drops a database only if its `base.config` says `purgeAllowed: true`; callers also refuse when `YAWMS_ENV=production`. A database with collections but no readable `base.config` is refused. `cmd/testreset` uses it, then starts Dad (DEV_SETUP.md).
 
-**Deactivate** `admin` instead of deleting it: a deleted `admin` is recreated with the initial password.
+**Deactivate** `admin` instead of deleting it: a deleted `admin` is recreated with the initial password. The same goes for the seeded device types: set `active: false` on one that is not used; a deleted one comes back at the next start.
 
 ---
 

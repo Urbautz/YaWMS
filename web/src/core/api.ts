@@ -13,14 +13,18 @@ export interface ApiError {
   [detail: string]: unknown;
 }
 
-/** Sends a request with an optional JSON body. Throws only if the server cannot be reached. */
-export async function api<T>(method: "GET" | "POST", url: string, body?: unknown): Promise<ApiResult<T>> {
+/**
+ * Sends a request with an optional JSON body. Throws only if the server
+ * cannot be reached, or if signal aborts it (an AbortError).
+ */
+export async function api<T>(method: "GET" | "POST", url: string, body?: unknown, signal?: AbortSignal): Promise<ApiResult<T>> {
   const init: RequestInit = {
     method,
     headers: { Accept: "application/json" },
     credentials: "same-origin",
     cache: "no-store",
   };
+  if (signal) init.signal = signal;
   if (body !== undefined) {
     init.headers = { ...init.headers, "Content-Type": "application/json" };
     init.body = JSON.stringify(body);

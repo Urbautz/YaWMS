@@ -30,6 +30,7 @@ type User struct {
 	Roles              []string       `bson:"roles"`
 	Warehouses         []string       `bson:"warehouses"`
 	LastSelection      *LastSelection `bson:"lastSelection,omitempty"`
+	Preferences        *Preferences   `bson:"preferences,omitempty"`
 	Active             bool           `bson:"active"`
 	Version            int64          `bson:"version"`
 }

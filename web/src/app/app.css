@@ -11,9 +11,12 @@
 @import "../styles/base.css";
 @import "../components/combobox.css";
 @import "../components/menu.css";
+@import "../components/settings.css";
 @import "../components/tabs.css";
 @import "../components/newtab.css";
 @import "../components/messagebar.css";
+@import "../grid/grid.css";
+@import "../components/listview.css";
 
 .app {
   display: grid;

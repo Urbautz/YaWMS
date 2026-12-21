@@ -38,6 +38,10 @@ var lists = map[string]*List{
 		DefaultSort: []Sort{{Field: "code"}},
 		Search:      []string{"code", "name", "description"},
 		Unique:      []string{"code"},
+		References: []Reference{
+			{Collection: "base.device", Field: "deviceType", Title: "Devices"},
+			{Collection: "base.role", Field: "allowedDeviceTypes", Title: "Roles"},
+		},
 	},
 }
 

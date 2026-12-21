@@ -32,6 +32,13 @@
   --c-danger-soft: rgb(242 139 130 / 0.12);
   --c-warning: #f2c46d;
 
+  /* Syntax highlighting (the filter formula) */
+  --c-code-keyword: #c3a6f2;
+  --c-code-field: #7fc4f0;
+  --c-code-string: var(--c-accent);
+  --c-code-number: #f2b27a;
+  --c-code-op: var(--c-text-muted);
+
   /* Type: 13px base for information density */
   --font-sans: "Chocolate Classical Sans", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-mono: ui-monospace, "Cascadia Mono", "SFMono-Regular", Consolas, monospace;

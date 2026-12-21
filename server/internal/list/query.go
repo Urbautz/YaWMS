@@ -47,6 +47,9 @@ type Query struct {
 	// TimeZone is the IANA time zone for days in the filter and for grouping
 	// by day, e.g. "Europe/Berlin"; empty: UTC.
 	TimeZone string `json:"timeZone,omitempty"`
+	// AsOf, an RFC 3339 time, asks for the documents as they were then,
+	// rebuilt from the history (history.go); empty: as they are now.
+	AsOf string `json:"asOf,omitempty"`
 }
 
 // GroupMode reports whether the request is for groups.
@@ -61,6 +64,8 @@ type Compiled struct {
 	// Totals: the result has totals (rows mode, asked for).
 	Totals bool
 	Loc    *time.Location
+	// History: the pipeline runs on the history collection (AsOf).
+	History bool
 }
 
 // Compile checks q against the list and builds its aggregation pipeline:
@@ -73,6 +78,11 @@ func (l *List) Compile(q Query) (*Compiled, error) {
 	}
 	c := &compiler{l: l, loc: loc}
 	out := &Compiled{Loc: loc}
+	asOf, err := asOfStages(q.AsOf)
+	if err != nil {
+		return nil, err
+	}
+	out.History = asOf != nil
 
 	match, err := c.compileFilter(q.Filter)
 	if err != nil {
@@ -122,7 +132,7 @@ func (l *List) Compile(q Query) (*Compiled, error) {
 	}
 	limit = min(limit, maxLimit)
 
-	out.Pipeline = bson.A{bson.D{{Key: "$match", Value: and(append([]bson.D{match, search}, path...)...)}}}
+	out.Pipeline = append(asOf, bson.D{{Key: "$match", Value: and(append([]bson.D{match, search}, path...)...)}})
 
 	var facet bson.D
 	if q.GroupMode() {
@@ -324,9 +334,11 @@ type ValuesQuery struct {
 	Prefix   string `json:"prefix,omitempty"`
 	Limit    int    `json:"limit,omitempty"`
 	TimeZone string `json:"timeZone,omitempty"`
+	AsOf     string `json:"asOf,omitempty"`
 }
 
-// CompileValues builds the pipeline of a values request: [{_id: value, count}].
+// CompileValues builds the pipeline of a values request: [{_id: value,
+// count}]. With AsOf it runs on the history collection, like Compile.
 func (l *List) CompileValues(q ValuesQuery) (bson.A, *Field, error) {
 	f, ok := l.Field(q.Field)
 	if !ok || !f.Groupable() {
@@ -357,12 +369,16 @@ func (l *List) CompileValues(q ValuesQuery) (bson.A, *Field, error) {
 	if limit <= 0 || limit > maxValuesOut {
 		limit = maxValuesOut
 	}
-	return bson.A{
+	asOf, err := asOfStages(q.AsOf)
+	if err != nil {
+		return nil, nil, err
+	}
+	return append(asOf,
 		bson.D{{Key: "$match", Value: and(match, search, prefix)}},
 		bson.D{{Key: "$group", Value: bson.D{{Key: "_id", Value: c.groupKeyExpr(f)}, {Key: "count", Value: bson.D{{Key: "$sum", Value: 1}}}}}},
 		bson.D{{Key: "$sort", Value: bson.D{{Key: "_id", Value: 1}}}},
 		bson.D{{Key: "$limit", Value: limit}},
-	}, f, nil
+	), f, nil
 }
 
 func mustJSON(v any) json.RawMessage {

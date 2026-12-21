@@ -1,7 +1,7 @@
 /*
  * A function tab that is an object list (listview.ts): it fills the tab's
  * height, so the grid scrolls inside and its header, footer and the detail
- * panel stay in view. The crumbs and the heading are compact.
+ * panel stay in view. The crumbs (the page's title) are compact.
  */
 
 .tabpanel.fn-list {
@@ -48,6 +48,7 @@
 
 .lv {
   --lv-panel: 420px;
+  container: lv / inline-size;
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -69,6 +70,40 @@
 
 .lv-spacer {
   flex: 1;
+}
+
+/* Refresh and its arrow (auto-refresh) as one split button */
+.lv-refresh-group {
+  display: inline-flex;
+
+  & .lv-refresh {
+    border-top-right-radius: 0;
+    border-bottom-right-radius: 0;
+  }
+
+  & .lv-auto {
+    gap: 0;
+    padding: 0 var(--sp-1) 0 var(--sp-2);
+    border-left: 1px solid color-mix(in srgb, var(--c-on-accent) 30%, transparent);
+    border-top-left-radius: 0;
+    border-bottom-left-radius: 0;
+  }
+}
+
+/* the interval, while auto-refresh is on */
+.lv-auto-badge {
+  font-size: var(--fs-xs);
+  font-weight: 700;
+}
+
+/* the filter bar's search and Filter button, placed in the toolbar */
+.lv-filter {
+  display: contents;
+}
+
+.lv-delete:not(:disabled):hover {
+  border-color: var(--c-danger);
+  color: var(--c-danger);
 }
 
 .lv-main {
@@ -129,7 +164,30 @@
     }
   }
 
-  .fb-search {
-    width: 100%;
+}
+
+/* Not enough room for the toolbar's texts: icons only (titles name them). */
+@container lv (max-width: 1000px) {
+  .lv-toolbar {
+    & .btn-text {
+      display: none;
+    }
+
+    & .primary,
+    & .g-button,
+    & .fb-filterbutton {
+      padding: 0 var(--sp-3);
+    }
+
+    & .fb-search {
+      width: 180px;
+    }
+  }
+}
+
+@container lv (max-width: 560px) {
+  .lv-toolbar .fb-search {
+    flex: 1 1 120px;
+    width: auto;
   }
 }

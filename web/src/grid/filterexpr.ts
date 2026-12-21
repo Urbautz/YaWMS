@@ -338,6 +338,109 @@ export function print(root: FilterGroup, fields: readonly FieldDef[]): string {
   return node(root, true);
 }
 
+/** What a piece of filter text is, for syntax highlighting. */
+export type HighlightKind = "keyword" | "field" | "unknownField" | "op" | "punct" | "string" | "number" | "date" | "literal" | "value" | "invalid";
+
+export interface HighlightSpan {
+  kind: HighlightKind;
+  start: number;
+  end: number;
+}
+
+const keywords = new Set(["and", "or", "not", "like", "in", "between", "is", "empty"]);
+const literals = new Set(["true", "false", "yes", "no", "null"]);
+
+/**
+ * The pieces of src to colour, in order (the text between them is white
+ * space). Unlike parse it never fails: an unclosed quote or bracket runs to
+ * the end, an unexpected character is "invalid". A word is a field where a
+ * field can stand (at the start, after "(", and, or, not); there an unknown
+ * name is "unknownField".
+ */
+export function highlight(src: string, fields: readonly FieldDef[]): HighlightSpan[] {
+  const names = new Set(fields.map((f) => f.name.toLowerCase()));
+  const titles = new Set(fields.map((f) => f.title.toLowerCase()));
+  const out: HighlightSpan[] = [];
+  /** Whether a field can stand next: nothing yet, or after "(", and, or, not. */
+  let fieldNext = true;
+  /** After "between": its "and" joins two values, not two conditions. */
+  let inBetween = false;
+  /** The previous word, lowercase ("" after anything else). */
+  let prev = "";
+  let i = 0;
+  const push = (kind: HighlightKind, end: number) => {
+    out.push({ kind, start: i, end });
+    i = end;
+  };
+  while (i < src.length) {
+    const c = src[i]!;
+    if (/\s/.test(c)) {
+      i++;
+      continue;
+    }
+    if (c === "(" || c === ")" || c === ",") {
+      push("punct", i + 1);
+      fieldNext = c === "(" && prev !== "in"; // "in (" lists values
+      prev = c === "(" ? "(" : "";
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      let j = i + 1;
+      while (j < src.length && src[j] !== c) j += src[j] === "\\" ? 2 : 1;
+      push("string", Math.min(j + 1, src.length));
+      fieldNext = false;
+      continue;
+    }
+    if (c === "[") {
+      const j = src.indexOf("]", i);
+      const end = j < 0 ? src.length : j + 1;
+      const title = src.slice(i + 1, j < 0 ? src.length : j).trim().toLowerCase();
+      push(fieldNext && j >= 0 && titles.has(title) ? "field" : fieldNext ? "unknownField" : "value", end);
+      fieldNext = false;
+      prev = "";
+      continue;
+    }
+    const op = opChars.exec(src.slice(i));
+    if (op) {
+      push("op", i + op[1]!.length);
+      fieldNext = false;
+      prev = "";
+      continue;
+    }
+    const w = wordChars.exec(src.slice(i));
+    if (!w) {
+      push("invalid", i + 1);
+      prev = "";
+      continue;
+    }
+    const word = w[0].toLowerCase();
+    let kind: HighlightKind;
+    if (keywords.has(word)) kind = "keyword";
+    else if (fieldNext) kind = names.has(word) || titles.has(word) ? "field" : "unknownField";
+    else if (literals.has(word)) kind = "literal";
+    else if (/^\d{4}-\d{2}-\d{2}$/.test(word)) kind = "date";
+    else if (/^-?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/.test(word)) kind = "number";
+    else kind = "value";
+    push(kind, i + w[0].length);
+    if (word === "between") {
+      inBetween = true;
+      fieldNext = false;
+    } else if (word === "and" && inBetween) {
+      inBetween = false;
+      fieldNext = false;
+    } else if (word === "and" || word === "or") {
+      fieldNext = true;
+    } else if (word === "not") {
+      // "not active = true" starts a condition; "code not like …" does not.
+      fieldNext = fieldNext || prev === "(" || prev === "and" || prev === "or" || prev === "not";
+    } else {
+      fieldNext = false;
+    }
+    prev = kind === "keyword" ? word : "";
+  }
+  return out;
+}
+
 function quote(s: string): string {
   return `"${s.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 }

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { countConditions, depth, describe, dropIncomplete, fieldMap, isComplete, normalize, nodeAt, replaceAt, withOp, withoutField } from "./filter.ts";
-import { parse, ParseError, print } from "./filterexpr.ts";
+import { highlight, parse, ParseError, print } from "./filterexpr.ts";
 import type { FieldDef, FilterGroup, Op } from "./types.ts";
 
 const text: Op[] = ["eq", "ne", "like", "notLike", "in", "notIn", "gt", "ge", "lt", "le", "between", "empty", "notEmpty"];
@@ -163,4 +163,19 @@ test("paths, completeness, withoutField, describe", () => {
   const m = fieldMap(fields);
   assert.equal(describe(parse(`code like "F*"`, fields).items[0]!, m), `Code like "F*"`);
   assert.equal(describe(parse(`active = true or maxWeightKg > 100`, fields), m), `Active = Yes or Max. load > 100 kg`);
+});
+
+test("highlight: every piece by its role, also in broken text", () => {
+  const kinds = (src: string) => highlight(src, fields).map((s) => `${s.kind}:${src.slice(s.start, s.end)}`);
+  assert.deepEqual(kinds(`(code like "F*" or [Max. load] >= 1000) and not active = true`), [
+    "punct:(", "field:code", "keyword:like", 'string:"F*"', "keyword:or", "field:[Max. load]", "op:>=", "number:1000", "punct:)",
+    "keyword:and", "keyword:not", "field:active", "op:=", "literal:true",
+  ]);
+  assert.deepEqual(kinds("version between 1 and 5 or code in (WEB, name) and createdAt is not empty"), [
+    "field:version", "keyword:between", "number:1", "keyword:and", "number:5", "keyword:or", "field:code", "keyword:in",
+    "punct:(", "value:WEB", "punct:,", "value:name", "punct:)", "keyword:and", "field:createdAt", "keyword:is", "keyword:not", "keyword:empty",
+  ]);
+  assert.deepEqual(kinds("code not like 'x"), ["field:code", "keyword:not", "keyword:like", "string:'x"]);
+  assert.deepEqual(kinds("nope = 2026-01-31 ~"), ["unknownField:nope", "op:=", "date:2026-01-31", "value:~"]);
+  assert.deepEqual(kinds("[Weight"), ["unknownField:[Weight"]);
 });

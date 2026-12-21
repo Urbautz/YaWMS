@@ -160,7 +160,9 @@ export function iconButton(name: string, label: string, cls = "g-icon-button", t
   b.className = cls;
   b.append(icon(name, "icon-sm"));
   if (text) {
+    // btn-text: hidden on narrow screens, where the title names the button.
     const t = document.createElement("span");
+    t.className = "btn-text";
     t.textContent = text;
     b.append(t);
   } else {

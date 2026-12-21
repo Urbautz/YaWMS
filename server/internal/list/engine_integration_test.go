@@ -218,3 +218,123 @@ func TestEngineSave(t *testing.T) {
 		t.Errorf("history entries = %d, %v", n, err)
 	}
 }
+
+// TestEngineDeleteAndHistory: delete with the reference check, a document's
+// history, and queries as of a past time.
+func TestEngineDeleteAndHistory(t *testing.T) {
+	ctx, en, _ := testEngine(t)
+	l := deviceTypes(t)
+	vals := func(js string) map[string]json.RawMessage {
+		var m map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(js), &m); err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	// tick returns a time between two changes (changedAt has milliseconds).
+	tick := func() string {
+		time.Sleep(5 * time.Millisecond)
+		at := time.Now().UTC().Format(time.RFC3339Nano)
+		time.Sleep(5 * time.Millisecond)
+		return at
+	}
+	codesAsOf := func(asOf string) []string {
+		res, err := en.Query(ctx, l, Query{AsOf: asOf})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return codes(res.Rows)
+	}
+
+	before := tick()
+	row, err := en.Save(ctx, l, SaveRequest{Values: vals(`{"code":"TEMP","name":"Temporary"}`)}, "user:test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := row["id"].(string)
+	created := tick()
+	if _, err := en.Save(ctx, l, SaveRequest{ID: id, Version: 1, Values: vals(`{"name":"Renamed"}`)}, "user:test"); err != nil {
+		t.Fatal(err)
+	}
+	renamed := tick()
+
+	// WEB is allowed for the ADMIN role: in use, not deleted.
+	web, err := en.Query(ctx, l, Query{Filter: &Node{Field: "code", Op: OpEq, Value: json.RawMessage(`"WEB"`)}})
+	if err != nil || len(web.Rows) != 1 {
+		t.Fatalf("WEB: %v %v", web, err)
+	}
+	err = en.Delete(ctx, l, DeleteRequest{ID: web.Rows[0]["id"].(string), Version: web.Rows[0]["version"].(int64)}, "user:test")
+	var ue *InUseError
+	if !errors.As(err, &ue) || len(ue.Uses) != 1 || ue.Uses[0].Title != "Roles" || ue.Uses[0].Count != 1 {
+		t.Errorf("delete WEB: %v", err)
+	}
+	// Stale version, unknown id.
+	if err := en.Delete(ctx, l, DeleteRequest{ID: id, Version: 1}, "user:test"); !errors.Is(err, store.ErrVersionConflict) {
+		t.Errorf("stale delete: %v", err)
+	}
+	if err := en.Delete(ctx, l, DeleteRequest{ID: bson.NewObjectID().Hex(), Version: 1}, "user:test"); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("unknown delete: %v", err)
+	}
+	if err := en.Delete(ctx, l, DeleteRequest{ID: id, Version: 2}, "user:test"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := en.Row(ctx, l, id); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("row after delete: %v", err)
+	}
+
+	// History, newest first, also after the delete.
+	h, err := en.History(ctx, l, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ops []string
+	for _, e := range h.Entries {
+		ops = append(ops, fmt.Sprintf("%d:%s:%v", e.Version, e.Op, e.Row["name"]))
+	}
+	if fmt.Sprint(ops) != "[3:delete:Renamed 2:update:Renamed 1:create:Temporary]" || h.More {
+		t.Errorf("history = %v", ops)
+	}
+	if e := h.Entries[2]; e.ChangedBy != "user:test" || e.ChangedAt == "" || e.Row["id"] != id {
+		t.Errorf("create entry = %+v", e)
+	}
+	if _, err := en.History(ctx, l, bson.NewObjectID().Hex()); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("history of unknown: %v", err)
+	}
+
+	// As of a time: the state then.
+	if got := fmt.Sprint(codesAsOf(before)); got != "[FORKLIFT MANUAL PALLET_JACK WEB]" {
+		t.Errorf("before create: %s", got)
+	}
+	if got := fmt.Sprint(codesAsOf(created)); got != "[FORKLIFT MANUAL PALLET_JACK TEMP WEB]" {
+		t.Errorf("after create: %s", got)
+	}
+	if got := fmt.Sprint(codesAsOf(tick())); got != "[FORKLIFT MANUAL PALLET_JACK WEB]" {
+		t.Errorf("after delete: %s", got)
+	}
+	res, err := en.Query(ctx, l, Query{AsOf: renamed, Search: "renamed", Totals: true})
+	if err != nil || len(res.Rows) != 1 || res.Rows[0]["id"] != id || res.Rows[0]["version"] != int64(2) || res.Totals.Count != 1 {
+		t.Errorf("search as of rename: %+v %v", res, err)
+	}
+	grouped, err := en.Query(ctx, l, Query{AsOf: created, Group: []string{"active"}})
+	if err != nil || len(grouped.Groups) != 1 || grouped.Groups[0].Count != 5 {
+		t.Errorf("groups as of create: %+v %v", grouped, err)
+	}
+	vs, err := en.Values(ctx, l, ValuesQuery{Field: "name", AsOf: created, Prefix: "temp"})
+	if err != nil || len(vs) != 1 || vs[0].Value != "Temporary" {
+		t.Errorf("values as of create: %v %v", vs, err)
+	}
+	r, err := en.RowAsOf(ctx, l, id, created)
+	if err != nil || r["name"] != "Temporary" || r["version"] != int64(1) {
+		t.Errorf("row as of create: %v %v", r, err)
+	}
+	if _, err := en.RowAsOf(ctx, l, id, before); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("row before create: %v", err)
+	}
+	if _, err := en.RowAsOf(ctx, l, id, tick()); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("row after delete: %v", err)
+	}
+	var fe *FilterError
+	if _, err := en.Query(ctx, l, Query{AsOf: "2026-13-01"}); !errors.As(err, &fe) || fe.Reason != ReasonAsOf {
+		t.Errorf("bad asOf: %v", err)
+	}
+}

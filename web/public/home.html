@@ -3,12 +3,15 @@
   The app: main menu on top, then the tab rail on the left and the work area
   on the right, and the message bar at the bottom. Go html/template, filled
   by the session's Child with pageData (.Name, .Username, .DisplayName,
-  .Warehouse, .Role, .Device); the menu and the message bar are partials
-  (partials.html). The tabs are managed by src/components/tabs.ts.
+  .Warehouse, .Role, .Device, .Preferences); the menu and the message bar
+  are partials (partials.html). The tabs are managed by
+  src/components/tabs.ts.
 -->
 <html lang="en">
 <head>
 {{template "app-head" "YaWMS"}}
+<!-- The user's settings (null: none saved yet), read by src/core/preferences.ts -->
+<script type="application/json" id="preferences">{{.Preferences}}</script>
 <script type="module" src="/assets/home.js"></script>
 </head>
 <body class="app">
@@ -78,10 +81,10 @@
       <ol>
         <li><button type="button" class="link-button fn-back"><span class="icon icon-sm" aria-hidden="true" translate="no">arrow_back</span>Menu</button></li>
         <li class="fn-area" hidden></li>
-        <li class="fn-current" aria-current="page" hidden></li>
+        <li class="fn-current" aria-current="page" tabindex="-1" hidden></li>
       </ol>
     </nav>
-    <header class="fn-head">
+    <header class="fn-head" hidden>
       <span class="icon empty-icon fn-icon" aria-hidden="true" translate="no"></span>
       <div>
         <h1 class="fn-title" tabindex="-1"></h1>

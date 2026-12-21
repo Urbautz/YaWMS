@@ -68,6 +68,9 @@ export class GridModel {
   private readonly source: DataSource;
   private readonly onChange: () => void;
   private readonly onError: (err: unknown) => void;
+  private readonly onLoaded: ((totals: Totals | undefined, ms: number) => void) | undefined;
+  /** When the current load started (performance.now()), until its root answered. */
+  private loadStart = 0;
   private base: BaseQuery = {};
   private root: RowBlock | GroupList = newBlock([]);
   private segments: Segment[] = [];
@@ -80,10 +83,20 @@ export class GridModel {
   error: unknown;
   readonly rows = new Map<string, Row>();
 
-  constructor(source: DataSource, onChange: () => void, onError: (err: unknown) => void) {
+  /** onLoaded is called once per load, when the first page or groups are there. */
+  constructor(source: DataSource, onChange: () => void, onError: (err: unknown) => void, onLoaded?: (totals: Totals | undefined, ms: number) => void) {
     this.source = source;
     this.onChange = onChange;
     this.onError = onError;
+    this.onLoaded = onLoaded;
+  }
+
+  /** Reports the root's answer of the current load, once. */
+  private loaded(): void {
+    if (this.loadStart === 0) return;
+    const ms = performance.now() - this.loadStart;
+    this.loadStart = 0;
+    this.onLoaded?.(this.totals, ms);
   }
 
   get grouped(): boolean {
@@ -102,6 +115,7 @@ export class GridModel {
     this.rows.clear();
     this.reopen = open;
     this.state = "loading";
+    this.loadStart = performance.now();
     this.root = this.grouped ? newList([], 0) : newBlock([]);
     this.dirty = true;
     if (this.root.kind === "groups") this.loadGroups(this.root, true);
@@ -288,6 +302,7 @@ export class GridModel {
       if (isRoot) {
         this.totals = res.totals;
         this.state = "ready";
+        this.loaded();
       }
     } catch (err) {
       if (signal.aborted) return;
@@ -325,6 +340,7 @@ export class GridModel {
       if (isRoot) {
         this.totals = res.totals;
         this.state = "ready";
+        this.loaded();
       }
       this.dirty = true;
       for (const g of list.groups) {

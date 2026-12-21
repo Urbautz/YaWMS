@@ -1,0 +1,319 @@
+// The settings dialog (the "settings" partial in public/partials.html),
+// opened by the gear in the main menu: the user's display preferences
+// (grid/prefs.ts). Every choice shows an example, and the preview below
+// shows the result at once; nothing changes until Save. Saving stores them
+// for the user (POST /api/preferences) and shows the page anew
+// ("yawms:preferences", core/preferences.ts).
+//
+// "Use my browser's conventions" fills in what the browser's language
+// suggests; it too takes effect only with Save.
+
+import { errorCode } from "../core/api.ts";
+import { byId } from "../core/dom.ts";
+import { loadPreferences, savePreferences } from "../core/preferences.ts";
+import {
+  browserTimeZone,
+  dateFormats,
+  defaultPreferences,
+  formatCurrency,
+  formatDate,
+  formatDateTime,
+  formatDecimal,
+  formatMeasure,
+  lengthUnits,
+  type Preferences,
+  preferences,
+  validTimeZone,
+  weightUnits,
+} from "../grid/prefs.ts";
+import { type ComboOption, YawmsCombobox } from "./combobox.ts";
+import { messageBar } from "./messagebar.ts";
+
+/** All user-visible strings of the dialog, ready for the i18n catalog. */
+const strings = {
+  point: "Point",
+  comma: "Comma",
+  none: "None",
+  space: "Space",
+  apostrophe: "Apostrophe",
+  before: "Before the amount",
+  after: "After the amount",
+  minorUnits: "As the currency has",
+  allDecimals: "All there are",
+  leading: "Minus in front",
+  trailing: "Minus at the end",
+  parentheses: "In parentheses",
+  clock24: "24-hour",
+  clock12: "12-hour",
+  automatic: "Automatic",
+  thisDevice: (tz: string) => `This device: ${tz}`,
+  units: {
+    mg: "Milligrams (mg)",
+    g: "Grams (g)",
+    kg: "Kilograms (kg)",
+    lb: "Pounds (lb)",
+    mm: "Millimetres (mm)",
+    cm: "Centimetres (cm)",
+    m: "Metres (m)",
+    in: "Inches (in)",
+    yd: "Yards (yd)",
+  } as Record<string, string>,
+  preview: {
+    number: "Number",
+    amount: "Amount",
+    exact: "Exact amount",
+    dateTime: "Date and time",
+    weight: "Weight",
+    length: "Length",
+  },
+  saved: "Your settings have been saved.",
+  invalid: "This setting is not possible. Please choose another value.",
+  failed: "The settings could not be saved. Please try again.",
+  sessionEnded: "Your session has ended. Please sign in again.",
+  network: "Cannot reach the server. Check your connection and try again.",
+} as const;
+
+/** The value of the time zone field that stands for "the browser's" (timeZone ""). */
+const automatic = "Automatic";
+
+type Choice = [value: string, text: string];
+
+/** Wires up the settings dialog of the current page. Call once. */
+export function initSettings(): void {
+  const button = byId("menu-settings", HTMLButtonElement);
+  const dialog = byId("settings", HTMLDialogElement);
+  const form = byId("settings-form", HTMLFormElement);
+  const tz = byId("settings-tz", YawmsCombobox);
+  const preview = byId("settings-preview", HTMLDListElement);
+  const error = byId("settings-error", HTMLParagraphElement);
+  const save = byId("settings-save", HTMLButtonElement);
+  const select = (name: keyof Preferences) => form.elements.namedItem(name) as HTMLSelectElement;
+  const check = (name: keyof Preferences) => form.elements.namedItem(name) as HTMLInputElement;
+  let busy = false;
+
+  /** The preferences as the form shows them. */
+  const read = (): Preferences => ({
+    decimalSeparator: select("decimalSeparator").value as Preferences["decimalSeparator"],
+    thousandsSeparator: select("thousandsSeparator").value as Preferences["thousandsSeparator"],
+    currencyPosition: select("currencyPosition").value as Preferences["currencyPosition"],
+    currencySpace: check("currencySpace").checked,
+    currencyDecimals: select("currencyDecimals").value as Preferences["currencyDecimals"],
+    currencyNegative: select("currencyNegative").value as Preferences["currencyNegative"],
+    dateFormat: select("dateFormat").value as Preferences["dateFormat"],
+    timeFormat: select("timeFormat").value as Preferences["timeFormat"],
+    showSeconds: check("showSeconds").checked,
+    timeZone: tz.value === automatic ? "" : tz.value,
+    weightUnit: select("weightUnit").value as Preferences["weightUnit"],
+    lengthUnit: select("lengthUnit").value as Preferences["lengthUnit"],
+  });
+
+  /** Fills every choice (their examples follow p) and selects p's values. */
+  const fill = (p: Preferences): void => {
+    const other = p.decimalSeparator === "." ? "," : ".";
+    const counterpart: Choice = [other, `${other === "." ? strings.point : strings.comma} · 1${other}234${other}567`];
+    const choices: Partial<Record<keyof Preferences, Choice[]>> = {
+      decimalSeparator: [
+        [".", `${strings.point} · 1.5`],
+        [",", `${strings.comma} · 1,5`],
+      ],
+      thousandsSeparator: [
+        ["", `${strings.none} · 1234567`],
+        [" ", `${strings.space} · 1 234 567`],
+        ["'", `${strings.apostrophe} · 1'234'567`],
+        counterpart,
+      ],
+      currencyPosition: [
+        ["before", `${strings.before} · ${formatCurrency(1.12, "EUR", { ...p, currencyPosition: "before" })}`],
+        ["after", `${strings.after} · ${formatCurrency(1.12, "EUR", { ...p, currencyPosition: "after" })}`],
+      ],
+      currencyDecimals: [
+        ["currency", `${strings.minorUnits} · ${formatCurrency("1.1200000111", "EUR", { ...p, currencyDecimals: "currency" })}`],
+        ["all", `${strings.allDecimals} · ${formatCurrency("1.1200000111", "EUR", { ...p, currencyDecimals: "all" })}`],
+      ],
+      currencyNegative: (["leading", "trailing", "parentheses"] as const).map((n) => [
+        n,
+        `${strings[n]} · ${formatCurrency(-1.14, "EUR", { ...p, currencyNegative: n })}`,
+      ]),
+      dateFormat: dateFormats.map((f) => [f, `${f} · ${formatDate("2026-12-21", { ...p, dateFormat: f })}`]),
+      timeFormat: [
+        ["24h", `${strings.clock24} · ${clock({ ...p, timeFormat: "24h" })}`],
+        ["12h", `${strings.clock12} · ${clock({ ...p, timeFormat: "12h" })}`],
+      ],
+      weightUnit: weightUnits.map((u) => [u, strings.units[u] ?? u]),
+      lengthUnit: lengthUnits.map((u) => [u, strings.units[u] ?? u]),
+    };
+    for (const [name, list] of Object.entries(choices) as [keyof Preferences, Choice[]][]) {
+      const s = select(name);
+      s.replaceChildren(
+        ...list.map(([value, text]) => {
+          const o = document.createElement("option");
+          o.value = value;
+          o.textContent = text;
+          return o;
+        }),
+      );
+      s.value = String(p[name]);
+    }
+    check("currencySpace").checked = p.currencySpace;
+    check("showSeconds").checked = p.showSeconds;
+    tz.value = p.timeZone && validTimeZone(p.timeZone) ? p.timeZone : automatic;
+  };
+
+  /** The preview of p: one example of everything. */
+  const show = (p: Preferences): void => {
+    const rows: [string, string][] = [
+      [strings.preview.number, formatDecimal(1234567.891, 6, 0, p)],
+      [strings.preview.amount, `${formatCurrency(1234.5, "EUR", p)} · ${formatCurrency(-1234.5, "EUR", p)}`],
+      [strings.preview.exact, formatCurrency("1.1200000111", "EUR", p)],
+      [strings.preview.dateTime, formatDateTime(new Date(), p)],
+      [strings.preview.weight, `${formatMeasure(2500, "kg", p)} ${p.weightUnit} (${formatDecimal(2500, 6, 0, p)} kg)`],
+      [strings.preview.length, `${formatMeasure("1.2", "m", p)} ${p.lengthUnit} (${formatDecimal("1.2", 6, 0, p)} m)`],
+    ];
+    preview.replaceChildren(
+      ...rows.flatMap(([term, value]) => {
+        const dt = document.createElement("dt");
+        dt.textContent = term;
+        const dd = document.createElement("dd");
+        dd.textContent = value;
+        return [dt, dd];
+      }),
+    );
+  };
+
+  /** After a change: the other choices' examples follow, the thousands separator never equals the decimal mark. */
+  const update = (): void => {
+    const p = read();
+    if (p.thousandsSeparator === p.decimalSeparator) p.thousandsSeparator = p.decimalSeparator === "." ? "," : ".";
+    fill(p);
+    show(p);
+    error.hidden = true;
+  };
+
+  const open = async (): Promise<void> => {
+    if (dialog.open) return;
+    tz.options = timeZoneOptions();
+    let p: Preferences = { ...preferences() };
+    try {
+      // The stored settings, in case they were changed elsewhere meanwhile.
+      const res = await loadPreferences();
+      if (res.ok && res.body?.preferences) p = res.body.preferences;
+    } catch {
+      // Show what is in force.
+    }
+    fill(p);
+    show(p);
+    error.hidden = true;
+    dialog.showModal();
+    select("decimalSeparator").focus();
+  };
+
+  const close = (): void => {
+    if (busy) return;
+    dialog.close();
+  };
+
+  const submit = async (): Promise<void> => {
+    if (busy) return;
+    const p = read();
+    busy = true;
+    save.disabled = true;
+    save.setAttribute("aria-busy", "true");
+    let res;
+    try {
+      res = await savePreferences(p);
+    } catch {
+      res = undefined;
+    }
+    busy = false;
+    save.disabled = false;
+    save.setAttribute("aria-busy", "false");
+    if (res?.ok) {
+      dialog.close();
+      messageBar.ok(strings.saved);
+      return;
+    }
+    const code = res ? errorCode(res) : "network";
+    if (res && (res.status === 401 || res.status === 403 || code === "passwordChangeRequired")) {
+      error.textContent = strings.sessionEnded;
+      setTimeout(() => location.assign("/"), 1500);
+    } else {
+      error.textContent = code === "invalidPreferences" ? strings.invalid : code === "network" ? strings.network : strings.failed;
+      const field = res?.body?.field;
+      if (field === "timeZone") tz.input.focus();
+      else if (field) (form.elements.namedItem(field) as HTMLElement | null)?.focus();
+    }
+    error.hidden = false;
+  };
+
+  button.addEventListener("click", () => void open());
+  form.addEventListener("change", update); // the time zone field's change bubbles too
+  form.addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    void submit();
+  });
+  byId("settings-close", HTMLButtonElement).addEventListener("click", close);
+  byId("settings-cancel", HTMLButtonElement).addEventListener("click", close);
+  byId("settings-reset", HTMLButtonElement).addEventListener("click", () => {
+    const p = defaultPreferences();
+    fill(p);
+    show(p);
+    error.hidden = true;
+  });
+  // Escape: an open time zone list closes first (the combobox closes it on
+  // keydown, before the dialog's "cancel"); a busy save is not interrupted.
+  let listWasOpen = false;
+  dialog.addEventListener(
+    "keydown",
+    (ev) => {
+      if (ev.key === "Escape") listWasOpen = tz.input.getAttribute("aria-expanded") === "true";
+    },
+    true,
+  );
+  dialog.addEventListener("cancel", (ev) => {
+    if (busy || listWasOpen) ev.preventDefault();
+    listWasOpen = false;
+  });
+  // A click on the backdrop (outside the form) closes the dialog.
+  dialog.addEventListener("click", (ev) => {
+    if (ev.target === dialog) close();
+  });
+  // While open, the preview's clock keeps time.
+  setInterval(() => {
+    if (dialog.open) show(read());
+  }, 1000);
+}
+
+/** A fixed moment for the examples of the clocks: 14:30:05 here. */
+const sample = new Date(2026, 11, 21, 14, 30, 5);
+
+function clock(p: Preferences): string {
+  return formatDateTime(sample, { ...p, dateFormat: "YYYY-MM-DD", timeZone: "" }).split(" ").slice(1).join(" ");
+}
+
+let zoneOptions: ComboOption[] | undefined;
+
+/** Every time zone the browser knows, with its current offset; first "Automatic" (the browser's). */
+function timeZoneOptions(): ComboOption[] {
+  if (!zoneOptions) {
+    const now = new Date();
+    let zones: string[] = [];
+    try {
+      zones = Intl.supportedValuesOf("timeZone");
+    } catch {
+      zones = [];
+    }
+    if (!zones.includes("UTC")) zones = ["UTC", ...zones];
+    zoneOptions = zones.map((z) => ({ value: z, label: offset(z, now) }));
+  }
+  return [{ value: automatic, label: strings.thisDevice(browserTimeZone()) }, ...zoneOptions];
+}
+
+/** "UTC+01:00": the offset of time zone z at t. */
+function offset(z: string, t: Date): string {
+  try {
+    const name = new Intl.DateTimeFormat("en-US", { timeZone: z, timeZoneName: "longOffset" }).formatToParts(t).find((x) => x.type === "timeZoneName")?.value ?? "";
+    return name === "GMT" ? "UTC+00:00" : name.replace("GMT", "UTC");
+  } catch {
+    return "";
+  }
+}

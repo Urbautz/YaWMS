@@ -22,6 +22,8 @@ function fakeSource(log: QueryRequest[]): DataSource {
     values: async () => [],
     row: async (id) => all.find((r) => r.id === id)!,
     save: async (r) => ({ id: r.id ?? "new", ...r.values }),
+    delete: async () => {},
+    history: async () => ({ entries: [] }),
   };
 }
 

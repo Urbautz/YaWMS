@@ -266,7 +266,7 @@
   margin: 0 0 var(--sp-6);
   padding: 0;
   color: var(--c-text-muted);
-  font-size: var(--fs-sm);
+  font-size: var(--fs-md);
   list-style: none;
 
   & li + li::before {
@@ -275,15 +275,23 @@
     color: var(--c-text-faint);
   }
 
+  /* The current item is the page's title (there is no heading below) */
   & [aria-current] {
     color: var(--c-text);
+    font-weight: 600;
+    overflow-wrap: anywhere;
+
+    &:focus {
+      outline: none;
+    }
   }
 }
 
-.fn-back {
+.fn-crumbs .fn-back {
   display: inline-flex;
   align-items: center;
   gap: var(--sp-2);
+  font-size: inherit;
   margin-left: calc(-1 * var(--sp-2));
 }
 

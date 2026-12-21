@@ -3,7 +3,7 @@ package auth
 // The main menu: areas, each with its menu points. Every menu point is a
 // resource for permissions (permission.go): "base.user:write" etc.
 //
-// Menu points have the standard rights read, history and write, plus
+// Menu points have the standard rights read, history, write and delete, plus
 // detailed rights where part of a right needs to be granted on its own.
 // Detailed rights are always below a standard right (write.password is part
 // of write), so granting write grants them too.
@@ -22,7 +22,7 @@ type Item struct {
 	ID    string `json:"id"` // resource name, "<area>.<name>", e.g. "base.user"
 	Title string `json:"title"`
 	Icon  string `json:"icon"` // Material Icons name
-	// Details are the item's detailed rights, beyond read, history and write.
+	// Details are the item's detailed rights, beyond the standard ones.
 	Details []Right `json:"-"`
 }
 
@@ -39,6 +39,7 @@ var StandardRights = []Right{
 	{Read, "Read"},
 	{History, "Read history"},
 	{Write, "Write"},
+	{Delete, "Delete"},
 }
 
 // Menu is the whole main menu. Areas without items are planned; their menu

@@ -2,21 +2,28 @@
 //
 // The bar: a quick search over the list's search fields, the "Filter"
 // button, and one chip per top-level condition or group of the active
-// filter (click: edit it, ✕: remove it), plus "Clear all".
+// filter (click: edit it, ✕: remove it). The search and the button
+// (.controls) can be moved elsewhere, e.g. into a toolbar; they keep working
+// there.
 //
-// The editor opens below the bar, with two modes that convert into each
-// other:
+// The editor opens below the bar, with tabs. The first two edit the filter
+// and convert into each other:
 //   Builder  conditions (field · operator · value) in groups; each group
 //            combines its items with AND or OR and can be negated, so groups
 //            are brackets. Value editors follow the field type: text, number,
 //            date with presets, yes/no, and a picker with the existing values
 //            (and their counts) for "is one of" / "is none of".
-//   Text     the same filter as an expression (filterexpr.ts), e.g.
+//   Formula  the same filter as an expression (filterexpr.ts), with syntax
+//            highlighting, e.g.
 //            (code like "F*" or maxWeightKg >= 1000) and active = true
+//   History  (with the history right) search history: the list shows the
+//            data as it was at a chosen time, rebuilt from the records'
+//            history; the filter then applies to those states. A chip
+//            "As of …" shows that it is on.
 // Apply (Ctrl+Enter) applies the draft, Cancel (Escape) drops it.
 //
-// Events: "change" {filter, search} when the applied filter or search
-// changes.
+// Events: "change" {filter, search, asOf} when the applied filter, search
+// or history time changes.
 
 import {
   arity,
@@ -36,8 +43,22 @@ import {
   withOp,
   withoutField,
 } from "./filter.ts";
-import { numberValue, ParseError, parse, print } from "./filterexpr.ts";
-import { formatCount, formatKey, isoDay, today } from "./format.ts";
+import { highlight, ParseError, parse, print } from "./filterexpr.ts";
+import {
+  fieldUnit,
+  formatCount,
+  formatKey,
+  formatTime,
+  fromLocalInput,
+  isNumeric,
+  isoDay,
+  numberInput,
+  parseNumberInput,
+  today,
+  todayDate,
+  toLocalInput,
+} from "./format.ts";
+import { preferences } from "./prefs.ts";
 import { icon, iconButton, openMenu } from "./popup.ts";
 import {
   type DataSource,
@@ -58,9 +79,9 @@ export const strings = {
   filter: "Filter",
   editFilter: (d: string) => `Edit filter: ${d}`,
   removeCondition: (d: string) => `Remove filter: ${d}`,
-  clearAll: "Clear all",
   builder: "Builder",
-  text: "Text",
+  text: "Formula",
+  historyTab: "History",
   apply: "Apply",
   cancel: "Cancel",
   clear: "Clear",
@@ -113,6 +134,14 @@ export const strings = {
     invalidSearch: "The search text is too long.",
   } as Record<string, string>,
   serverOther: "The server did not accept this filter.",
+  history: "Search history: show the data as it was at",
+  historyTime: "Date and time to look back to",
+  historyHelp: "Rebuilt from the change history. Records deleted since then are included; past states cannot be changed.",
+  asOfChip: (t: string) => `As of ${t}`,
+  editAsOf: (t: string) => `Change the history time: ${t}`,
+  removeAsOf: "Show the current data again",
+  badAsOf: "Enter the date and time to look back to.",
+  futureAsOf: "Pick a time in the past.",
 } as const;
 
 export interface FilterBarConfig {
@@ -123,9 +152,24 @@ export interface FilterBarConfig {
   searchFields: string[];
   filter?: FilterGroup;
   search?: string;
+  /** The user may search the history (as of a past time). */
+  history?: boolean;
+  /** RFC 3339: the applied history time. */
+  asOf?: string;
 }
 
+/** What the filter bar applies. */
+export interface FilterValue {
+  filter: FilterGroup;
+  search: string;
+  /** RFC 3339: show the data as it was then; absent: as it is now. */
+  asOf?: string;
+}
+
+/** How the filter is edited: in the builder or as a formula. */
 type Mode = "builder" | "text";
+/** The editor's tabs: the two modes, and the history time. */
+type Tab = Mode | "history";
 
 export class YawmsFilterBar extends HTMLElement {
   private fields: FieldDef[] = [];
@@ -135,18 +179,28 @@ export class YawmsFilterBar extends HTMLElement {
   private applied: FilterGroup = emptyFilter();
   private search = "";
   private draft: FilterGroup = emptyFilter();
+  /** The mode the draft is in (Apply reads it); stays while the history tab is shown. */
   private mode: Mode = "builder";
+  private tab: Tab = "builder";
   private invalid = new Set<string>();
+  private historyAllowed = false;
+  private asOf: string | undefined;
+  private historyCheck: HTMLInputElement | undefined;
+  private historyInput: HTMLInputElement | undefined;
 
   private searchInput!: HTMLInputElement;
   private filterButton!: HTMLButtonElement;
+  private controlsEl!: HTMLElement;
   private chips!: HTMLElement;
   private editor!: HTMLElement;
   private builderPane!: HTMLElement;
   private textPane!: HTMLElement;
   private textArea!: HTMLTextAreaElement;
+  /** The highlighted copy of the formula, under the (transparent) text area. */
+  private textHighlight!: HTMLElement;
+  private historyPane: HTMLElement | undefined;
   private message!: HTMLElement;
-  private tabs!: { builder: HTMLButtonElement; text: HTMLButtonElement };
+  private tabs!: Partial<Record<Tab, HTMLButtonElement>>;
   private searchTimer = 0;
   private readonly uid = `fb${Math.random().toString(36).slice(2, 8)}`;
 
@@ -157,12 +211,14 @@ export class YawmsFilterBar extends HTMLElement {
     this.limits = cfg.limits;
     this.applied = cfg.filter ? normalize(cfg.filter) : emptyFilter();
     this.search = cfg.search ?? "";
+    this.historyAllowed = cfg.history === true;
+    this.asOf = this.historyAllowed ? cfg.asOf : undefined;
     this.build(cfg.searchFields);
     this.renderChips();
   }
 
-  get value(): { filter: FilterGroup; search: string } {
-    return { filter: this.applied, search: this.search };
+  get value(): FilterValue {
+    return { filter: this.applied, search: this.search, ...(this.asOf ? { asOf: this.asOf } : {}) };
   }
 
   /** Opens the editor at the node the server refused, with its reason. */
@@ -176,6 +232,11 @@ export class YawmsFilterBar extends HTMLElement {
 
   focusSearch(): void {
     this.searchInput.focus();
+  }
+
+  /** The search field and the Filter button (display: contents), to place elsewhere. */
+  get controls(): HTMLElement {
+    return this.controlsEl;
   }
 
   // --- the bar ---
@@ -217,7 +278,10 @@ export class YawmsFilterBar extends HTMLElement {
     this.chips = document.createElement("div");
     this.chips.className = "fb-chips";
 
-    bar.append(searchField, this.filterButton, this.chips);
+    this.controlsEl = document.createElement("div");
+    this.controlsEl.className = "fb-controls";
+    this.controlsEl.append(searchField, this.filterButton);
+    bar.append(this.controlsEl, this.chips);
 
     this.editor = document.createElement("div");
     this.editor.className = "fb-editor";
@@ -236,50 +300,65 @@ export class YawmsFilterBar extends HTMLElement {
     const tablist = document.createElement("div");
     tablist.className = "fb-tabs";
     tablist.setAttribute("role", "tablist");
-    const tab = (mode: Mode, label: string, ic: string) => {
+    const order: Tab[] = this.historyAllowed ? ["builder", "text", "history"] : ["builder", "text"];
+    const tab = (t: Tab, label: string, ic: string) => {
       const b = document.createElement("button");
       b.type = "button";
       b.className = "fb-tab";
-      b.id = `${this.uid}-tab-${mode}`;
+      b.id = `${this.uid}-tab-${t}`;
       b.setAttribute("role", "tab");
-      b.setAttribute("aria-controls", `${this.uid}-${mode}`);
+      b.setAttribute("aria-controls", `${this.uid}-${t}`);
       b.append(icon(ic, "icon-sm"), document.createTextNode(label));
-      b.addEventListener("click", () => this.setMode(mode));
+      b.addEventListener("click", () => this.setMode(t));
       b.addEventListener("keydown", (ev) => {
         if (ev.key === "ArrowLeft" || ev.key === "ArrowRight") {
           ev.preventDefault();
-          const other = mode === "builder" ? "text" : "builder";
-          this.setMode(other);
-          this.tabs[other].focus();
+          const i = order.indexOf(t) + (ev.key === "ArrowRight" ? 1 : -1);
+          this.setMode(order[(i + order.length) % order.length]!);
+          this.tabs[this.tab]?.focus();
         }
       });
       return b;
     };
-    this.tabs = { builder: tab("builder", strings.builder, "account_tree"), text: tab("text", strings.text, "code") };
-    tablist.append(this.tabs.builder, this.tabs.text);
+    this.tabs = { builder: tab("builder", strings.builder, "account_tree"), text: tab("text", strings.text, "functions") };
+    if (this.historyAllowed) this.tabs.history = tab("history", strings.historyTab, "history");
+    tablist.append(...order.map((t) => this.tabs[t]!));
 
     this.builderPane = document.createElement("div");
     this.builderPane.className = "fb-builder";
     this.builderPane.id = `${this.uid}-builder`;
     this.builderPane.setAttribute("role", "tabpanel");
-    this.builderPane.setAttribute("aria-labelledby", this.tabs.builder.id);
+    this.builderPane.setAttribute("aria-labelledby", this.tabs.builder!.id);
 
     this.textPane = document.createElement("div");
     this.textPane.className = "fb-textpane";
     this.textPane.id = `${this.uid}-text`;
     this.textPane.setAttribute("role", "tabpanel");
-    this.textPane.setAttribute("aria-labelledby", this.tabs.text.id);
+    this.textPane.setAttribute("aria-labelledby", this.tabs.text!.id);
+    // Syntax highlighting: the text area's own text is transparent; a copy
+    // with coloured pieces lies exactly under it, in the same font and box.
+    const code = document.createElement("div");
+    code.className = "fb-code";
+    this.textHighlight = document.createElement("pre");
+    this.textHighlight.className = "fb-code-hl";
+    this.textHighlight.setAttribute("aria-hidden", "true");
     this.textArea = document.createElement("textarea");
     this.textArea.className = "fb-textarea";
     this.textArea.rows = 3;
     this.textArea.spellcheck = false;
+    this.textArea.setAttribute("autocapitalize", "none");
     this.textArea.placeholder = strings.textPlaceholder;
     this.textArea.setAttribute("aria-label", strings.text);
     this.textArea.addEventListener("input", () => this.checkText());
+    this.textArea.addEventListener("scroll", () => {
+      this.textHighlight.scrollTop = this.textArea.scrollTop;
+      this.textHighlight.scrollLeft = this.textArea.scrollLeft;
+    });
+    code.append(this.textHighlight, this.textArea);
     const help = document.createElement("p");
     help.className = "fb-help";
     help.textContent = strings.textHelp;
-    this.textPane.append(this.textArea, help);
+    this.textPane.append(code, help);
 
     this.message = document.createElement("p");
     this.message.className = "fb-message";
@@ -305,6 +384,11 @@ export class YawmsFilterBar extends HTMLElement {
     clearBtn.addEventListener("click", () => {
       this.draft = emptyFilter();
       this.textArea.value = "";
+      this.renderHighlight();
+      if (this.historyCheck && this.historyInput) {
+        this.historyCheck.checked = false;
+        this.historyInput.disabled = true;
+      }
       this.invalid.clear();
       this.say("", false);
       this.renderBuilder();
@@ -314,8 +398,56 @@ export class YawmsFilterBar extends HTMLElement {
     hint.textContent = strings.applyHint;
     actions.append(applyBtn, cancelBtn, clearBtn, hint);
 
-    this.editor.append(tablist, this.builderPane, this.textPane, this.message, actions);
+    this.editor.append(tablist, this.builderPane, this.textPane);
+    if (this.historyAllowed) {
+      this.historyPane = this.buildHistory();
+      this.historyPane.id = `${this.uid}-history`;
+      this.historyPane.setAttribute("role", "tabpanel");
+      this.historyPane.setAttribute("aria-labelledby", this.tabs.history!.id);
+      this.editor.append(this.historyPane);
+    }
+    this.editor.append(this.message, actions);
     this.replaceChildren(bar, this.editor);
+  }
+
+  /** The history option of the editor: a checkbox and the time. */
+  private buildHistory(): HTMLElement {
+    const box = document.createElement("div");
+    box.className = "fb-history";
+    const check = document.createElement("input");
+    check.type = "checkbox";
+    check.className = "fb-history-check";
+    check.id = `${this.uid}-history-on`;
+    const label = document.createElement("label");
+    label.htmlFor = check.id;
+    label.append(icon("history", "icon-sm"), document.createTextNode(strings.history));
+    const time = document.createElement("input");
+    time.type = "datetime-local";
+    time.step = "1";
+    time.className = "fb-history-time";
+    time.setAttribute("aria-label", strings.historyTime);
+    time.disabled = true;
+    check.addEventListener("change", () => {
+      time.disabled = !check.checked;
+      if (check.checked && time.value === "") time.value = toLocalInput(new Date().toISOString());
+      if (check.checked) time.focus();
+    });
+    const help = document.createElement("p");
+    help.className = "fb-help";
+    help.textContent = strings.historyHelp;
+    const row = document.createElement("div");
+    row.className = "fb-history-row";
+    row.append(check, label, time);
+    box.append(row, help);
+    this.historyCheck = check;
+    this.historyInput = time;
+    return box;
+  }
+
+  /** The history time the editor holds: RFC 3339, "" if invalid, undefined if off. */
+  private draftAsOf(): string | undefined {
+    if (!this.historyCheck?.checked || !this.historyInput) return undefined;
+    return fromLocalInput(this.historyInput.value);
   }
 
   private setSearch(s: string): void {
@@ -331,7 +463,11 @@ export class YawmsFilterBar extends HTMLElement {
 
   private renderChips(): void {
     const n = countConditions(this.applied);
-    this.filterButton.replaceChildren(icon("filter_list", "icon-sm"), document.createTextNode(strings.filter));
+    const label = document.createElement("span");
+    label.className = "btn-text";
+    label.textContent = strings.filter;
+    this.filterButton.replaceChildren(icon("filter_list", "icon-sm"), label);
+    this.filterButton.title = strings.filter;
     if (n > 0) {
       const badge = document.createElement("span");
       badge.className = "fb-badge";
@@ -339,6 +475,29 @@ export class YawmsFilterBar extends HTMLElement {
       this.filterButton.append(badge);
     }
     this.chips.replaceChildren();
+    if (this.asOf) {
+      const t = formatTime(this.asOf);
+      const chip = document.createElement("span");
+      chip.className = "fb-chip fb-chip-asof";
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "fb-chip-text";
+      b.append(icon("history", "icon-sm"), document.createTextNode(strings.asOfChip(t)));
+      b.title = strings.editAsOf(t);
+      b.addEventListener("click", () => {
+        this.openEditor();
+        this.setMode("history");
+        this.historyInput?.focus();
+      });
+      const x = iconButton("close", strings.removeAsOf, "fb-chip-x");
+      x.addEventListener("click", () => {
+        this.asOf = undefined;
+        this.renderChips();
+        this.emit();
+      });
+      chip.append(b, x);
+      this.chips.append(chip);
+    }
     const items = this.applied.op === "and" && !this.applied.not ? this.applied.items : [this.applied];
     items.forEach((item, i) => {
       if (isGroup(item) && item.items.length === 0) return;
@@ -364,18 +523,6 @@ export class YawmsFilterBar extends HTMLElement {
       chip.append(b, x);
       this.chips.append(chip);
     });
-    if (n > 0) {
-      const clear = document.createElement("button");
-      clear.type = "button";
-      clear.className = "link-button fb-clearall";
-      clear.textContent = strings.clearAll;
-      clear.addEventListener("click", () => {
-        this.applied = emptyFilter();
-        this.renderChips();
-        this.emit();
-      });
-      this.chips.append(clear);
-    }
   }
 
   // --- the editor ---
@@ -385,6 +532,11 @@ export class YawmsFilterBar extends HTMLElement {
     this.draft = clone(this.applied);
     this.invalid.clear();
     this.say("", false);
+    if (this.historyCheck && this.historyInput) {
+      this.historyCheck.checked = this.asOf !== undefined;
+      this.historyInput.disabled = this.asOf === undefined;
+      this.historyInput.value = this.asOf ? toLocalInput(this.asOf) : "";
+    }
     this.editor.hidden = false;
     this.filterButton.setAttribute("aria-expanded", "true");
     this.setMode(this.mode, true);
@@ -400,33 +552,66 @@ export class YawmsFilterBar extends HTMLElement {
     this.closeEditor();
   }
 
-  private setMode(mode: Mode, force = false): void {
-    if (mode === this.mode && !force) return;
-    if (mode === "builder" && this.mode === "text" && !force) {
-      // Text → builder only if the text is valid.
+  /**
+   * Shows tab t. Builder and formula convert the draft into each other (the
+   * formula → builder only if it is valid); the history tab leaves the mode
+   * as it is, so coming back finds the draft as it was. force: show t anew
+   * (on opening the editor), from the applied filter.
+   */
+  private setMode(t: Tab, force = false): void {
+    if (t === this.tab && !force) return;
+    if (t === "builder" && this.mode === "text" && !force) {
       const tree = this.parseText();
       if (!tree) {
-        this.tabs.text.focus();
+        // Show the formula with its error.
+        if (this.tab === "text") this.tabs.text?.focus();
+        else this.setMode("text");
         return;
       }
       this.draft = tree;
     }
-    if (mode === "text") this.textArea.value = print(normalize(dropIncomplete(this.draft)), this.fields);
-    this.mode = mode;
-    this.tabs.builder.setAttribute("aria-selected", String(mode === "builder"));
-    this.tabs.text.setAttribute("aria-selected", String(mode === "text"));
-    this.tabs.builder.tabIndex = mode === "builder" ? 0 : -1;
-    this.tabs.text.tabIndex = mode === "text" ? 0 : -1;
-    this.builderPane.hidden = mode !== "builder";
-    this.textPane.hidden = mode !== "text";
+    if (t === "text" && (this.mode !== "text" || force)) {
+      this.textArea.value = print(normalize(dropIncomplete(this.draft)), this.fields);
+    }
+    if (t !== "history") this.mode = t;
+    this.tab = t;
+    for (const [name, b] of Object.entries(this.tabs) as [Tab, HTMLButtonElement][]) {
+      b.setAttribute("aria-selected", String(name === t));
+      b.tabIndex = name === t ? 0 : -1;
+    }
+    this.builderPane.hidden = t !== "builder";
+    this.textPane.hidden = t !== "text";
+    if (this.historyPane) this.historyPane.hidden = t !== "history";
     this.say("", false);
-    if (mode === "builder") {
+    if (t === "builder") {
       this.renderBuilder();
       if (force) this.focusNode([]);
-    } else {
+    } else if (t === "text") {
       this.checkText();
       this.textArea.focus();
+    } else {
+      (this.historyCheck?.checked ? this.historyInput : this.historyCheck)?.focus();
     }
+  }
+
+  /** Colours the formula's copy under the text area; error: the range a syntax error is about. */
+  private renderHighlight(error?: { start: number; end: number }): void {
+    const src = this.textArea.value;
+    const out: Node[] = [];
+    let at = 0;
+    for (const s of highlight(src, this.fields)) {
+      if (s.start > at) out.push(document.createTextNode(src.slice(at, s.start)));
+      const span = document.createElement("span");
+      span.className = `fb-hl-${s.kind}`;
+      if (error && s.start < error.end && s.end > error.start) span.classList.add("fb-hl-error");
+      span.textContent = src.slice(s.start, s.end);
+      out.push(span);
+      at = s.end;
+    }
+    // A last line break needs something after it to take up its line.
+    out.push(document.createTextNode(`${src.slice(at)} `));
+    this.textHighlight.replaceChildren(...out);
+    this.textHighlight.scrollTop = this.textArea.scrollTop;
   }
 
   private say(text: string, error: boolean): void {
@@ -439,11 +624,13 @@ export class YawmsFilterBar extends HTMLElement {
     try {
       const tree = parse(this.textArea.value, this.fields);
       this.textArea.removeAttribute("aria-invalid");
+      this.renderHighlight();
       return tree;
     } catch (err) {
       if (!(err instanceof ParseError)) throw err;
       this.textArea.setAttribute("aria-invalid", "true");
       this.say(`${err.message} (${err.start + 1})`, true);
+      this.renderHighlight(err);
       this.textArea.setSelectionRange(err.start, err.end);
       return undefined;
     }
@@ -454,10 +641,12 @@ export class YawmsFilterBar extends HTMLElement {
       parse(this.textArea.value, this.fields);
       this.textArea.removeAttribute("aria-invalid");
       this.say("", false);
+      this.renderHighlight();
     } catch (err) {
       if (!(err instanceof ParseError)) throw err;
       this.textArea.setAttribute("aria-invalid", "true");
       this.say(`${err.message} (${err.start + 1})`, true);
+      this.renderHighlight(err);
     }
   }
 
@@ -466,6 +655,7 @@ export class YawmsFilterBar extends HTMLElement {
     if (this.mode === "text") {
       const t = this.parseText();
       if (!t) {
+        this.setMode("text"); // from the history tab: show the error
         this.textArea.focus();
         return;
       }
@@ -473,6 +663,7 @@ export class YawmsFilterBar extends HTMLElement {
     } else {
       const problem = this.validateDraft();
       if (problem) {
+        this.setMode("builder");
         this.say(problem, true);
         this.renderBuilder();
         this.builderPane.querySelector<HTMLElement>(".fb-invalid select, .fb-invalid input")?.focus();
@@ -488,6 +679,14 @@ export class YawmsFilterBar extends HTMLElement {
       this.say(strings.tooDeep(this.limits.maxDepth), true);
       return;
     }
+    const asOf = this.draftAsOf();
+    if (asOf === "" || (asOf && Date.parse(asOf) > Date.now())) {
+      this.setMode("history");
+      this.say(asOf === "" ? strings.badAsOf : strings.futureAsOf, true);
+      this.historyInput?.focus();
+      return;
+    }
+    this.asOf = asOf;
     this.applied = tree;
     this.renderChips();
     this.closeEditor();
@@ -737,9 +936,14 @@ export class YawmsFilterBar extends HTMLElement {
     input.type = "text";
     input.autocomplete = "off";
     input.spellcheck = false;
-    input.value = v === null ? "" : String(v);
     const numeric = f.type === "number" || f.type === "int";
-    if (numeric) input.inputMode = "decimal";
+    // Numbers in the preferred unit and with the preferred decimal mark.
+    input.value = v === null ? "" : numeric ? numberInput(f, v) : String(v);
+    if (numeric) {
+      input.inputMode = "decimal";
+      const u = fieldUnit(f);
+      if (u) input.setAttribute("aria-label", `${label} (${u})`);
+    }
     const upper = f.type === "code" && op !== "like" && op !== "notLike";
     input.addEventListener("input", () => {
       if (upper) {
@@ -749,7 +953,7 @@ export class YawmsFilterBar extends HTMLElement {
       }
       const t = input.value;
       if (t.trim() === "") onChange(null);
-      else if (numeric && /^-?(\d+\.?\d*|\.\d+)$/.test(t.trim())) onChange(numberValue(t.trim()));
+      else if (numeric) onChange(parseNumberInput(f, t) ?? t);
       else onChange(t);
     });
     if (op === "like" || op === "notLike") input.placeholder = "*";
@@ -763,7 +967,7 @@ export class YawmsFilterBar extends HTMLElement {
       this.change(path, c, `${key(path)}:v0`);
     };
     b.addEventListener("click", () => {
-      const now = new Date();
+      const now = todayDate(); // in the preferred time zone
       const day = (d: Date) => isoDay(d);
       const add = (n: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + n);
       openMenu(
@@ -816,7 +1020,9 @@ export class YawmsFilterBar extends HTMLElement {
     list.className = "fb-suggest";
     list.id = `${this.uid}-${k.replace(/\W/g, "_")}-list`;
     list.setAttribute("role", "listbox");
-    list.hidden = true;
+    // A popover lives in the top layer, so the scrolling builder cannot
+    // clip it; it is placed under the picker (or above, near the bottom).
+    list.popover = "manual";
     input.setAttribute("aria-controls", list.id);
 
     let suggestions: ValueCount[] = [];
@@ -880,6 +1086,7 @@ export class YawmsFilterBar extends HTMLElement {
       });
       if (highlighted >= 0) input.setAttribute("aria-activedescendant", `${list.id}-${highlighted}`);
       else input.removeAttribute("aria-activedescendant");
+      if (isOpen()) place();
       return free;
     };
     const load = () => {
@@ -887,11 +1094,22 @@ export class YawmsFilterBar extends HTMLElement {
       abort = new AbortController();
       const signal = abort.signal;
       const filter = withoutField(normalize(dropIncomplete(this.applied)), f.name);
+      // Numbers are typed with the preferred separators, and maybe in another
+      // unit than stored: then the server's values are matched here.
+      const typed = input.value.trim();
+      let prefix = typed;
+      let local = "";
+      if (isNumeric(f)) {
+        const p = preferences();
+        const plain = typed.replace(/[\s\u00a0\u202f]/g, "").split(p.thousandsSeparator || "\u0000").join("");
+        if (fieldUnit(f) !== (f.unit ?? "")) [prefix, local] = ["", plain];
+        else prefix = plain.split(p.decimalSeparator).join(".");
+      }
       this.source
-        .values(f.name, filter.items.length > 0 ? filter : undefined, "", input.value.trim(), signal)
+        .values(f.name, filter.items.length > 0 ? filter : undefined, "", prefix, signal, this.draftAsOf() || this.asOf)
         .then((vals) => {
           if (signal.aborted) return;
-          suggestions = vals;
+          suggestions = local ? vals.filter((s) => numberInput(f, s.value).startsWith(local)) : vals;
           highlighted = -1;
           if (document.activeElement === input) open();
         })
@@ -899,13 +1117,36 @@ export class YawmsFilterBar extends HTMLElement {
           // No suggestions; typing still works.
         });
     };
+    const isOpen = () => list.matches(":popover-open");
+    const place = () => {
+      const r = box.getBoundingClientRect();
+      const h = list.offsetHeight;
+      const below = window.innerHeight - r.bottom;
+      const top = below >= h + 4 || below >= r.top ? r.bottom + 2 : r.top - h - 2;
+      list.style.left = `${Math.max(4, Math.min(r.left, window.innerWidth - list.offsetWidth - 4))}px`;
+      list.style.top = `${Math.max(4, top)}px`;
+      list.style.minWidth = `${Math.max(240, r.width)}px`;
+    };
+    // Follows the picker while anything scrolls or the window resizes.
+    const follow = () => {
+      if (!box.isConnected) close();
+      else if (isOpen()) place();
+    };
     const open = () => {
-      list.hidden = false;
+      if (!box.isConnected) return;
+      if (!isOpen()) {
+        list.showPopover();
+        window.addEventListener("scroll", follow, true);
+        window.addEventListener("resize", follow);
+      }
       input.setAttribute("aria-expanded", "true");
       renderList();
+      place();
     };
     const close = () => {
-      list.hidden = true;
+      if (isOpen()) list.hidePopover();
+      window.removeEventListener("scroll", follow, true);
+      window.removeEventListener("resize", follow);
       input.setAttribute("aria-expanded", "false");
       input.removeAttribute("aria-activedescendant");
     };
@@ -920,7 +1161,7 @@ export class YawmsFilterBar extends HTMLElement {
       switch (ev.key) {
         case "ArrowDown":
           ev.preventDefault();
-          if (list.hidden) open();
+          if (!isOpen()) open();
           highlighted = Math.min(free.length - 1, highlighted + 1);
           renderList();
           return;
@@ -938,7 +1179,7 @@ export class YawmsFilterBar extends HTMLElement {
           return;
         }
         case "Escape":
-          if (!list.hidden) {
+          if (isOpen()) {
             ev.preventDefault();
             close();
           }
@@ -962,7 +1203,7 @@ export class YawmsFilterBar extends HTMLElement {
     switch (f.type) {
       case "number":
       case "int":
-        return /^-?(\d+\.?\d*|\.\d+)$/.test(t) ? numberValue(t) : t;
+        return parseNumberInput(f, t) ?? t;
       case "code":
         return t.toUpperCase();
       default:

@@ -2,8 +2,8 @@
 // grid and the detail panel (src/grid/), on the session's list API
 // (GET /api/list/{id}/meta etc., server/internal/child/lists.go).
 //
-//   ┌ toolbar: New · Copy · Columns · Refresh ─────────────────────────┐
-//   │ filter bar: search · Filter · chips                              │
+//   ┌ toolbar: Refresh▾ · search · Filter · New · Delete · Copy · Columns ┐
+//   │ filter chips (if any), the filter editor (when open)             │
 //   │ ┌ grid ─────────────────────────────┐ ┃ ┌ detail panel ────────┐ │
 //   │ │                                   │ ┃ │ title   ↑ ↓ Edit  ✕  │ │
 //   └─┴───────────────────────────────────┴─┸─┴──────────────────────┴─┘
@@ -13,8 +13,17 @@
 // separator (mouse or ArrowLeft/ArrowRight). On narrow screens it covers
 // the grid.
 //
-// Filter, sort, grouping, columns and the open record are the view's state:
-// the tab keeps it (FunctionHost.saveState), so Back and Reload restore it.
+// Filter (with the history time), sort, grouping, columns, the open record
+// and the auto-refresh interval are the view's state: the tab keeps it
+// (FunctionHost.saveState), so Back and Reload restore it.
+//
+// Every load is reported in the status bar (rows, time); saves and deletes
+// as messages, green or red.
+//
+// Auto-refresh (the arrow of the Refresh button) reloads the list every 1,
+// 5 or 15 minutes while it is
+// visible; a refresh missed while the tab or the window was hidden runs when
+// it is shown again. A record being edited is never reloaded.
 
 import { api, errorCode } from "../core/api.ts";
 import "../grid/filterbar.ts";
@@ -22,9 +31,11 @@ import "../grid/grid.ts";
 import "../grid/record.ts";
 import type { YawmsFilterBar } from "../grid/filterbar.ts";
 import type { YawmsGrid } from "../grid/grid.ts";
-import { iconButton } from "../grid/popup.ts";
+import { formatCount, formatTime } from "../grid/format.ts";
+import { effectiveTimeZone, formatDecimal } from "../grid/prefs.ts";
+import { iconButton, openMenu } from "../grid/popup.ts";
 import type { YawmsRecord } from "../grid/record.ts";
-import { DataError, type DataSource, type FilterGroup, type ListMeta, type Row, type ViewState } from "../grid/types.ts";
+import { DataError, type DataSource, type FilterGroup, type HistoryResult, type ListMeta, type Row, type Use, type ViewState } from "../grid/types.ts";
 import { messageBar } from "./messagebar.ts";
 
 const strings = {
@@ -34,6 +45,28 @@ const strings = {
   copyHint: "Copy the selected rows (Ctrl+C), to paste into a spreadsheet",
   columns: "Columns",
   refresh: "Refresh",
+  refreshHint: "Load the list again",
+  refreshedAt: (t: string) => `Load the list again (last loaded ${t})`,
+  auto: "Auto-refresh",
+  autoOff: "Off",
+  autoEvery: (m: number) => (m === 1 ? "Every minute" : `Every ${m} minutes`),
+  autoBadge: (m: number) => `${m}m`,
+  autoHint: "Auto-refresh: off",
+  autoOn: (m: number) => `Auto-refresh: every ${m === 1 ? "minute" : `${m} minutes`}`,
+  loaded: (list: string, rows: string, s: string) => `${list}: ${rows} loaded in ${s} s.`,
+  loadedAsOf: (list: string, rows: string, s: string, t: string) => `${list} as of ${t}: ${rows} loaded in ${s} s.`,
+  rows: (n: number) => (n === 1 ? "1 row" : `${formatCount(n)} rows`),
+  problem: (name: string, message: string) => `${name}: ${message}`,
+  delete: "Delete",
+  deleteHint: "Delete the selected rows",
+  deleteConfirm: (n: number, list: string) => `Delete ${n} selected ${n === 1 ? "record" : "records"} of ${list}? This cannot be undone; the history keeps their last state.`,
+  deleted: (name: string) => `${name} deleted.`,
+  deletedN: (n: number) => `${n} deleted.`,
+  notDeleted: (name: string, why: string) => `${name} not deleted: ${why}`,
+  inUse: (uses: string) => `still used by ${uses}. Deactivate it instead.`,
+  changedMeanwhile: "changed by someone else meanwhile; refresh and check it.",
+  deleteFailed: "the server refused.",
+  asOfReadOnly: "The list shows a past state: nothing can be created, changed or deleted.",
   resizePanel: "Resize the detail panel",
   network: "Cannot reach the server. Check your connection and try again.",
   failed: "The list could not be loaded. Try again later.",
@@ -63,26 +96,31 @@ async function call<T>(method: "GET" | "POST", url: string, body?: unknown, sign
     if (signal?.aborted) throw err;
     throw new DataError("network");
   }
-  if (res.ok && res.body !== undefined) return res.body;
+  if (res.ok) return res.body; // undefined for 204 No Content
   const code = errorCode(res);
   if (res.status === 404 && code === "unknownList") return undefined;
   throw new DataError(code || (res.status === 401 ? "notLoggedIn" : "unavailable"), (res.body ?? {}) as Record<string, unknown>);
 }
 
-/** The DataSource of list id on the server, with the browser's time zone for days. */
+/** The DataSource of list id on the server, with the preferred time zone for days. */
 function remoteSource(id: string): DataSource {
   const base = `/api/list/${encodeURIComponent(id)}`;
-  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const timeZone = effectiveTimeZone();
   const need = <T>(v: T | undefined): T => {
     if (v === undefined) throw new DataError("unknownList");
     return v;
   };
   return {
     query: async (q, signal) => need(await call("POST", `${base}/query`, { ...q, timeZone }, signal)),
-    values: async (field, filter, search, prefix, signal) =>
-      need(await call<{ values: [] }>("POST", `${base}/values`, { field, filter, search, prefix, timeZone }, signal)).values,
-    row: async (rowId) => need(await call<{ row: Row }>("GET", `${base}/row/${encodeURIComponent(rowId)}`)).row,
+    values: async (field, filter, search, prefix, signal, asOf) =>
+      need(await call<{ values: [] }>("POST", `${base}/values`, { field, filter, search, prefix, timeZone, ...(asOf ? { asOf } : {}) }, signal)).values,
+    row: async (rowId, asOf) =>
+      need(await call<{ row: Row }>("GET", `${base}/row/${encodeURIComponent(rowId)}${asOf ? `?asOf=${encodeURIComponent(asOf)}` : ""}`)).row,
     save: async (req) => need(await call<{ row: Row }>("POST", `${base}/save`, req)).row,
+    delete: async (id, version) => {
+      await call("POST", `${base}/delete`, { id, version });
+    },
+    history: async (rowId) => need(await call<HistoryResult>("GET", `${base}/history/${encodeURIComponent(rowId)}`)),
   };
 }
 
@@ -124,22 +162,46 @@ export function renderList(content: HTMLElement, meta: ListMeta, host: ListHost)
   toolbar.className = "lv-toolbar";
   toolbar.setAttribute("role", "toolbar");
   toolbar.setAttribute("aria-label", meta.title);
-  const copy = iconButton("content_copy", strings.copyHint, "g-button", strings.copy);
-  copy.disabled = true;
-  const columns = iconButton("view_column", strings.columns, "g-button", strings.columns);
-  const refresh = iconButton("refresh", strings.refresh, "g-icon-button");
+  // Refresh, with its arrow for auto-refresh: a split button.
+  const refreshGroup = document.createElement("div");
+  refreshGroup.className = "lv-refresh-group";
+  refreshGroup.setAttribute("role", "group");
+  refreshGroup.setAttribute("aria-label", strings.refresh);
+  const refresh = iconButton("refresh", strings.refreshHint, "primary lv-refresh", strings.refresh);
+  const auto = iconButton("arrow_drop_down", strings.autoHint, "primary lv-auto");
+  auto.setAttribute("aria-haspopup", "menu");
+  const autoBadge = document.createElement("span");
+  autoBadge.className = "lv-auto-badge";
+  autoBadge.hidden = true;
+  auto.prepend(autoBadge);
+  refreshGroup.append(refresh, auto);
+  toolbar.append(refreshGroup);
+  // The filter bar's search and Filter button come here, before New.
+  const filterSlot = document.createElement("div");
+  filterSlot.className = "lv-filter";
+  toolbar.append(filterSlot);
+  let add: HTMLButtonElement | undefined;
   if (meta.canWrite) {
-    const add = iconButton("add", strings.newHint, "primary lv-new", strings.newRecord);
+    add = iconButton("add", strings.newHint, "g-button lv-new", strings.newRecord);
     add.addEventListener("click", () => {
-      if (!record.confirmDiscard()) return;
+      if (state.asOf || !record.confirmDiscard()) return;
       openPanel();
       record.create();
     });
     toolbar.append(add);
   }
+  let del: HTMLButtonElement | undefined;
+  if (meta.canDelete) {
+    del = iconButton("delete", strings.deleteHint, "g-button lv-delete", strings.delete);
+    del.disabled = true;
+    toolbar.append(del);
+  }
+  const copy = iconButton("content_copy", strings.copyHint, "g-button", strings.copy);
+  copy.disabled = true;
+  const columns = iconButton("view_column", strings.columns, "g-button", strings.columns);
   const spacer = document.createElement("span");
   spacer.className = "lv-spacer";
-  toolbar.append(copy, spacer, columns, refresh);
+  toolbar.append(copy, spacer, columns);
 
   // Filter bar, grid, panel
   const filterbar = document.createElement("yawms-filterbar") as YawmsFilterBar;
@@ -158,14 +220,19 @@ export function renderList(content: HTMLElement, meta: ListMeta, host: ListHost)
   content.replaceChildren(root);
 
   const searchTitles = meta.search.map((n) => meta.fields.find((f) => f.name === n)?.title ?? n);
+  const onFilterBarReady = () => filterSlot.append(filterbar.controls);
   filterbar.configure({
     fields: meta.fields,
     source,
     limits: meta.limits,
     searchFields: searchTitles,
+    history: meta.canHistory,
     ...(state.filter ? { filter: state.filter } : {}),
     ...(state.search ? { search: state.search } : {}),
+    ...(state.asOf && meta.canHistory ? { asOf: state.asOf } : {}),
   });
+  if (!meta.canHistory) delete state.asOf;
+  onFilterBarReady();
   grid.configure({
     fields: meta.fields,
     source,
@@ -181,7 +248,10 @@ export function renderList(content: HTMLElement, meta: ListMeta, host: ListHost)
     labelField: meta.label,
     listTitle: meta.title,
     canWrite: meta.canWrite,
+    canDelete: meta.canDelete,
+    canHistory: meta.canHistory,
   });
+  record.setAsOf(state.asOf);
 
   // Panel open/close and width
   const setPanelWidth = (w: number) => {
@@ -208,6 +278,15 @@ export function renderList(content: HTMLElement, meta: ListMeta, host: ListHost)
   };
   record.hidden = true;
   split.hidden = true;
+  /** Selection and history time decide what the toolbar offers. */
+  let selected = 0;
+  const updateToolbar = () => {
+    copy.disabled = selected === 0;
+    if (del) del.disabled = selected === 0 || state.asOf !== undefined;
+    if (add) add.disabled = state.asOf !== undefined;
+    const why = state.asOf ? strings.asOfReadOnly : "";
+    for (const b of [add, del]) if (b) b.title = why || (b === add ? strings.newHint : strings.deleteHint);
+  };
   const showRow = (row: Row, focus: boolean) => {
     openPanel();
     record.show(row);
@@ -241,11 +320,23 @@ export function renderList(content: HTMLElement, meta: ListMeta, host: ListHost)
 
   // Wiring
   filterbar.addEventListener("change", () => {
-    const { filter, search } = filterbar.value;
+    const { filter, search, asOf } = filterbar.value;
+    const asOfChanged = asOf !== state.asOf;
     state.filter = filter;
     state.search = search;
+    if (asOf) state.asOf = asOf;
+    else delete state.asOf;
     save();
-    grid.setQuery(queryOf(filter, search));
+    grid.setQuery(queryOf(filter, search, asOf));
+    if (asOfChanged) {
+      if (record.dirty && !record.confirmDiscard()) {
+        // Keep the edit; the panel stays on the current state.
+      } else {
+        record.setAsOf(asOf);
+        reopenRecord();
+      }
+      updateToolbar();
+    }
   });
   grid.addEventListener("statechange", () => {
     Object.assign(state, grid.viewState);
@@ -268,8 +359,8 @@ export function renderList(content: HTMLElement, meta: ListMeta, host: ListHost)
     showRow(row, false);
   });
   grid.addEventListener("selectionchange", (ev) => {
-    const { count } = (ev as CustomEvent<{ count: number }>).detail;
-    copy.disabled = count === 0;
+    selected = (ev as CustomEvent<{ count: number }>).detail.count;
+    updateToolbar();
   });
   grid.addEventListener("dataerror", (ev) => {
     const { error } = (ev as CustomEvent<{ error: unknown }>).detail;
@@ -281,8 +372,20 @@ export function renderList(content: HTMLElement, meta: ListMeta, host: ListHost)
     reportListError(error);
   });
   grid.addEventListener("notice", (ev) => messageBar.info((ev as CustomEvent<{ message: string }>).detail.message));
+  grid.addEventListener("loaded", (ev) => {
+    const { count, ms } = (ev as CustomEvent<{ count: number | undefined; ms: number }>).detail;
+    if (count === undefined) return;
+    const s = formatDecimal(ms / 1000, 2, 2);
+    messageBar.status(
+      state.asOf ? strings.loadedAsOf(meta.title, strings.rows(count), s, formatTime(state.asOf)) : strings.loaded(meta.title, strings.rows(count), s),
+      state.asOf ? "history" : "check",
+    );
+  });
 
   record.addEventListener("close", closePanel);
+  record.addEventListener("problem", (ev) => {
+    messageBar.error(strings.problem(record.heading, (ev as CustomEvent<{ message: string }>).detail.message));
+  });
   record.addEventListener("reloaded", (ev) => grid.updateRow((ev as CustomEvent<{ row: Row }>).detail.row));
   record.addEventListener("navigate", (ev) => {
     const { dir } = (ev as CustomEvent<{ dir: 1 | -1 }>).detail;
@@ -301,32 +404,144 @@ export function renderList(content: HTMLElement, meta: ListMeta, host: ListHost)
     grid.setActive(row.id);
   });
 
+  record.addEventListener("deleted", (ev) => {
+    const { row } = (ev as CustomEvent<{ row: Row }>).detail;
+    messageBar.ok(strings.deleted(label(row)));
+    grid.clearSelection();
+    closePanel();
+    grid.reload(true);
+  });
+
+  // Delete the selected rows, one after the other; report what failed.
+  del?.addEventListener("click", async () => {
+    const rows = grid.selectedRows;
+    if (rows.length === 0 || state.asOf) return;
+    if (!window.confirm(strings.deleteConfirm(rows.length, meta.title))) return;
+    del.disabled = true;
+    let done = 0;
+    const failed: string[] = [];
+    for (const row of rows) {
+      try {
+        await source.delete(row.id, row.version ?? 0);
+        done++;
+        if (record.recordId === row.id) closePanel();
+      } catch (err) {
+        if (err instanceof DataError && sessionCodes.has(err.code)) {
+          reportListError(err);
+          return;
+        }
+        failed.push(strings.notDeleted(label(row), deleteProblem(err)));
+      }
+    }
+    grid.clearSelection();
+    grid.reload(true);
+    if (failed.length === 0) messageBar.ok(rows.length === 1 ? strings.deleted(label(rows[0]!)) : strings.deletedN(done));
+    else messageBar.error([...(done > 0 ? [strings.deletedN(done)] : []), ...failed].join(" "));
+  });
+
   copy.addEventListener("click", () => {
     grid.copySelection().catch(() => messageBar.error(strings.copyFailed));
   });
   columns.addEventListener("click", () => grid.openColumnChooser(columns));
-  refresh.addEventListener("click", () => {
+
+  // Refresh, by hand and automatically
+  const doRefresh = () => {
     grid.reload(true);
     if (!record.hidden && record.recordId && !record.dirty) void record.reload();
+    refresh.title = strings.refreshedAt(formatTime(new Date().toISOString()));
+  };
+  refresh.addEventListener("click", doRefresh);
+
+  let timer = 0;
+  let missed = false;
+  const visible = () => root.isConnected && !document.hidden && root.offsetParent !== null;
+  const tick = () => {
+    if (!root.isConnected) {
+      setAuto(undefined, false);
+      return;
+    }
+    if (visible()) doRefresh();
+    else missed = true;
+  };
+  const catchUp = () => {
+    if (missed && state.autoRefresh && visible()) {
+      missed = false;
+      doRefresh();
+    }
+  };
+  // Shown again: the tab became active (size from 0) or the window visible.
+  new ResizeObserver(catchUp).observe(root);
+  const onVisibility = () => {
+    if (!root.isConnected) document.removeEventListener("visibilitychange", onVisibility);
+    else catchUp();
+  };
+  document.addEventListener("visibilitychange", onVisibility);
+
+  const autoChoices = [1, 5, 15];
+  function setAuto(minutes: number | undefined, persist = true): void {
+    clearInterval(timer);
+    timer = 0;
+    missed = false;
+    if (minutes && autoChoices.includes(minutes)) {
+      state.autoRefresh = minutes;
+      timer = window.setInterval(tick, minutes * 60_000);
+    } else {
+      delete state.autoRefresh;
+    }
+    if (persist) save();
+    const on = state.autoRefresh !== undefined;
+    auto.classList.toggle("lv-auto-on", on);
+    autoBadge.hidden = !on;
+    autoBadge.textContent = on ? strings.autoBadge(state.autoRefresh!) : "";
+    auto.title = on ? strings.autoOn(state.autoRefresh!) : strings.autoHint;
+    auto.setAttribute("aria-label", auto.title);
+  }
+  auto.addEventListener("click", () => {
+    openMenu(
+      auto,
+      [
+        { label: strings.autoOff, checked: state.autoRefresh === undefined, run: () => setAuto(undefined) },
+        ...autoChoices.map((m) => ({ label: strings.autoEvery(m), checked: state.autoRefresh === m, run: () => setAuto(m) })),
+      ],
+      strings.auto,
+    );
   });
 
-  // Start
-  grid.setQuery(queryOf(filterbar.value.filter, filterbar.value.search));
-  if (state.open) {
+  // The record in the panel again, as it is or as of the history time.
+  function reopenRecord(): void {
     const id = state.open;
-    source.row(id).then(
-      (row) => showRow(row, false),
+    if (!id) return;
+    source.row(id, state.asOf).then(
+      (row) => {
+        if (state.open === id) showRow(row, false);
+      },
       (err: unknown) => {
-        delete state.open;
-        save();
-        if (!(err instanceof DataError && err.code === "notFound")) reportListError(err);
+        if (state.open !== id) return;
+        if (err instanceof DataError && err.code === "notFound") closePanel();
+        else reportListError(err);
       },
     );
   }
 
+  // Start
+  grid.setQuery(queryOf(filterbar.value.filter, filterbar.value.search, state.asOf));
+  setAuto(state.autoRefresh, false);
+  updateToolbar();
+  reopenRecord();
+
   return { focus: () => grid.focusGrid() };
 }
 
-function queryOf(filter: FilterGroup, search: string): { filter?: FilterGroup; search?: string } {
-  return { ...(filter.items.length > 0 ? { filter } : {}), ...(search ? { search } : {}) };
+function queryOf(filter: FilterGroup, search: string, asOf: string | undefined): { filter?: FilterGroup; search?: string; asOf?: string } {
+  return { ...(filter.items.length > 0 ? { filter } : {}), ...(search ? { search } : {}), ...(asOf ? { asOf } : {}) };
+}
+
+/** Why a delete failed, for the message bar. */
+function deleteProblem(err: unknown): string {
+  if (err instanceof DataError) {
+    if (err.code === "inUse") return strings.inUse(((err.details.uses ?? []) as Use[]).map((u) => `${u.title} (${u.count})`).join(", "));
+    if (err.code === "versionConflict") return strings.changedMeanwhile;
+    if (err.code === "network") return strings.network;
+  }
+  return strings.deleteFailed;
 }

@@ -11,11 +11,17 @@
 // The history button lists the messages of this page, newest first (at most
 // historyLimit). They are not kept across reloads.
 //
+// status is quieter: a neutral line such as "6 rows loaded" that is not
+// kept in the history and not announced, and that never replaces an error,
+// a message with an action, or a message younger than a few seconds.
+//
 // Usage: messageBar.ok("Saved."), messageBar.error("…"),
-//        messageBar.info("…", { label: "Cancel", run: () => … }).
+//        messageBar.info("…", { label: "Cancel", run: () => … }),
+//        messageBar.status("6 rows loaded.").
 // initMessageBar() wires up the history; call it once per page.
 
 import { byId } from "../core/dom.ts";
+import { formatClock } from "../grid/prefs.ts";
 
 export type MessageKind = "ok" | "error" | "info";
 
@@ -46,12 +52,15 @@ const icons: Record<MessageKind | "none", string> = {
 
 const historyLimit = 50;
 const fadeAfterMs = 6000;
-const timeFormat = new Intl.DateTimeFormat(undefined, { timeStyle: "medium" });
+/** Message times: the clock in the preferred time zone, always with seconds. */
+const timeFormat = { format: (t: Date) => formatClock(t, true) };
 
 let els: ReturnType<typeof elements> | undefined;
 const history: Entry[] = [];
 let action: MessageAction | undefined;
 let fadeTimer = 0;
+/** When the last message (not status) was shown (performance.now()). */
+let shownAt = -Infinity;
 
 function elements() {
   return {
@@ -149,8 +158,22 @@ function show(kind: MessageKind, text: string, act?: MessageAction): void {
   region.textContent = "";
   requestAnimationFrame(() => (region.textContent = text));
 
+  shownAt = performance.now();
   clearTimeout(fadeTimer);
   if (kind !== "error") fadeTimer = window.setTimeout(() => e.bar.removeAttribute("data-fresh"), fadeAfterMs);
+}
+
+function showStatus(text: string, iconName: string): void {
+  const e = get();
+  if (e.bar.dataset.kind === "error" || action || performance.now() - shownAt < fadeAfterMs) return;
+  const at = new Date();
+  e.bar.dataset.kind = "none";
+  e.bar.removeAttribute("data-fresh");
+  e.icon.textContent = iconName;
+  e.text.textContent = text;
+  e.text.title = text;
+  e.time.dateTime = at.toISOString();
+  e.time.textContent = timeFormat.format(at);
 }
 
 function setAction(act: MessageAction | undefined): void {
@@ -203,6 +226,8 @@ export const messageBar = {
   ok: (text: string): void => show("ok", text),
   error: (text: string): void => show("error", text),
   info: (text: string, act?: MessageAction): void => show("info", text, act),
+  /** A neutral status line, not kept in the history (see above); icon is a Material icon name. */
+  status: (text: string, icon = "check"): void => showStatus(text, icon),
   /** Removes the action of the latest message, once it no longer applies. */
   clearAction: (): void => setAction(undefined),
 };

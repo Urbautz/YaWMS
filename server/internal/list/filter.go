@@ -85,6 +85,7 @@ const (
 	ReasonGroup        = "invalidGroup"
 	ReasonSort         = "invalidSort"
 	ReasonSearch       = "invalidSearch"
+	ReasonAsOf         = "invalidAsOf"
 )
 
 // compiler turns a filter into a MongoDB query document.

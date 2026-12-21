@@ -1,12 +1,13 @@
 {
   "name": "base.user",
-  "version": 5,
+  "version": 6,
   "changelog": [
     "v1: initial",
     "v2: optional mustChangePassword (set for the bootstrapped admin user)",
     "v3: JSON schema file; history enabled, passwordHash excluded from history",
     "v4: required warehouses and companies the user may work in/for; [\"*\"] = all",
-    "v5: optional lastSelection: the warehouse, role and device chosen at the last login, preselected at the next"
+    "v5: optional lastSelection: the warehouse, role and device chosen at the last login, preselected at the next",
+    "v6: optional preferences: how numbers, amounts, dates, times, weights and lengths are shown to the user"
   ],
   "history": true,
   "historyExclude": ["passwordHash"],
@@ -59,6 +60,27 @@
           "role": { "bsonType": "string", "description": "Role code (base.role)", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
           "device": { "bsonType": "string", "description": "Device code (base.device); omitted if no device was chosen", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
           "at": { "bsonType": "date", "description": "When it was chosen" }
+        }
+      },
+      "preferences": {
+        "bsonType": "object",
+        "description": "How values are shown to the user (the settings in the main menu); missing until first saved, then the browser's conventions apply",
+        "required": ["decimalSeparator", "thousandsSeparator", "currencyPosition", "currencySpace", "currencyDecimals", "currencyNegative",
+          "dateFormat", "timeFormat", "showSeconds", "timeZone", "weightUnit", "lengthUnit"],
+        "additionalProperties": false,
+        "properties": {
+          "decimalSeparator": { "enum": [".", ","], "description": "Decimal mark" },
+          "thousandsSeparator": { "enum": ["", " ", "'", ".", ","], "description": "Digit group separator; \"\" = none; never the decimal mark (checked in Go)" },
+          "currencyPosition": { "enum": ["before", "after"], "description": "Currency symbol before or after the amount" },
+          "currencySpace": { "bsonType": "bool", "description": "A space between amount and currency symbol" },
+          "currencyDecimals": { "enum": ["currency", "all"], "description": "currency: the currency's minor units (2 for EUR); all: every stored decimal" },
+          "currencyNegative": { "enum": ["leading", "trailing", "parentheses"], "description": "Negative amounts: -1.12 €, 1.12 €-, (1.12 €)" },
+          "dateFormat": { "enum": ["YYYY-MM-DD", "DD.MM.YYYY", "DD/MM/YYYY", "MM/DD/YYYY", "DD-MM-YYYY", "YYYY/MM/DD"], "description": "Order and separators of day, month and year" },
+          "timeFormat": { "enum": ["24h", "12h"], "description": "24-hour clock or 12-hour clock with AM/PM" },
+          "showSeconds": { "bsonType": "bool", "description": "Times show seconds" },
+          "timeZone": { "bsonType": "string", "description": "IANA time zone for dates and times, e.g. Europe/Berlin (existence checked in Go); \"\" = the browser's", "pattern": "^([A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9_+-]+)*)?$", "maxLength": 64 },
+          "weightUnit": { "enum": ["mg", "g", "kg", "lb"], "description": "Unit weights are shown and entered in" },
+          "lengthUnit": { "enum": ["mm", "cm", "m", "in", "yd"], "description": "Unit lengths are shown and entered in" }
         }
       },
       "active": { "bsonType": "bool", "description": "Inactive users cannot log in" },

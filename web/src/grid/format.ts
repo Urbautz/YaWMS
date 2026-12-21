@@ -1,7 +1,21 @@
-// Formatting of values for display and for copying, with the Intl API in
-// the browser's locale.
+// Formatting of values for display and for copying, and parsing of typed
+// values, by the user's preferences (prefs.ts): separators, date and time
+// format, time zone, and weights and lengths in the preferred units.
 
 import type { FieldDef, Scalar } from "./types.ts";
+import {
+  decimalInput,
+  displayUnit,
+  formatDate,
+  formatDateTime,
+  formatDecimal,
+  formatMeasure,
+  fromZonedInput,
+  measureInput,
+  parseMeasure,
+  todayISO,
+  toZonedInput,
+} from "./prefs.ts";
 
 export const strings = {
   yes: "Yes",
@@ -9,29 +23,47 @@ export const strings = {
   empty: "(empty)",
 } as const;
 
-const numberFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 6 });
-const intFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
-const dateTimeFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "short", timeStyle: "short" });
-const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
-
-/** A number as text in the locale, with unit; decimals that come as strings are shown rounded to 6 places. */
+/** A number as text with the preferred separators, and with unit (converted to the preferred one) if given. */
 export function formatNumber(v: unknown, unit = ""): string {
   if (v === null || v === undefined || v === "") return "";
-  const n = typeof v === "number" ? v : Number(v);
-  if (!Number.isFinite(n)) return String(v);
-  const s = numberFormat.format(n);
-  return unit ? `${s} ${unit}` : s;
+  const s = formatMeasure(v, unit);
+  const u = displayUnit(unit);
+  return u ? `${s} ${u}` : s;
 }
 
 export function formatCount(n: number): string {
-  return intFormat.format(n);
+  return formatDecimal(n, 0);
 }
 
-/** A day "YYYY-MM-DD" as a local date (no time zone shift). */
+/** A point in time (RFC 3339) as date and time in the preferred time zone and format. */
+export function formatTime(iso: string): string {
+  return formatDateTime(iso);
+}
+
+/** A point in time (RFC 3339) as the value of an <input type="datetime-local">, in the preferred time zone. */
+export function toLocalInput(iso: string): string {
+  return toZonedInput(iso);
+}
+
+/** The value of an <input type="datetime-local"> (preferred time zone) as RFC 3339 in UTC; "" if invalid. */
+export function fromLocalInput(value: string): string {
+  return fromZonedInput(value);
+}
+
+/** A day "YYYY-MM-DD" in the preferred format (no time zone shift). */
 export function formatDay(day: string): string {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
-  if (!m) return day;
-  return dateFormat.format(new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  return formatDate(day);
+}
+
+/** The unit a field's values are shown and entered in ("" if none). */
+export function fieldUnit(f: FieldDef): string {
+  return displayUnit(f.unit);
+}
+
+/** A field's title with its (preferred) unit: "Max. load (lb)". */
+export function fieldTitle(f: FieldDef): string {
+  const u = fieldUnit(f);
+  return u ? `${f.title} (${u})` : f.title;
 }
 
 /** A value of field f as text, for cells, tooltips and the clipboard. */
@@ -46,8 +78,7 @@ export function formatValue(f: FieldDef, v: unknown): string {
     case "datetime": {
       if (typeof v !== "string") return String(v);
       if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return formatDay(v);
-      const d = new Date(v);
-      return Number.isNaN(d.getTime()) ? v : dateTimeFormat.format(d);
+      return formatDateTime(v);
     }
     default:
       return String(v);
@@ -60,11 +91,45 @@ export function formatKey(f: FieldDef, v: Scalar): string {
   return formatValue(f, v);
 }
 
-/** Today in the browser's time zone, "YYYY-MM-DD". */
-export function today(): string {
-  return isoDay(new Date());
+/** A number of field f in its preferred unit, without the unit (for the clipboard, under a "Title (unit)" header). */
+export function numberText(f: FieldDef, v: unknown): string {
+  if (v === null || v === undefined || v === "") return "";
+  return formatMeasure(v, f.unit);
 }
 
+/** A number of field f as the text of an input: preferred unit and decimal mark, no grouping. */
+export function numberInput(f: FieldDef, v: unknown): string {
+  if (v === null || v === undefined || v === "") return "";
+  return f.unit ? measureInput(v, f.unit) : decimalInput(v);
+}
+
+/**
+ * Text typed into a number input of field f as the value to send: a JS
+ * number where that is exact, else the decimal string (the server reads
+ * decimals); undefined if it is no number.
+ */
+export function parseNumberInput(f: FieldDef, text: string): number | string | undefined {
+  const s = parseMeasure(text, f.unit);
+  if (s === undefined) return undefined;
+  const n = Number(s);
+  return Number.isFinite(n) && String(n) === s ? n : s;
+}
+
+/** Today in the preferred time zone, "YYYY-MM-DD". */
+export function today(): string {
+  return todayISO();
+}
+
+/**
+ * Today (in the preferred time zone) as a local Date at midnight, for
+ * calendar arithmetic: new Date(y, m, d + n) and isoDay give other days.
+ */
+export function todayDate(): Date {
+  const [y, m, d] = todayISO().split("-").map(Number) as [number, number, number];
+  return new Date(y, m - 1, d);
+}
+
+/** The calendar day of a local Date, "YYYY-MM-DD". */
 export function isoDay(d: Date): string {
   const p = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;

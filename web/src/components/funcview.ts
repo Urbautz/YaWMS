@@ -1,22 +1,25 @@
 // A tab with a function of the main menu (<template id="tab-function"> in
-// home.html). No function is built yet: the tab shows which one it is. When
-// the role changes and the new role may not read it, the tab says so.
+// home.html). A menu point with an object list on the server shows it
+// (listview.ts); the others are not built yet, and the tab says so. When
+// the role changes and the new role may not read it, the tab says so too.
 
 import { findItem, type Menu } from "../core/menu.ts";
 import { query } from "../core/dom.ts";
+import type { ViewState } from "../grid/types.ts";
+import { loadListMeta, renderList, reportListError } from "./listview.ts";
 import { loadMenu } from "./menuload.ts";
 import type { View } from "./newtab.ts";
 import { text } from "./newtab.ts";
 
 /** All user-visible strings of the view, ready for the i18n catalog. */
 const strings = {
-  loading: "Loading",
   notBuilt: "This function is not built yet. It will open here, in this tab.",
   noAccess: "No access",
   noAccessText: (role: string) =>
     `Your role ${role} has no access to this function. Choose another role in the menu bar, or ask an administrator for access.`,
   failed: "Not available",
   failedText: "The menu could not be loaded.",
+  failedList: "The list could not be loaded.",
   retry: "Try again",
 } as const;
 
@@ -26,6 +29,10 @@ export interface FunctionHost {
   setTitle(title: string, icon: string): void;
   /** Goes back in this tab, at the latest to the menu. */
   back(): void;
+  /** What the view remembered in this tab (restored on Back and Reload). */
+  state: unknown;
+  /** Remembers the view's state in this tab. */
+  saveState(state: unknown): void;
 }
 
 /** Fills panel with the function itemId from template. */
@@ -33,24 +40,40 @@ export function renderFunction(panel: HTMLElement, template: HTMLTemplateElement
   panel.append(template.content.cloneNode(true));
   const crumbArea = query(panel, ".fn-area", HTMLLIElement);
   const crumbItem = query(panel, ".fn-current", HTMLLIElement);
+  const header = query(panel, ".fn-head", HTMLElement);
   const headIcon = query(panel, ".fn-icon", HTMLElement);
   const title = query(panel, ".fn-title", HTMLHeadingElement);
   const description = query(panel, ".fn-description", HTMLParagraphElement);
   const content = query(panel, ".fn-content", HTMLElement);
-  query(panel, ".fn-back", HTMLButtonElement).addEventListener("click", () => host.back());
+  const backButton = query(panel, ".fn-back", HTMLButtonElement);
+  backButton.addEventListener("click", () => host.back());
   let loads = 0;
+  let list: { focus(): void } | undefined;
 
+  // The header only carries a message (no access, a load failure): for the
+  // function itself the breadcrumb already names it.
   const head = (iconName: string, heading: string, desc: string): void => {
+    header.hidden = false;
     headIcon.textContent = iconName;
     title.textContent = heading;
     description.textContent = desc;
     description.hidden = desc === "";
   };
+  const noHead = (): void => {
+    header.hidden = true;
+  };
+  const focusTarget = (): HTMLElement => {
+    if (!header.hidden) return title;
+    return crumbItem.hidden ? backButton : crumbItem;
+  };
 
   const show = (menu: Menu): void => {
+    list = undefined;
     const found = findItem(menu, itemId);
     panel.classList.toggle("fn-denied", !found);
     if (!found) {
+      panel.classList.remove("fn-list");
+      panel.querySelector(".fn")?.classList.remove("fn-list");
       crumbArea.hidden = crumbItem.hidden = true;
       head("lock", strings.noAccess, strings.noAccessText(menu.role));
       content.replaceChildren();
@@ -60,9 +83,39 @@ export function renderFunction(panel: HTMLElement, template: HTMLTemplateElement
     crumbArea.textContent = area.title;
     crumbItem.textContent = item.title;
     crumbArea.hidden = crumbItem.hidden = false;
-    head(item.icon, item.title, "");
+    noHead();
     host.setTitle(item.title, item.icon);
-    content.replaceChildren(text("message info", strings.notBuilt, "p"));
+    const n = loads;
+    loadListMeta(item.id).then(
+      (meta) => {
+        if (n !== loads) return;
+        const isList = meta !== undefined;
+        panel.classList.toggle("fn-list", isList);
+        panel.querySelector(".fn")?.classList.toggle("fn-list", isList);
+        if (!meta) {
+          content.replaceChildren(text("message info", strings.notBuilt, "p"));
+          return;
+        }
+        list = renderList(content, meta, {
+          state: host.state as ViewState | undefined,
+          saveState: (st) => {
+            host.state = st;
+            host.saveState(st);
+          },
+        });
+      },
+      (err: unknown) => {
+        if (n !== loads) return;
+        reportListError(err);
+        head("cloud_off", strings.failed, strings.failedList);
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "link-button";
+        b.textContent = strings.retry;
+        b.addEventListener("click", load);
+        content.replaceChildren(b);
+      },
+    );
   };
 
   function load(): void {
@@ -82,7 +135,7 @@ export function renderFunction(panel: HTMLElement, template: HTMLTemplateElement
     );
   }
 
-  head("hourglass_empty", strings.loading, "");
+  noHead();
   load();
-  return { refresh: load, focus: () => title.focus() };
+  return { refresh: load, focus: () => (list ? list.focus() : focusTarget().focus()) };
 }

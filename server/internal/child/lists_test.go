@@ -35,13 +35,40 @@ func (f *fakeBackend) ListValues(_ context.Context, l *list.List, q list.ValuesQ
 	return []list.Value{{Value: "WEB", Count: 1}}, f.fail
 }
 
-func (f *fakeBackend) ListRow(_ context.Context, _ *list.List, id string) (list.Row, error) {
+func (f *fakeBackend) ListRow(_ context.Context, _ *list.List, id, asOf string) (list.Row, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if id != "r1" {
 		return nil, store.ErrNotFound
 	}
+	if asOf != "" {
+		return list.Row{"id": "r1", "code": "WEB", "version": 1, "asOf": asOf}, f.fail
+	}
 	return list.Row{"id": "r1", "code": "WEB", "version": 1}, f.fail
+}
+
+// ListDelete: r1 at version 1 is deleted; r2 is still in use.
+func (f *fakeBackend) ListDelete(_ context.Context, _ *list.List, req list.DeleteRequest, actor string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	switch {
+	case req.ID == "r2":
+		return &list.InUseError{Uses: []list.Use{{Title: "Devices", Count: 3}}}
+	case req.ID != "r1":
+		return store.ErrNotFound
+	case req.Version != 1:
+		return store.ErrVersionConflict
+	}
+	f.listDeletes = append(f.listDeletes, req)
+	f.actor = actor
+	return f.fail
+}
+
+func (f *fakeBackend) ListHistory(_ context.Context, _ *list.List, id string) (list.HistoryResult, error) {
+	if id != "r1" {
+		return list.HistoryResult{}, store.ErrNotFound
+	}
+	return list.HistoryResult{Entries: []list.HistoryEntry{{Version: 1, Op: "create", ChangedBy: "system:dad", Row: list.Row{"id": "r1"}}}}, nil
 }
 
 func (f *fakeBackend) ListSave(_ context.Context, l *list.List, req list.SaveRequest, actor string) (list.Row, error) {
@@ -88,6 +115,23 @@ func TestListAPI(t *testing.T) {
 	c.expect("GET", base+"/row/r1", "", http.StatusOK, `"row":{`)
 	c.expect("GET", base+"/row/r2", "", http.StatusNotFound, `"notFound"`)
 	c.expect("POST", base+"/save", `{"values":{"code":"X","name":"X"}}`, http.StatusForbidden, `"forbidden"`)
+	c.expect("POST", base+"/delete", `{"id":"r1","version":1}`, http.StatusForbidden, `"forbidden"`)
+	c.expect("GET", base+"/history/r1", "", http.StatusForbidden, `"forbidden"`)
+	c.expect("GET", base+"/row/r1?asOf=2026-01-01T00:00:00Z", "", http.StatusForbidden, `"forbidden"`)
+	c.expect("POST", base+"/query", `{"asOf":"2026-01-01T00:00:00Z"}`, http.StatusForbidden, `"forbidden"`)
+	c.expect("POST", base+"/values", `{"field":"code","asOf":"2026-01-01T00:00:00Z"}`, http.StatusForbidden, `"forbidden"`)
+
+	// History only: history and past states, still no delete.
+	f.mu.Lock()
+	f.roles["PICK"] = []string{"base.devicetype:history"}
+	f.mu.Unlock()
+	c.expect("GET", base+"/meta", "", http.StatusOK, `"canWrite":false`, `"canDelete":false`, `"canHistory":true`)
+	c.expect("GET", base+"/history/r1", "", http.StatusOK, `"entries":[{"version":1,"op":"create"`)
+	c.expect("GET", base+"/history/r9", "", http.StatusNotFound, `"notFound"`)
+	c.expect("GET", base+"/row/r1?asOf=2026-01-01T00:00:00Z", "", http.StatusOK, `"asOf":"2026-01-01T00:00:00Z"`)
+	c.expect("POST", base+"/query", `{"asOf":"2026-01-01T00:00:00Z"}`, http.StatusOK, `"total":1`)
+	c.expect("POST", base+"/query", `{"asOf":"yesterday"}`, http.StatusUnprocessableEntity, `"reason":"invalidAsOf"`)
+	c.expect("POST", base+"/delete", `{"id":"r1","version":1}`, http.StatusForbidden, `"forbidden"`)
 
 	// Routing.
 	c.expect("GET", "/api/list/base.nothing/meta", "", http.StatusNotFound, `"unknownList"`)
@@ -104,7 +148,7 @@ func TestListAPI(t *testing.T) {
 
 	// Admin: save, with validation and version errors.
 	c.expect("POST", "/api/session/selection", `{"warehouse":"WH1","role":"ADMIN"}`, http.StatusNoContent)
-	c.expect("GET", base+"/meta", "", http.StatusOK, `"canWrite":true`)
+	c.expect("GET", base+"/meta", "", http.StatusOK, `"canWrite":true`, `"canDelete":true`, `"canHistory":true`)
 	c.expect("POST", base+"/save", `{"values":{"code":"REACH","name":"Reach truck"}}`, http.StatusOK, `"row":{`)
 	if len(f.listSaves) != 1 || f.actor != "user:anna" {
 		t.Errorf("saves = %+v, actor %q", f.listSaves, f.actor)
@@ -112,6 +156,13 @@ func TestListAPI(t *testing.T) {
 	c.expect("POST", base+"/save", `{"values":{"code":"bad","name":""}}`, http.StatusUnprocessableEntity,
 		`"invalid"`, `"code":"pattern"`, `"name":"required"`)
 	c.expect("POST", base+"/save", `{"id":"r1","version":3,"values":{"name":"x"}}`, http.StatusConflict, `"versionConflict"`)
+	c.expect("POST", base+"/delete", `{"id":"r2","version":1}`, http.StatusConflict, `"inUse"`, `"uses":[{"title":"Devices","count":3}]`)
+	c.expect("POST", base+"/delete", `{"id":"r1","version":2}`, http.StatusConflict, `"versionConflict"`)
+	c.expect("POST", base+"/delete", `{"id":"r1","version":1}`, http.StatusNoContent)
+	c.expect("GET", base+"/delete", "", http.StatusMethodNotAllowed)
+	if len(f.listDeletes) != 1 {
+		t.Errorf("deletes = %+v", f.listDeletes)
+	}
 
 	f.mu.Lock()
 	f.fail = errors.New("down")

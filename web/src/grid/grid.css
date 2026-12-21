@@ -158,7 +158,6 @@ yawms-grid {
   min-height: 0;
   background: var(--c-surface);
   border: 1px solid var(--c-border);
-  border-radius: var(--radius);
 }
 
 .g-groupbar {
@@ -570,7 +569,22 @@ yawms-grid {
 /* --- the filter bar --- */
 
 yawms-filterbar {
-  display: block;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+
+  /* nothing to show: the controls are elsewhere, no chips, editor closed */
+  &:not(:has(.fb-chip, .fb-controls, .fb-editor:not([hidden]))) {
+    display: none;
+  }
+}
+
+.fb-bar:not(:has(.fb-chip, .fb-controls)) {
+  display: none;
+}
+
+.fb-controls {
+  display: contents;
 }
 
 .fb-bar {
@@ -656,6 +670,22 @@ yawms-filterbar {
   border-radius: 12px;
 }
 
+/* the history time: the data shown is not the current one */
+.fb-chip-asof {
+  background: color-mix(in srgb, var(--c-warning) 16%, transparent);
+  border-color: color-mix(in srgb, var(--c-warning) 55%, transparent);
+
+  & .fb-chip-text {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sp-2);
+  }
+
+  & .icon {
+    color: var(--c-warning);
+  }
+}
+
 .fb-chip-text {
   overflow: hidden;
   max-width: 420px;
@@ -676,11 +706,9 @@ yawms-filterbar {
 }
 
 .fb-editor {
-  margin-top: var(--sp-4);
   padding: var(--sp-4) var(--sp-5);
   background: var(--c-surface);
   border: 1px solid var(--c-border-strong);
-  border-radius: var(--radius);
 }
 
 .fb-tabs {
@@ -726,7 +754,6 @@ yawms-filterbar {
   padding: var(--sp-3) var(--sp-4);
   border: 1px solid var(--c-border);
   border-left: 3px solid var(--c-border-strong);
-  border-radius: var(--radius);
 
   & .fb-group {
     background: color-mix(in srgb, var(--c-surface-2) 60%, transparent);
@@ -746,7 +773,6 @@ yawms-filterbar {
 .fb-seg {
   display: inline-flex;
   border: 1px solid var(--c-border-strong);
-  border-radius: var(--radius-sm);
 
   & button {
     height: 22px;
@@ -816,7 +842,6 @@ yawms-filterbar {
   align-items: center;
   gap: var(--sp-3);
   padding: var(--sp-1);
-  border-radius: var(--radius-sm);
 
   &.fb-invalid {
     background: var(--c-danger-soft);
@@ -905,12 +930,12 @@ yawms-filterbar {
   }
 }
 
+/* a popover in the top layer, placed by script (filterbar.ts) */
 .fb-suggest {
-  position: absolute;
-  top: calc(100% + 2px);
-  left: -1px;
-  z-index: 20;
+  position: fixed;
+  inset: auto;
   min-width: 240px;
+  max-width: min(480px, calc(100vw - 8px));
   max-height: 240px;
   margin: 0;
   padding: var(--sp-2);
@@ -946,10 +971,139 @@ yawms-filterbar {
   font-variant-numeric: tabular-nums;
 }
 
-.fb-textarea {
-  width: 100%;
+.fb-history {
+  padding: var(--sp-2) 0;
+}
+
+.fb-history-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-3);
+
+  & label {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sp-2);
+    cursor: pointer;
+  }
+
+  & .icon {
+    color: var(--c-warning);
+  }
+}
+
+.fb-history-check {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--c-accent);
+}
+
+.fb-history-time {
+  width: auto;
+  height: var(--control-h);
+  color-scheme: dark;
+
+  &:disabled {
+    opacity: 0.5;
+  }
+}
+
+/*
+ * The formula with syntax highlighting: the text area (transparent text, own
+ * caret, border and focus ring) lies over a <pre> with the same text in
+ * colour. Both share one grid cell, font, padding and wrapping, so every
+ * character sits in the same place. Colour only, no bold: that would move
+ * the characters.
+ */
+.fb-code {
+  display: grid;
+
+  & > * {
+    grid-area: 1 / 1;
+    min-width: 0;
+  }
+}
+
+.fb-code-hl,
+.fb-code .fb-textarea {
+  margin: 0;
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px solid transparent;
+  border-radius: 0;
   font-family: var(--font-mono);
   font-size: var(--fs-sm);
+  font-weight: 400;
+  line-height: 1.5;
+  letter-spacing: normal;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 2;
+  scrollbar-gutter: stable;
+}
+
+.fb-code-hl {
+  overflow: hidden;
+  background: var(--c-surface-2);
+  color: var(--c-text);
+  pointer-events: none;
+}
+
+.fb-code .fb-textarea {
+  width: 100%;
+  min-height: calc(3 * 1.5em + 2 * var(--sp-3) + 2px);
+  overflow: auto;
+  background: transparent;
+  border-color: var(--c-border-strong);
+  color: transparent;
+  caret-color: var(--c-text);
+
+  &::placeholder {
+    color: var(--c-text-faint);
+  }
+
+  &::selection {
+    background: var(--c-accent-ring);
+    color: transparent;
+  }
+}
+
+.fb-hl-keyword {
+  color: var(--c-code-keyword);
+}
+
+.fb-hl-field {
+  color: var(--c-code-field);
+}
+
+.fb-hl-op,
+.fb-hl-punct {
+  color: var(--c-code-op);
+}
+
+.fb-hl-string {
+  color: var(--c-code-string);
+}
+
+.fb-hl-number,
+.fb-hl-date,
+.fb-hl-literal {
+  color: var(--c-code-number);
+}
+
+/* an unknown field, a stray character, the range of a syntax error */
+.fb-hl-unknownField,
+.fb-hl-invalid {
+  color: var(--c-danger);
+}
+
+.fb-hl-unknownField,
+.fb-hl-invalid,
+.fb-hl-error {
+  text-decoration: underline wavy var(--c-danger);
+  text-decoration-skip-ink: none;
+  text-underline-offset: 3px;
 }
 
 .fb-help {
@@ -989,13 +1143,13 @@ yawms-filterbar {
 /* --- the detail panel --- */
 
 yawms-record {
+  container: rec / inline-size;
   display: flex;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
   background: var(--c-surface);
   border: 1px solid var(--c-border);
-  border-radius: var(--radius);
 }
 
 .rec-bar {
@@ -1009,7 +1163,6 @@ yawms-record {
   padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-4);
   background: var(--c-surface-2);
   border-bottom: 1px solid var(--c-border-strong);
-  border-radius: var(--radius) var(--radius) 0 0;
 }
 
 .rec-title {
@@ -1031,6 +1184,17 @@ yawms-record {
 
   & .icon {
     color: var(--c-accent);
+  }
+}
+
+/* a narrow panel: the buttons show their icons only */
+@container rec (max-width: 360px) {
+  .rec-tools .btn-text {
+    display: none;
+  }
+
+  .rec-tools :is(.primary, .g-button) {
+    padding: 0 var(--sp-3);
   }
 }
 
@@ -1078,13 +1242,38 @@ yawms-record {
   align-items: baseline;
 }
 
+/* Each field is a row of the field grid, with its cells placed explicitly:
+   anything else that ends up in it (browser extensions insert elements next
+   to text fields) stays in the value column of that field. */
 .rec-field {
-  display: contents;
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  row-gap: var(--sp-2);
+  align-items: start;
+
+  & > * {
+    grid-column: 2;
+  }
+
+  & > .rec-label {
+    grid-column: 1;
+  }
 }
 
+/* as high as a control, so the label lines up with its first line */
 .rec-label {
+  display: flex;
+  align-items: center;
+  gap: 0.25em; /* before the required mark (a flex item drops its leading space) */
+  min-height: var(--control-h);
   color: var(--c-text-muted);
   font-size: var(--fs-sm);
+}
+
+.rec-input {
+  position: relative;
+  min-width: 0;
 }
 
 .rec-required {
@@ -1121,8 +1310,7 @@ yawms-record {
 }
 
 .rec-help {
-  grid-column: 2;
-  margin: calc(-1 * var(--sp-2)) 0 0;
+  margin: 0;
   color: var(--c-text-faint);
   font-size: var(--fs-xs);
 
@@ -1133,6 +1321,129 @@ yawms-record {
 
 .rec-readonly {
   margin-top: var(--sp-5);
+}
+
+.rec-asof {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin: 0 0 var(--sp-4);
+  padding: var(--sp-3) var(--sp-4);
+  background: color-mix(in srgb, var(--c-warning) 14%, transparent);
+  border-radius: var(--radius);
+  font-size: var(--fs-sm);
+
+  & .icon {
+    color: var(--c-warning);
+  }
+}
+
+.rec-delete:hover:not(:disabled) {
+  background: var(--c-danger-soft);
+  color: var(--c-danger);
+}
+
+.rec-history-toggle[aria-pressed="true"] {
+  background: var(--c-accent-soft);
+  color: var(--c-accent);
+}
+
+/* the history of a record: a timeline, newest first */
+.rec-history {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rec-hist {
+  position: relative;
+  padding: 0 0 var(--sp-5) var(--sp-6);
+  border-left: 2px solid var(--c-border);
+  margin-left: var(--sp-2);
+
+  &:last-child {
+    border-left-color: transparent;
+    padding-bottom: 0;
+  }
+
+  /* the dot on the line */
+  &::before {
+    content: "";
+    position: absolute;
+    top: 5px;
+    left: -6px;
+    width: 10px;
+    height: 10px;
+    background: var(--c-surface);
+    border: 2px solid var(--c-text-muted);
+    border-radius: 50%;
+  }
+
+  &.rec-hist-create::before {
+    border-color: var(--c-accent);
+  }
+
+  &.rec-hist-delete::before {
+    border-color: var(--c-danger);
+  }
+}
+
+.rec-hist-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--sp-1) var(--sp-3);
+  font-size: var(--fs-sm);
+
+  & time {
+    color: var(--c-text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.rec-hist-op {
+  font-weight: 600;
+
+  .rec-hist-delete & {
+    color: var(--c-danger);
+  }
+}
+
+.rec-hist-who {
+  color: var(--c-text-muted);
+}
+
+.rec-hist-ver {
+  margin-left: auto;
+  color: var(--c-text-faint);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.rec-hist-changes {
+  display: grid;
+  grid-template-columns: minmax(80px, max-content) minmax(0, 1fr);
+  gap: var(--sp-1) var(--sp-4);
+  margin: var(--sp-2) 0 0;
+  font-size: var(--fs-sm);
+
+  & dt {
+    color: var(--c-text-muted);
+  }
+
+  & dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
+
+  & del {
+    color: var(--c-text-faint);
+  }
+
+  & ins {
+    text-decoration: none;
+  }
 }
 
 .rec-invalid .rec-label {

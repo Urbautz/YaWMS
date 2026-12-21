@@ -14,8 +14,8 @@ import (
 )
 
 // Engine runs lists on MongoDB. Reads go to the database directly; writes
-// only through the store's versioned methods, so every change gets its
-// history entry.
+// and deletes only through the store's versioned methods, so every change
+// gets its history entry (delete.go, history.go).
 type Engine struct {
 	s *store.Store
 }
@@ -29,7 +29,7 @@ func (en *Engine) Query(ctx context.Context, l *List, q Query) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	cur, err := en.s.DB().Collection(l.Collection).Aggregate(ctx, c.Pipeline)
+	cur, err := en.s.DB().Collection(l.source(c.History)).Aggregate(ctx, c.Pipeline)
 	if err != nil {
 		return Result{}, fmt.Errorf("list %s: %w", l.ID, err)
 	}
@@ -50,7 +50,7 @@ func (en *Engine) Values(ctx context.Context, l *List, q ValuesQuery) ([]Value, 
 		return nil, err
 	}
 	loc, _ := location(q.TimeZone) // checked by CompileValues
-	cur, err := en.s.DB().Collection(l.Collection).Aggregate(ctx, p)
+	cur, err := en.s.DB().Collection(l.source(q.AsOf != "")).Aggregate(ctx, p)
 	if err != nil {
 		return nil, fmt.Errorf("list %s values: %w", l.ID, err)
 	}

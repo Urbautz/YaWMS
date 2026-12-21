@@ -1,0 +1,212 @@
+/*
+ * The settings dialog (settings.ts, the "settings" partial). Two columns of
+ * groups on wide screens, one on narrow ones; the preview spans the width.
+ * Uses only the tokens from tokens.css.
+ */
+
+.settings {
+  width: min(760px, calc(100vw - 2 * var(--sp-6)));
+  max-height: calc(100dvh - 2 * var(--sp-6));
+  padding: 0;
+  overflow: auto;
+  background: var(--c-surface);
+  border: 1px solid var(--c-border-strong);
+  box-shadow: var(--shadow);
+  color: var(--c-text);
+
+  &::backdrop {
+    background: rgb(0 0 0 / 0.55);
+  }
+}
+
+.settings-form {
+  display: flex;
+  flex-direction: column;
+}
+
+.settings-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-5);
+  padding: var(--sp-6) var(--sp-6) var(--sp-5);
+  border-bottom: 1px solid var(--c-border);
+
+  & > div {
+    flex: 1;
+  }
+
+  & h2 {
+    margin: 0 0 var(--sp-2);
+    font-size: var(--fs-lg);
+    font-weight: 650;
+  }
+
+  & p {
+    margin: 0;
+    color: var(--c-text-muted);
+  }
+}
+
+.settings-close {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--control-h);
+  height: var(--control-h);
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: var(--radius);
+  color: var(--c-text-muted);
+  cursor: pointer;
+
+  &:hover {
+    background: var(--c-surface-2);
+    color: var(--c-text);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--c-accent);
+    outline-offset: 1px;
+  }
+}
+
+.settings-body {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-6) var(--sp-7);
+  padding: var(--sp-6);
+}
+
+.settings-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+
+  & legend {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-3);
+    margin-bottom: var(--sp-4);
+    padding: 0;
+    color: var(--c-text-muted);
+    font-size: var(--fs-sm);
+    font-weight: 650;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+}
+
+.settings-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  color: var(--c-text-muted);
+  font-size: var(--fs-sm);
+
+  & select {
+    width: 100%;
+    height: var(--control-h);
+    padding: 0 var(--sp-3);
+    background: var(--c-surface-2);
+    border: 1px solid var(--c-border-strong);
+    border-radius: var(--radius);
+    color: var(--c-text);
+    font: inherit;
+    font-size: var(--fs-base);
+
+    &:hover {
+      border-color: var(--c-text-faint);
+    }
+
+    &:focus {
+      outline: none;
+      border-color: var(--c-accent);
+      box-shadow: 0 0 0 3px var(--c-accent-ring);
+    }
+  }
+
+  & yawms-combobox {
+    font-size: var(--fs-base);
+  }
+}
+
+.settings-check {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  cursor: pointer;
+
+  & input {
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    accent-color: var(--c-accent);
+  }
+}
+
+.settings-note {
+  margin: 0;
+  color: var(--c-text-faint);
+  font-size: var(--fs-sm);
+}
+
+.settings-preview {
+  grid-column: 1 / -1;
+  padding: var(--sp-5) var(--sp-6);
+  background: var(--c-surface-2);
+  border: 1px solid var(--c-border);
+
+  & h3 {
+    margin: 0 0 var(--sp-4);
+    color: var(--c-text-muted);
+    font-size: var(--fs-sm);
+    font-weight: 650;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  & dl {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: var(--sp-3) var(--sp-6);
+    margin: 0;
+  }
+
+  & dt {
+    color: var(--c-text-muted);
+  }
+
+  & dd {
+    margin: 0;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+  }
+}
+
+.settings-error {
+  margin: 0 var(--sp-6) var(--sp-5);
+}
+
+.settings-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-4);
+  padding: var(--sp-5) var(--sp-6);
+  border-top: 1px solid var(--c-border);
+}
+
+.settings-spacer {
+  flex: 1;
+}
+
+@media (max-width: 640px) {
+  .settings-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

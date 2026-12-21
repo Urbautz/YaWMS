@@ -62,7 +62,7 @@
       {{- with .Device}} initial-value="{{.Code}}" initial-label="{{.Name}}"{{else}} hidden{{end}}></yawms-combobox>
   </div>
 
-  <button type="button" class="menu-button" id="menu-settings" aria-label="Settings" aria-disabled="true" title="Settings (coming soon)">
+  <button type="button" class="menu-button" id="menu-settings" aria-label="Settings" title="Settings" aria-haspopup="dialog" aria-controls="settings">
     <span class="icon" aria-hidden="true" translate="no">settings</span>
   </button>
 
@@ -94,6 +94,79 @@
     </div>
   </div>
 </header>
+{{template "settings"}}
+{{end}}
+
+{{/*
+  The user's settings, opened by the gear in the main menu: how numbers,
+  amounts, dates, times, weights and lengths are shown. A modal dialog; its
+  script is src/components/settings.ts, which also fills the choices (their
+  texts show examples) and the preview.
+*/}}
+{{define "settings"}}
+<dialog class="settings" id="settings" aria-labelledby="settings-title" aria-describedby="settings-intro">
+  <form class="settings-form" id="settings-form" method="dialog" novalidate>
+    <header class="settings-head">
+      <div>
+        <h2 id="settings-title">Settings</h2>
+        <p id="settings-intro">How numbers, dates and units are shown to you, and how you type them. Saved for your user, on every device.</p>
+      </div>
+      <button type="button" class="settings-close" id="settings-close" aria-label="Close" title="Close (Esc)">
+        <span class="icon" aria-hidden="true" translate="no">close</span>
+      </button>
+    </header>
+
+    <div class="settings-body">
+      <fieldset class="settings-group">
+        <legend><span class="icon icon-sm" aria-hidden="true" translate="no">pin</span>Numbers</legend>
+        <label class="settings-field">Decimal separator<select name="decimalSeparator"></select></label>
+        <label class="settings-field">Thousands separator<select name="thousandsSeparator"></select></label>
+      </fieldset>
+
+      <fieldset class="settings-group">
+        <legend><span class="icon icon-sm" aria-hidden="true" translate="no">payments</span>Amounts</legend>
+        <label class="settings-field">Currency symbol<select name="currencyPosition"></select></label>
+        <label class="settings-field">Decimals<select name="currencyDecimals"></select></label>
+        <label class="settings-field">Negative amounts<select name="currencyNegative"></select></label>
+        <label class="settings-check"><input type="checkbox" name="currencySpace">Space between amount and symbol</label>
+      </fieldset>
+
+      <fieldset class="settings-group">
+        <legend><span class="icon icon-sm" aria-hidden="true" translate="no">schedule</span>Date and time</legend>
+        <label class="settings-field">Date format<select name="dateFormat"></select></label>
+        <label class="settings-field">Clock<select name="timeFormat"></select></label>
+        <label class="settings-check"><input type="checkbox" name="showSeconds">Show seconds</label>
+        <div class="settings-field">
+          <label for="settings-tz-input">Time zone</label>
+          <yawms-combobox id="settings-tz" input-id="settings-tz-input" icon="public"></yawms-combobox>
+        </div>
+      </fieldset>
+
+      <fieldset class="settings-group">
+        <legend><span class="icon icon-sm" aria-hidden="true" translate="no">straighten</span>Units</legend>
+        <label class="settings-field">Weights<select name="weightUnit"></select></label>
+        <label class="settings-field">Lengths<select name="lengthUnit"></select></label>
+        <p class="settings-note">Weights and lengths are shown, filtered and entered in these units, and stored exactly as before.</p>
+      </fieldset>
+
+      <section class="settings-preview" aria-labelledby="settings-preview-title">
+        <h3 id="settings-preview-title">Preview</h3>
+        <dl id="settings-preview"></dl>
+      </section>
+    </div>
+
+    <p class="message settings-error" id="settings-error" role="alert" hidden></p>
+
+    <footer class="settings-foot">
+      <button type="button" class="link-button" id="settings-reset">Use my browser's conventions</button>
+      <span class="settings-spacer"></span>
+      <button type="button" class="g-button" id="settings-cancel">Cancel</button>
+      <button type="submit" class="primary" id="settings-save">
+        <span class="icon" aria-hidden="true" translate="no">check</span>Save
+      </button>
+    </footer>
+  </form>
+</dialog>
 {{end}}
 
 {{/*

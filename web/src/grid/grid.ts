@@ -24,16 +24,17 @@
 // Events: "rowopen" {row} (double-click, Enter), "rowfocus" {row} (the active
 // row changed), "selectionchange" {count}, "statechange" (sort, grouping or
 // columns changed: read .viewState), "dataerror" {error}, "notice" {message}
-// (something to tell the user, e.g. "4 rows copied.").
+// (something to tell the user, e.g. "4 rows copied."), "loaded" {count, ms}
+// (a load or reload answered: matching rows, time taken).
 
-import { formatCount, formatKey, formatNumber, formatValue, isNumeric } from "./format.ts";
+import { fieldTitle, formatCount, formatKey, formatNumber, formatValue, isNumeric, numberText } from "./format.ts";
 import { GridModel, type GroupNode, type Line, visibleRange } from "./model.ts";
 import { closeMenu, icon, iconButton, type MenuEntry, openMenu, separator } from "./popup.ts";
 import type { Aggregates, DataSource, FieldDef, FilterGroup, Row, SortKey, ViewState } from "./types.ts";
 
 export const strings = {
   groupBy: "Group by",
-  addGrouping: "Add grouping…",
+  addGrouping: "Add grouping",
   removeGrouping: (f: string) => `Remove grouping by ${f}`,
   rows: (n: string) => `${n} rows`,
   oneRow: "1 row",
@@ -99,7 +100,7 @@ export class YawmsGrid extends HTMLElement {
   private defaultSort: SortKey[] = [];
   private group: string[] = [];
   private maxGroup = 3;
-  private query: { filter?: FilterGroup; search?: string } = {};
+  private query: { filter?: FilterGroup; search?: string; asOf?: string } = {};
   private model!: GridModel;
   private readonly uid = `g${nextGridId++}`;
 
@@ -138,14 +139,15 @@ export class YawmsGrid extends HTMLElement {
       cfg.source,
       () => this.schedule(),
       (error) => this.dispatchEvent(new CustomEvent("dataerror", { detail: { error } })),
+      (totals, ms) => this.dispatchEvent(new CustomEvent("loaded", { detail: { count: totals?.count, ms } })),
     );
     this.build(cfg.label);
     this.configured = true;
     new ResizeObserver(() => this.schedule()).observe(this.scroller);
   }
 
-  /** Shows the rows matching filter and search (from the filter bar). */
-  setQuery(q: { filter?: FilterGroup; search?: string }): void {
+  /** Shows the rows matching filter and search (from the filter bar), as of a time if asOf is set. */
+  setQuery(q: { filter?: FilterGroup; search?: string; asOf?: string }): void {
     this.query = q;
     this.reload(false);
   }
@@ -157,6 +159,7 @@ export class YawmsGrid extends HTMLElement {
       {
         ...(this.query.filter && this.query.filter.items.length > 0 ? { filter: this.query.filter } : {}),
         ...(this.query.search ? { search: this.query.search } : {}),
+        ...(this.query.asOf ? { asOf: this.query.asOf } : {}),
         ...(this.sort.length > 0 ? { sort: this.sort } : {}),
         ...(this.group.length > 0 ? { group: this.group } : {}),
         aggregate: this.cols.map((c) => c.name),
@@ -232,8 +235,8 @@ export class YawmsGrid extends HTMLElement {
     }
     if (rows.length === 0) return 0;
     const clean = (s: string) => s.replace(/[\t\r\n]+/g, " ");
-    const cell = (f: FieldDef, v: unknown) => (isNumeric(f) ? formatNumber(v) : formatValue(f, v));
-    const lines = [this.cols.map((c) => clean(c.title)).join("\t"), ...rows.map((r) => this.cols.map((c) => clean(cell(c, r[c.name]))).join("\t"))];
+    const cell = (f: FieldDef, v: unknown) => (isNumeric(f) ? numberText(f, v) : formatValue(f, v));
+    const lines = [this.cols.map((c) => clean(isNumeric(c) ? fieldTitle(c) : c.title)).join("\t"), ...rows.map((r) => this.cols.map((c) => clean(cell(c, r[c.name]))).join("\t"))];
     await navigator.clipboard.writeText(`${lines.join("\r\n")}\r\n`);
     this.dispatchEvent(new CustomEvent("notice", { detail: { message: strings.copied(formatCount(rows.length)) } }));
     return rows.length;
@@ -360,7 +363,7 @@ export class YawmsGrid extends HTMLElement {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "g-sort";
-      btn.title = `${f.title}${f.unit ? ` (${f.unit})` : ""} — ${strings.sortHint}`;
+      btn.title = `${fieldTitle(f)} — ${strings.sortHint}`;
       const t = document.createElement("span");
       t.className = "g-coltitle";
       t.textContent = f.title;

@@ -114,7 +114,7 @@ type Sort struct {
 type List struct {
 	// ID is the menu point the list belongs to (server/internal/auth/menu.go),
 	// also the permission resource: reading the list needs read on it,
-	// saving needs write.
+	// saving write, deleting delete, its history and past states history.
 	ID         string
 	Collection string
 	Title      string
@@ -129,6 +129,18 @@ type List struct {
 	// Unique are fields with a unique index: a duplicate-key error on save
 	// is reported on the first of them that the document has.
 	Unique []string
+	// References are the places that refer to a document by its Key: a
+	// document still referred to cannot be deleted.
+	References []Reference
+}
+
+// Reference is a field of another collection that holds the Key of this
+// list's documents (a single value or an array of them).
+type Reference struct {
+	Collection string
+	Field      string
+	// Title names the referring documents for the user, e.g. "Devices".
+	Title string
 }
 
 // Field returns the field with the given name.

@@ -76,6 +76,9 @@ export interface ListMeta {
   search: string[];
   limits: Limits;
   canWrite: boolean;
+  canDelete: boolean;
+  /** May see the history of records and the list as of a past time. */
+  canHistory: boolean;
 }
 
 /** A group of the filter: its items combined with and/or, possibly negated (brackets). */
@@ -137,6 +140,8 @@ export interface QueryRequest {
   totals?: boolean;
   /** Fields to compute aggregates for. */
   aggregate?: string[];
+  /** RFC 3339: the data as it was at this time (from the history). */
+  asOf?: string;
 }
 
 export interface QueryResult {
@@ -166,9 +171,40 @@ export interface SaveRequest {
  */
 export interface DataSource {
   query(q: QueryRequest, signal: AbortSignal): Promise<QueryResult>;
-  values(field: string, filter: FilterGroup | undefined, search: string, prefix: string, signal: AbortSignal): Promise<ValueCount[]>;
-  row(id: string): Promise<Row>;
+  values(field: string, filter: FilterGroup | undefined, search: string, prefix: string, signal: AbortSignal, asOf?: string): Promise<ValueCount[]>;
+  /** The record now, or with asOf as it was then. */
+  row(id: string, asOf?: string): Promise<Row>;
   save(req: SaveRequest): Promise<Row>;
+  /** Deletes a record that is still at version; rejects with "inUse" (details.uses) if others refer to it. */
+  delete(id: string, version: number): Promise<void>;
+  history(id: string): Promise<HistoryResult>;
+}
+
+/** One change of a record. */
+export interface HistoryEntry {
+  version: number;
+  op: "create" | "update" | "delete" | "baseline";
+  /** RFC 3339. */
+  changedAt: string;
+  /** Who: user:<name>, system:dad … */
+  changedBy: string;
+  /** The state after the change (for delete: the last state). */
+  row: Row;
+  /** Fields the change set whose values are not recorded. */
+  redacted?: string[];
+}
+
+export interface HistoryResult {
+  /** Newest first. */
+  entries: HistoryEntry[];
+  /** There are older entries. */
+  more?: boolean;
+}
+
+/** A reference that keeps a record from being deleted. */
+export interface Use {
+  title: string;
+  count: number;
 }
 
 /**
@@ -203,4 +239,8 @@ export interface ViewState {
   open?: string;
   /** Width of the detail panel in px. */
   panel?: number;
+  /** RFC 3339: the list shows the data as it was then. */
+  asOf?: string;
+  /** Minutes between automatic refreshes; absent: off. */
+  autoRefresh?: number;
 }

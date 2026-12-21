@@ -13,14 +13,17 @@ import (
 
 // The object lists of the web front end (<yawms-grid>, package list), in the
 // interim JSON API until GraphQL exists. {id} is the list's menu point, e.g.
-// base.devicetype; every request needs read on it for the session's role,
-// a save needs write.
+// base.devicetype; every request needs read on it for the session's role.
+// A save needs write, a delete delete, the history of a row and every
+// request "as of" a past time (asOf) history.
 //
-//	GET  /api/list/{id}/meta         → list.Meta + {"canWrite"}: fields, operators, default sort, limits
-//	POST /api/list/{id}/query        list.Query → list.Result: {"rows", "total", "totals"} or {"groups", "total"}
-//	POST /api/list/{id}/values       list.ValuesQuery → {"values": [{"value", "count"}]}
-//	GET  /api/list/{id}/row/{rowId}  → {"row"}
-//	POST /api/list/{id}/save         list.SaveRequest {"id", "version", "values"} → {"row"} as saved
+//	GET  /api/list/{id}/meta                → list.Meta + {"canWrite", "canDelete", "canHistory"}
+//	POST /api/list/{id}/query               list.Query → list.Result: {"rows", "total", "totals"} or {"groups", "total"}
+//	POST /api/list/{id}/values              list.ValuesQuery → {"values": [{"value", "count"}]}
+//	GET  /api/list/{id}/row/{rowId}[?asOf=] → {"row"} (asOf: RFC 3339, the row as it was then)
+//	GET  /api/list/{id}/history/{rowId}     → list.HistoryResult {"entries": [...], "more"}, newest first
+//	POST /api/list/{id}/save                list.SaveRequest {"id", "version", "values"} → {"row"} as saved
+//	POST /api/list/{id}/delete              list.DeleteRequest {"id", "version"} → 204
 //
 // Errors:
 //
@@ -29,6 +32,7 @@ import (
 //	422 {"error": "invalidFilter", "path", "field", "reason"}       list.FilterError
 //	422 {"error": "invalid", "fields": {field: reason}}             list.ValidationError
 //	409 {"error": "versionConflict"}                                changed by someone else: reload
+//	409 {"error": "inUse", "uses": [{"title", "count"}]}            still referred to: not deleted
 //	503 {"error": "unavailable"}
 
 // maxListBody bounds the body of list requests: filters can be long.
@@ -36,7 +40,9 @@ const maxListBody = 64 << 10
 
 type metaResponse struct {
 	list.Meta
-	CanWrite bool `json:"canWrite"`
+	CanWrite   bool `json:"canWrite"`
+	CanDelete  bool `json:"canDelete"`
+	CanHistory bool `json:"canHistory"`
 }
 
 func (h *handler) serveList(w http.ResponseWriter, r *http.Request, rest string) {
@@ -52,9 +58,9 @@ func (h *handler) serveList(w http.ResponseWriter, r *http.Request, rest string)
 	switch {
 	case action == "meta" && arg == "":
 		method = http.MethodGet
-	case (action == "query" || action == "values" || action == "save") && arg == "":
+	case (action == "query" || action == "values" || action == "save" || action == "delete") && arg == "":
 		method = http.MethodPost
-	case action == "row" && arg != "" && !strings.Contains(arg, "/"):
+	case (action == "row" || action == "history") && arg != "" && !strings.Contains(arg, "/"):
 		method = http.MethodGet
 	default:
 		http.NotFound(w, r)
@@ -69,12 +75,28 @@ func (h *handler) serveList(w http.ResponseWriter, r *http.Request, rest string)
 		return
 	}
 	right := auth.Read
-	if action == "save" {
+	switch action {
+	case "save":
 		right = auth.Write
+	case "delete":
+		right = auth.Delete
+	case "history":
+		right = auth.History
+	case "row":
+		if r.URL.Query().Get("asOf") != "" {
+			right = auth.History
+		}
 	}
-	if !perms.Allows(l.ID, right) {
+	// allowed checks a right; a refusal is answered and logged.
+	allowed := func(right string) bool {
+		if perms.Allows(l.ID, right) {
+			return true
+		}
 		h.log.Warn("list request refused", "user", st.username, "role", st.selection.Role.Code, "list", l.ID, "right", right)
 		writeJSONError(w, http.StatusForbidden, "forbidden")
+		return false
+	}
+	if !allowed(right) {
 		return
 	}
 
@@ -82,11 +104,19 @@ func (h *handler) serveList(w http.ResponseWriter, r *http.Request, rest string)
 	defer cancel()
 	switch action {
 	case "meta":
-		writeJSON(w, http.StatusOK, metaResponse{Meta: l.Meta(), CanWrite: perms.Allows(l.ID, auth.Write)})
+		writeJSON(w, http.StatusOK, metaResponse{
+			Meta:       l.Meta(),
+			CanWrite:   perms.Allows(l.ID, auth.Write),
+			CanDelete:  perms.Allows(l.ID, auth.Delete),
+			CanHistory: perms.Allows(l.ID, auth.History),
+		})
 
 	case "query":
 		var q list.Query
 		if !decodeJSONPostMax(w, r, &q, maxListBody) {
+			return
+		}
+		if q.AsOf != "" && !allowed(auth.History) {
 			return
 		}
 		res, err := db.ListQuery(ctx, l, q)
@@ -100,6 +130,9 @@ func (h *handler) serveList(w http.ResponseWriter, r *http.Request, rest string)
 		if !decodeJSONPostMax(w, r, &q, maxListBody) {
 			return
 		}
+		if q.AsOf != "" && !allowed(auth.History) {
+			return
+		}
 		vals, err := db.ListValues(ctx, l, q)
 		if h.listError(w, st, l, err) {
 			return
@@ -107,11 +140,30 @@ func (h *handler) serveList(w http.ResponseWriter, r *http.Request, rest string)
 		writeJSON(w, http.StatusOK, map[string]any{"values": vals})
 
 	case "row":
-		row, err := db.ListRow(ctx, l, arg)
+		row, err := db.ListRow(ctx, l, arg, r.URL.Query().Get("asOf"))
 		if h.listError(w, st, l, err) {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"row": row})
+
+	case "history":
+		res, err := db.ListHistory(ctx, l, arg)
+		if h.listError(w, st, l, err) {
+			return
+		}
+		writeJSON(w, http.StatusOK, res)
+
+	case "delete":
+		var req list.DeleteRequest
+		if !decodeJSONPostMax(w, r, &req, maxListBody) {
+			return
+		}
+		err := db.ListDelete(ctx, l, req, st.actor())
+		if h.listError(w, st, l, err) {
+			return
+		}
+		h.log.Info("list row deleted", "user", st.username, "list", l.ID, "id", req.ID, "version", req.Version)
+		w.WriteHeader(http.StatusNoContent)
 
 	case "save":
 		var req list.SaveRequest
@@ -136,6 +188,7 @@ func (h *handler) listError(w http.ResponseWriter, st sessionState, l *list.List
 	var (
 		fe *list.FilterError
 		ve *list.ValidationError
+		ue *list.InUseError
 	)
 	switch {
 	case err == nil:
@@ -144,6 +197,8 @@ func (h *handler) listError(w http.ResponseWriter, st sessionState, l *list.List
 		writeJSONError(w, http.StatusUnprocessableEntity, "invalidFilter", "path", fe.Path, "field", fe.Field, "reason", fe.Reason)
 	case errors.As(err, &ve):
 		writeJSONError(w, http.StatusUnprocessableEntity, "invalid", "fields", ve.Fields)
+	case errors.As(err, &ue):
+		writeJSONError(w, http.StatusConflict, "inUse", "uses", ue.Uses)
 	case errors.Is(err, store.ErrVersionConflict):
 		writeJSONError(w, http.StatusConflict, "versionConflict")
 	case errors.Is(err, store.ErrNotFound):

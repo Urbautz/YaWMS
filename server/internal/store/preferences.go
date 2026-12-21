@@ -1,0 +1,99 @@
+package store
+
+import (
+	"context"
+	"slices"
+	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
+)
+
+// Preferences is base.user preferences: how values are shown to the user and
+// entered by the user (the settings in the main menu). The browser formats
+// with them (web/src/grid/prefs.ts); the server only stores and checks them.
+// A user without preferences gets the browser's conventions.
+type Preferences struct {
+	DecimalSeparator   string `bson:"decimalSeparator" json:"decimalSeparator"`
+	ThousandsSeparator string `bson:"thousandsSeparator" json:"thousandsSeparator"`
+	CurrencyPosition   string `bson:"currencyPosition" json:"currencyPosition"`
+	CurrencySpace      bool   `bson:"currencySpace" json:"currencySpace"`
+	CurrencyDecimals   string `bson:"currencyDecimals" json:"currencyDecimals"`
+	CurrencyNegative   string `bson:"currencyNegative" json:"currencyNegative"`
+	DateFormat         string `bson:"dateFormat" json:"dateFormat"`
+	TimeFormat         string `bson:"timeFormat" json:"timeFormat"`
+	ShowSeconds        bool   `bson:"showSeconds" json:"showSeconds"`
+	TimeZone           string `bson:"timeZone" json:"timeZone"` // "" = the browser's
+	WeightUnit         string `bson:"weightUnit" json:"weightUnit"`
+	LengthUnit         string `bson:"lengthUnit" json:"lengthUnit"`
+}
+
+// The allowed values, kept equal to schema/collections/base.user.json (a
+// test checks it).
+var preferenceChoices = map[string][]string{
+	"decimalSeparator":   {".", ","},
+	"thousandsSeparator": {"", " ", "'", ".", ","},
+	"currencyPosition":   {"before", "after"},
+	"currencyDecimals":   {"currency", "all"},
+	"currencyNegative":   {"leading", "trailing", "parentheses"},
+	"dateFormat":         {"YYYY-MM-DD", "DD.MM.YYYY", "DD/MM/YYYY", "MM/DD/YYYY", "DD-MM-YYYY", "YYYY/MM/DD"},
+	"timeFormat":         {"24h", "12h"},
+	"weightUnit":         {"mg", "g", "kg", "lb"},
+	"lengthUnit":         {"mm", "cm", "m", "in", "yd"},
+}
+
+// PreferencesError names the preference that is not allowed.
+type PreferencesError struct {
+	Field string
+}
+
+func (e *PreferencesError) Error() string { return "invalid preference " + e.Field }
+
+// Check returns a *PreferencesError for the first value that is not allowed:
+// one that is not among the choices, a thousands separator equal to the
+// decimal mark, or an unknown time zone.
+func (p Preferences) Check() error {
+	values := map[string]string{
+		"decimalSeparator":   p.DecimalSeparator,
+		"thousandsSeparator": p.ThousandsSeparator,
+		"currencyPosition":   p.CurrencyPosition,
+		"currencyDecimals":   p.CurrencyDecimals,
+		"currencyNegative":   p.CurrencyNegative,
+		"dateFormat":         p.DateFormat,
+		"timeFormat":         p.TimeFormat,
+		"weightUnit":         p.WeightUnit,
+		"lengthUnit":         p.LengthUnit,
+	}
+	for _, field := range []string{"decimalSeparator", "thousandsSeparator", "currencyPosition", "currencyDecimals",
+		"currencyNegative", "dateFormat", "timeFormat", "weightUnit", "lengthUnit"} {
+		if !slices.Contains(preferenceChoices[field], values[field]) {
+			return &PreferencesError{Field: field}
+		}
+	}
+	if p.ThousandsSeparator == p.DecimalSeparator {
+		return &PreferencesError{Field: "thousandsSeparator"}
+	}
+	if p.TimeZone != "" {
+		if len(p.TimeZone) > 64 || p.TimeZone == "Local" {
+			return &PreferencesError{Field: "timeZone"}
+		}
+		if _, err := time.LoadLocation(p.TimeZone); err != nil {
+			return &PreferencesError{Field: "timeZone"}
+		}
+	}
+	return nil
+}
+
+// SavePreferences stores p as the user's preferences (versioned, with
+// history), unless they are the same as the stored ones. It returns a
+// *PreferencesError if p is not allowed.
+func (s *Store) SavePreferences(ctx context.Context, userID bson.ObjectID, p Preferences, actor string) error {
+	if err := p.Check(); err != nil {
+		return err
+	}
+	return s.updateUser(ctx, userID, actor, func(u User) (bson.D, error) {
+		if u.Preferences != nil && *u.Preferences == p {
+			return nil, nil
+		}
+		return bson.D{e("preferences", p)}, nil
+	})
+}

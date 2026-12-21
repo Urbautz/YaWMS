@@ -8,6 +8,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo"
 
 	"github.com/Urbautz/YaWMS/server/internal/config"
+	"github.com/Urbautz/YaWMS/server/internal/list"
 	"github.com/Urbautz/YaWMS/server/internal/store"
 	"github.com/Urbautz/YaWMS/server/schema"
 )
@@ -26,6 +27,17 @@ type backend interface {
 	RolePermissions(ctx context.Context, role string) ([]string, error)
 	// SaveSelection records sel in the session and as the user's lastSelection.
 	SaveSelection(ctx context.Context, sessionID string, userID bson.ObjectID, sel store.Selection, actor string) error
+	// SavePreferences returns a *store.PreferencesError if p is not allowed.
+	SavePreferences(ctx context.Context, userID bson.ObjectID, p store.Preferences, actor string) error
+
+	// The object lists (lists.go, package list).
+	ListQuery(ctx context.Context, l *list.List, q list.Query) (list.Result, error)
+	ListValues(ctx context.Context, l *list.List, q list.ValuesQuery) ([]list.Value, error)
+	// ListRow returns the row as it is, or with asOf as it was then.
+	ListRow(ctx context.Context, l *list.List, id, asOf string) (list.Row, error)
+	ListSave(ctx context.Context, l *list.List, req list.SaveRequest, actor string) (list.Row, error)
+	ListDelete(ctx context.Context, l *list.List, req list.DeleteRequest, actor string) error
+	ListHistory(ctx context.Context, l *list.List, id string) (list.HistoryResult, error)
 	Close()
 }
 
@@ -40,12 +52,14 @@ var openBackend = func(ctx context.Context, cfg *config.Config) (backend, error)
 		return nil, err
 	}
 	db := client.Database(cfg.MongoDatabase)
-	return &dbBackend{db: db, s: store.New(db, defs)}, nil
+	s := store.New(db, defs)
+	return &dbBackend{db: db, s: s, lists: list.NewEngine(s)}, nil
 }
 
 type dbBackend struct {
-	db *mongo.Database
-	s  *store.Store
+	db    *mongo.Database
+	s     *store.Store
+	lists *list.Engine
 }
 
 func (b *dbBackend) Session(ctx context.Context, sessionID string) (store.Session, error) {
@@ -82,6 +96,37 @@ func (b *dbBackend) SaveSelection(ctx context.Context, sessionID string, userID 
 		return err
 	}
 	return b.s.SaveLastSelection(ctx, userID, sel, actor)
+}
+
+func (b *dbBackend) SavePreferences(ctx context.Context, userID bson.ObjectID, p store.Preferences, actor string) error {
+	return b.s.SavePreferences(ctx, userID, p, actor)
+}
+
+func (b *dbBackend) ListQuery(ctx context.Context, l *list.List, q list.Query) (list.Result, error) {
+	return b.lists.Query(ctx, l, q)
+}
+
+func (b *dbBackend) ListValues(ctx context.Context, l *list.List, q list.ValuesQuery) ([]list.Value, error) {
+	return b.lists.Values(ctx, l, q)
+}
+
+func (b *dbBackend) ListRow(ctx context.Context, l *list.List, id, asOf string) (list.Row, error) {
+	if asOf != "" {
+		return b.lists.RowAsOf(ctx, l, id, asOf)
+	}
+	return b.lists.Row(ctx, l, id)
+}
+
+func (b *dbBackend) ListDelete(ctx context.Context, l *list.List, req list.DeleteRequest, actor string) error {
+	return b.lists.Delete(ctx, l, req, actor)
+}
+
+func (b *dbBackend) ListHistory(ctx context.Context, l *list.List, id string) (list.HistoryResult, error) {
+	return b.lists.History(ctx, l, id)
+}
+
+func (b *dbBackend) ListSave(ctx context.Context, l *list.List, req list.SaveRequest, actor string) (list.Row, error) {
+	return b.lists.Save(ctx, l, req, actor)
 }
 
 func (b *dbBackend) Close() {

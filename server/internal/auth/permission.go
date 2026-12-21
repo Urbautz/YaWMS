@@ -12,6 +12,7 @@
 //	read        see the list and the details
 //	history     see the change history
 //	write       create, change and deactivate
+//	delete      remove for good (the history keeps the last state)
 //	<right>.<detail>   a detailed part of a right, e.g. write.password
 //	*           every right
 //
@@ -34,6 +35,7 @@ const (
 	Read    = "read"
 	History = "history"
 	Write   = "write"
+	Delete  = "delete"
 )
 
 // PermissionPattern is the format of one permission. The schema of

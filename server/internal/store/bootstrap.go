@@ -16,6 +16,9 @@ import (
 // (config.DefaultAdminInitialPassword unless overridden).
 const (
 	WebDeviceType      = "WEB"
+	ForkliftDeviceType = "FORKLIFT"
+	PalletJackType     = "PALLET_JACK"
+	ManualDeviceType   = "MANUAL"
 	AdminRole          = "ADMIN"
 	AdminUsername      = "admin"
 	OwnCompanyCode     = "OWN"
@@ -59,8 +62,22 @@ type BootstrapResult struct {
 	PlaceholderAddress []string
 }
 
+// seedDeviceTypes are the basic device types every installation starts with,
+// besides WEB. Like all initial data they are created only while missing (by
+// code) and never changed afterwards; deactivate one instead of deleting it,
+// or it comes back at the next start.
+var seedDeviceTypes = []struct {
+	code, name, description string
+	maxWeightKg             int64
+}{
+	{ForkliftDeviceType, "Forklift", "Counterbalance forklift; lifts pallets to rack levels", 2500},
+	{PalletJackType, "Pallet jack", "Manual or electric pallet jack; moves pallets at floor level only", 2000},
+	{ManualDeviceType, "Manual transport", "By hand or with a trolley or cart, without powered equipment", 25},
+}
+
 // Bootstrap creates the documents every installation needs, if they are
-// missing: the system configuration, the WEB device type, the ADMIN role, the
+// missing: the system configuration, the device types WEB, FORKLIFT,
+// PALLET_JACK and MANUAL, the ADMIN role, the
 // own company, a first warehouse and the admin user. Existing documents are
 // never changed, so an administrator's edits (a new password, extra roles …)
 // are kept. All inserts are versioned, so each new document gets a "create"
@@ -73,12 +90,13 @@ func Bootstrap(ctx context.Context, s *Store, opts BootstrapOptions) (BootstrapR
 	var res BootstrapResult
 	adminPassword := opts.AdminPassword
 
-	steps := []struct {
+	type step struct {
 		coll   string
 		filter bson.D
 		label  string
 		doc    func() (bson.D, error)
-	}{
+	}
+	steps := []step{
 		{CollConfig, bson.D{e("_id", SystemConfigID)}, "base.config " + SystemConfigID, func() (bson.D, error) {
 			return bson.D{
 				e("_id", SystemConfigID),
@@ -101,6 +119,19 @@ func Bootstrap(ctx context.Context, s *Store, opts BootstrapOptions) (BootstrapR
 				e("active", true),
 			}, nil
 		}},
+	}
+	for _, dt := range seedDeviceTypes {
+		steps = append(steps, step{CollDeviceType, bson.D{e("code", dt.code)}, "base.devicetype " + dt.code, func() (bson.D, error) {
+			return bson.D{
+				e("code", dt.code),
+				e("name", dt.name),
+				e("description", dt.description),
+				e("maxWeightKg", dt.maxWeightKg),
+				e("active", true),
+			}, nil
+		}})
+	}
+	steps = append(steps, []step{
 		{CollRole, bson.D{e("code", AdminRole)}, "base.role " + AdminRole, func() (bson.D, error) {
 			return bson.D{
 				e("code", AdminRole),
@@ -145,7 +176,7 @@ func Bootstrap(ctx context.Context, s *Store, opts BootstrapOptions) (BootstrapR
 				e("active", true),
 			}, nil
 		}},
-	}
+	}...)
 
 	for _, st := range steps {
 		created, err := s.insertIfMissing(ctx, st.coll, st.filter, st.doc)

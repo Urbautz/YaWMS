@@ -8,6 +8,7 @@ import (
 	"mime"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -38,10 +39,16 @@ import (
 //	GET  /api/menu               → {"role", "areas": [{"id", "title", "icon", "planned",
 //	                             "items": [{"id", "title", "icon", "description", "rights": [{"name", "title"}]}]}]}
 //	                             the main menu as the session's role sees it (auth.MenuFor)
+//	GET  /api/preferences        → {"preferences": {…} | null}: the user's settings (store.Preferences);
+//	                             null until first saved
+//	POST /api/preferences        {…store.Preferences} → 204
+//	                             422 {"error": "invalidPreferences", "field"}
 //
-// Until the password is changed, the selection and menu API answer 409
-// {"error": "passwordChangeRequired"}; the menu also needs a selection (409
-// {"error": "selectionRequired"}).
+//	/api/list/…                  the object lists (lists.go)
+//
+// Until the password is changed, the selection, menu, preferences and list
+// API answer 409 {"error": "passwordChangeRequired"}; the menu and the lists
+// also need a selection (409 {"error": "selectionRequired"}).
 
 const (
 	apiTimeout        = 10 * time.Second
@@ -104,7 +111,13 @@ func (h *handler) serveSession(w http.ResponseWriter, r *http.Request) {
 		h.saveSelection(w, r)
 	case "/api/menu":
 		h.menu(w, r)
+	case "/api/preferences":
+		h.preferences(w, r)
 	default:
+		if rest, ok := strings.CutPrefix(r.URL.Path, "/api/list/"); ok {
+			h.serveList(w, r, rest)
+			return
+		}
 		http.NotFound(w, r)
 	}
 }
@@ -118,6 +131,9 @@ type pageData struct {
 	Warehouse   *store.CodeName
 	Role        *store.CodeName
 	Device      *store.CodeName
+	// Preferences (home.html) are the user's settings; nil: not saved yet,
+	// or not readable (the page then uses the browser's conventions).
+	Preferences *store.Preferences
 }
 
 // Name is how the user is greeted: the display name, else the username.
@@ -154,6 +170,15 @@ func (h *handler) page(w http.ResponseWriter, r *http.Request, want string) {
 	}
 	if sel := st.selection; sel != nil {
 		data.Warehouse, data.Role, data.Device = &sel.Warehouse, &sel.Role, sel.Device
+	}
+	if name == "home.html" {
+		ctx, cancel := context.WithTimeout(r.Context(), apiTimeout)
+		defer cancel()
+		if u, err := db.User(ctx, st.userID); err != nil {
+			h.log.Warn("cannot read the preferences; the page uses the browser's", "user", st.username, "err", err)
+		} else {
+			data.Preferences = u.Preferences
+		}
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
@@ -292,14 +317,72 @@ func (h *handler) menu(w http.ResponseWriter, r *http.Request) {
 	if !allowMethods(w, r, http.MethodGet) {
 		return
 	}
+	st, _, perms, ok := h.rolePermissions(w, r)
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, menuResponse{Role: st.selection.Role.Code, Areas: auth.MenuFor(perms)})
+}
+
+type preferencesResponse struct {
+	Preferences *store.Preferences `json:"preferences"`
+}
+
+// preferences answers (GET) or saves (POST) the user's settings. They belong
+// to the user, not to the role, so no selection is needed.
+func (h *handler) preferences(w http.ResponseWriter, r *http.Request) {
+	if !allowMethods(w, r, http.MethodGet, http.MethodHead, http.MethodPost) {
+		return
+	}
+	var req store.Preferences
+	if r.Method == http.MethodPost && !decodeJSONPost(w, r, &req) {
+		return
+	}
+	st, db := h.snapshot()
+	if st.mustChangePassword {
+		writeJSONError(w, http.StatusConflict, "passwordChangeRequired")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), apiTimeout)
+	defer cancel()
+	u, err := db.User(ctx, st.userID)
+	if err == nil && !u.Active {
+		writeJSONError(w, http.StatusForbidden, "userInactive")
+		return
+	}
+	if err == nil && r.Method == http.MethodPost {
+		err = db.SavePreferences(ctx, st.userID, req, st.actor())
+		var invalid *store.PreferencesError
+		if errors.As(err, &invalid) {
+			writeJSONError(w, http.StatusUnprocessableEntity, "invalidPreferences", "field", invalid.Field)
+			return
+		}
+	}
+	if err != nil {
+		h.log.Error("cannot read or save the preferences", "user", st.username, "err", err)
+		writeJSONError(w, http.StatusServiceUnavailable, "unavailable")
+		return
+	}
+	if r.Method == http.MethodPost {
+		h.log.Info("preferences saved", "user", st.username)
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	writeJSON(w, http.StatusOK, preferencesResponse{Preferences: u.Preferences})
+}
+
+// rolePermissions returns the permissions of the session's role, for the
+// requests that need a finished login (password changed, selection made).
+// It answers the request itself and returns false if that is not possible.
+func (h *handler) rolePermissions(w http.ResponseWriter, r *http.Request) (sessionState, backend, auth.Permissions, bool) {
 	st, db := h.snapshot()
 	switch {
 	case st.mustChangePassword:
 		writeJSONError(w, http.StatusConflict, "passwordChangeRequired")
-		return
+		return st, db, auth.Permissions{}, false
 	case st.selection == nil:
 		writeJSONError(w, http.StatusConflict, "selectionRequired")
-		return
+		return st, db, auth.Permissions{}, false
 	}
 	role := st.selection.Role.Code
 	ctx, cancel := context.WithTimeout(r.Context(), apiTimeout)
@@ -307,7 +390,7 @@ func (h *handler) menu(w http.ResponseWriter, r *http.Request) {
 	u, err := db.User(ctx, st.userID)
 	if err == nil && !u.Active {
 		writeJSONError(w, http.StatusForbidden, "userInactive")
-		return
+		return st, db, auth.Permissions{}, false
 	}
 	var perms []string
 	if err == nil && slices.Contains(u.Roles, role) {
@@ -319,9 +402,9 @@ func (h *handler) menu(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		h.log.Error("cannot read the permissions", "user", st.username, "role", role, "err", err)
 		writeJSONError(w, http.StatusServiceUnavailable, "unavailable")
-		return
+		return st, db, auth.Permissions{}, false
 	}
-	writeJSON(w, http.StatusOK, menuResponse{Role: role, Areas: auth.MenuFor(auth.NewPermissions(perms))})
+	return st, db, auth.NewPermissions(perms), true
 }
 
 type userOptions struct {
@@ -359,6 +442,11 @@ func (h *handler) loadOptions(w http.ResponseWriter, r *http.Request) (sessionSt
 // decodeJSONPost reads a POST with a JSON body into v. It answers the request
 // itself and returns false if the request is not one.
 func decodeJSONPost(w http.ResponseWriter, r *http.Request, v any) bool {
+	return decodeJSONPostMax(w, r, v, maxAPIBody)
+}
+
+// decodeJSONPostMax is decodeJSONPost with a body limit of max bytes.
+func decodeJSONPostMax(w http.ResponseWriter, r *http.Request, v any, max int64) bool {
 	if !allowMethods(w, r, http.MethodPost) {
 		return false
 	}
@@ -366,7 +454,7 @@ func decodeJSONPost(w http.ResponseWriter, r *http.Request, v any) bool {
 		writeJSONError(w, http.StatusUnsupportedMediaType, "jsonRequired")
 		return false
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxAPIBody)).Decode(v); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, max)).Decode(v); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "malformed")
 		return false
 	}
