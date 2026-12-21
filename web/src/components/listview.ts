@@ -2,9 +2,9 @@
 // grid and the detail panel (src/grid/), on the session's list API
 // (GET /api/list/{id}/meta etc., server/internal/child/lists.go).
 //
-//   ┌ toolbar: Refresh▾ · search · Filter · View · Edit · New · Delete · Copy · Columns ┐
+//   ┌ toolbar: Refresh▾ · search · Filter · View · Edit · New · Delete · Copy ┐
 //   │ filter chips (if any), the filter editor (when open)             │
-//   │ ┌ grid ─────────────────────────────┐ ┃ ┌ detail panel ────────┐ │
+//   │ ┌ grid: Columns · grouping ─────────┐ ┃ ┌ detail panel ────────┐ │
 //   │ │                                   │ ┃ │ Details ↑ ↓ Edit ⧉ ✕ │ │
 //   └─┴───────────────────────────────────┴─┸─┴──────────────────────┴─┘
 //
@@ -19,8 +19,9 @@
 // Saves and deletes are announced (announceChange), so other tabs of the
 // same list (and its sub-tabs) show them.
 //
-// Filter (with the history time), sort, grouping, columns, the open record
-// and the auto-refresh interval are the view's state: the tab keeps it
+// Filter (with the history time), sort, grouping, columns (order, widths,
+// totals, frozen ones), the open record and the auto-refresh interval are
+// the view's state: the tab keeps it
 // (FunctionHost.saveState), so Back and Reload restore it.
 //
 // Every load is reported in the status bar (rows, time); saves and deletes
@@ -54,7 +55,6 @@ const strings = {
   newHint: "Create a new record",
   copy: "Copy",
   copyHint: "Copy the selected rows (Ctrl+C), to paste into a spreadsheet",
-  columns: "Columns",
   refresh: "Refresh",
   refreshHint: "Load the list again",
   refreshedAt: (t: string) => `Load the list again (last loaded ${t})`,
@@ -265,10 +265,7 @@ export function renderList(content: HTMLElement, meta: ListMeta, host: ListHost)
   }
   const copy = iconButton("content_copy", strings.copyHint, "g-button", strings.copy);
   copy.disabled = true;
-  const columns = iconButton("view_column", strings.columns, "g-button", strings.columns);
-  const spacer = document.createElement("span");
-  spacer.className = "lv-spacer";
-  toolbar.append(copy, spacer, columns);
+  toolbar.append(copy);
 
   // Filter bar, grid, panel
   const filterbar = document.createElement("yawms-filterbar") as YawmsFilterBar;
@@ -595,7 +592,6 @@ export function renderList(content: HTMLElement, meta: ListMeta, host: ListHost)
   copy.addEventListener("click", () => {
     grid.copySelection().catch(() => messageBar.error(strings.copyFailed));
   });
-  columns.addEventListener("click", () => grid.openColumnChooser(columns));
 
   // Refresh, by hand and automatically
   const doRefresh = () => {

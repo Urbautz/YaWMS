@@ -23,10 +23,10 @@ export const strings = {
   empty: "(empty)",
 } as const;
 
-/** A number as text with the preferred separators, and with unit (converted to the preferred one) if given. */
-export function formatNumber(v: unknown, unit = ""): string {
+/** A number as text with the preferred separators, and with unit (converted to the preferred one) if given; at most maxFrac decimals. */
+export function formatNumber(v: unknown, unit = "", maxFrac = 6): string {
   if (v === null || v === undefined || v === "") return "";
-  const s = formatMeasure(v, unit);
+  const s = formatMeasure(v, unit, undefined, maxFrac);
   const u = displayUnit(unit);
   return u ? `${s} ${u}` : s;
 }

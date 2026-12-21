@@ -193,14 +193,29 @@ function openLinked(link: RecordLink): void {
 
 const collapsedKey = "yawms.tabs.collapsed";
 
+/** How long the pointer rests on the collapsed rail before it opens (passing over it does nothing). */
+const railOpenDelay = 250;
+
 /**
  * The button at the foot of the rail collapses it to its icons (remembered
  * in this browser). A collapsed rail opens over the work area while the
- * pointer is on it or the keyboard focus is in it (tabs.css).
+ * pointer is on it (after railOpenDelay: class rail-open) or the keyboard
+ * focus is in it (tabs.css). Width and content switch together, so the
+ * rail never shows its full content squeezed into the narrow column.
  */
 function initCollapse(): void {
   const button = byId("tab-collapse", HTMLButtonElement);
   const workspace = list.closest<HTMLElement>(".workspace");
+  const rail = list.closest<HTMLElement>(".tabrail");
+  let openTimer = 0;
+  rail?.addEventListener("pointerenter", () => {
+    clearTimeout(openTimer);
+    openTimer = window.setTimeout(() => rail.classList.add("rail-open"), railOpenDelay);
+  });
+  rail?.addEventListener("pointerleave", () => {
+    clearTimeout(openTimer);
+    rail.classList.remove("rail-open");
+  });
   const set = (collapsed: boolean) => {
     workspace?.classList.toggle("rail-collapsed", collapsed);
     // A toggle: the label stays, aria-pressed tells the state.

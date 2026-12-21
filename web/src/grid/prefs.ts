@@ -331,14 +331,15 @@ export function convert(v: unknown, from: string, to: string): { value: string; 
 
 /**
  * A stored value of unit as text in the preferred unit, without the unit:
- * at most 6 decimals, or 3 where the conversion is not exact (kg → lb).
+ * at most maxFrac (6) decimals, or 3 where the conversion is not exact
+ * (kg → lb).
  */
-export function formatMeasure(v: unknown, unit: string | undefined, p: Preferences = current): string {
+export function formatMeasure(v: unknown, unit: string | undefined, p: Preferences = current, maxFrac = 6): string {
   const to = displayUnit(unit, p);
-  if (!unit || to === unit) return formatDecimal(v, 6, 0, p);
+  if (!unit || to === unit) return formatDecimal(v, maxFrac, 0, p);
   const c = convert(v, unit, to);
-  if (!c) return formatDecimal(v, 6, 0, p);
-  return formatDecimal(c.value, c.exact ? 6 : 3, 0, p);
+  if (!c) return formatDecimal(v, maxFrac, 0, p);
+  return formatDecimal(c.value, Math.min(maxFrac, c.exact ? 6 : 3), 0, p);
 }
 
 /** A stored value of unit as the text of an input, in the preferred unit and with the preferred decimal mark. */

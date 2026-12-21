@@ -17,10 +17,17 @@ import (
 // Row is one document as the client gets it.
 type Row map[string]any
 
-// Aggregates of one field: distinct non-empty values, and for numbers the sum.
+// Aggregates of one field, those the request asked for (AggFn): distinct
+// non-empty values, sum, average, minimum, maximum, yes and no counts.
+// Average, minimum and maximum are absent where no document has a value.
 type Aggregates struct {
-	Distinct int64 `json:"distinct"`
-	Sum      any   `json:"sum,omitempty"`
+	Distinct *int64 `json:"distinct,omitempty"`
+	Sum      any    `json:"sum,omitempty"`
+	Avg      any    `json:"avg,omitempty"`
+	Min      any    `json:"min,omitempty"`
+	Max      any    `json:"max,omitempty"`
+	Yes      *int64 `json:"yes,omitempty"`
+	No       *int64 `json:"no,omitempty"`
 }
 
 // Group is one group of a groups request.
@@ -93,14 +100,34 @@ func (l *List) decodeResult(c *Compiled, fr facetResult) Result {
 	return res
 }
 
-func decodeAggregates(fields []*Field, d bson.D) map[string]Aggregates {
-	out := make(map[string]Aggregates, len(fields))
-	for _, f := range fields {
-		a := Aggregates{Distinct: toInt64(lookup(d, "d_"+f.Name))}
-		if f.summable() {
-			a.Sum = EncodeValue(lookup(d, "s_"+f.Name))
+func decodeAggregates(aggs []Agg, d bson.D) map[string]Aggregates {
+	out := make(map[string]Aggregates, len(aggs))
+	count := func(key string) *int64 {
+		n := toInt64(lookup(d, key))
+		return &n
+	}
+	for _, ag := range aggs {
+		var a Aggregates
+		for _, fn := range ag.Fns {
+			key := fn.prefix() + ag.Field.Name
+			switch fn {
+			case AggDistinct:
+				a.Distinct = count(key)
+			case AggSum:
+				a.Sum = EncodeValue(lookup(d, key))
+			case AggAvg:
+				a.Avg = EncodeValue(lookup(d, key))
+			case AggMin:
+				a.Min = EncodeValue(lookup(d, key))
+			case AggMax:
+				a.Max = EncodeValue(lookup(d, key))
+			case AggYes:
+				a.Yes = count(key)
+			case AggNo:
+				a.No = count(key)
+			}
 		}
-		out[f.Name] = a
+		out[ag.Field.Name] = a
 	}
 	return out
 }

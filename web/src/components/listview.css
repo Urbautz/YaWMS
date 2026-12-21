@@ -73,10 +73,6 @@
   }
 }
 
-.lv-spacer {
-  flex: 1;
-}
-
 /* Refresh and its arrow (auto-refresh) as one split button */
 .lv-refresh-group {
   display: inline-flex;

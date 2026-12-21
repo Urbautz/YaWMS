@@ -109,11 +109,23 @@ export interface Row {
   [field: string]: unknown;
 }
 
+/**
+ * An aggregate function of a column: distinct non-empty values (every
+ * type), sum and average (numbers), minimum and maximum (all but yes/no),
+ * the number of yes or no (yes/no); none shows nothing.
+ */
+export type AggFn = "distinct" | "sum" | "avg" | "min" | "max" | "yes" | "no" | "none";
+
+/** A field's aggregates: those requested (QueryRequest.aggregate). Decimals come as strings. */
 export interface Aggregates {
-  /** Distinct non-empty values. */
-  distinct: number;
-  /** Sum, for numbers; decimals come as strings. */
+  distinct?: number;
   sum?: number | string;
+  avg?: number | string;
+  /** Absent where no row has a value. */
+  min?: Scalar;
+  max?: Scalar;
+  yes?: number;
+  no?: number;
 }
 
 export interface Totals {
@@ -138,7 +150,7 @@ export interface QueryRequest {
   offset: number;
   limit: number;
   totals?: boolean;
-  /** Fields to compute aggregates for. */
+  /** Aggregates to compute: "field:fn" (fn an AggFn but none), or "field" for its defaults. Absent: the defaults of all fields; []: none. */
   aggregate?: string[];
   /** RFC 3339: the data as it was at this time (from the history). */
   asOf?: string;
@@ -235,6 +247,10 @@ export interface ViewState {
   columns?: string[];
   /** Column widths in px. */
   widths?: Record<string, number>;
+  /** Aggregate shown per column in group lines and the footer; absent: the type's default. */
+  aggregates?: Record<string, AggFn>;
+  /** The first so many visible columns stay in place when scrolling sideways. */
+  frozen?: number;
   /** Id of the record open in the detail panel. */
   open?: string;
   /** Width of the detail panel in px. */

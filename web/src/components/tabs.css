@@ -185,8 +185,9 @@
 
 /*
  * The collapsed rail: icons only, in a narrow column. While the pointer is
- * on it (after a short delay, so passing over it does nothing) or the
- * keyboard focus is in it, it opens to full width over the work area.
+ * on it (rail-open, set by tabs.ts after a short delay, so passing over it
+ * does nothing) or the keyboard focus is in it, it opens to full width over
+ * the work area; its content switches at the same moment.
  */
 .workspace.rail-collapsed {
   --rail-collapsed: 56px;
@@ -199,15 +200,14 @@
     overflow-x: hidden;
     transition: width 120ms ease, box-shadow 120ms ease;
 
-    &:hover,
+    &.rail-open,
     &:has(:focus-visible) {
       width: 220px;
       box-shadow: var(--shadow);
-      transition-delay: 250ms;
     }
   }
 
-  & .tabrail:not(:hover, :has(:focus-visible)) {
+  & .tabrail:not(.rail-open, :has(:focus-visible)) {
     & .tab-title,
     & .tab-close,
     & .tab-new-label,

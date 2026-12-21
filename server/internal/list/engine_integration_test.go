@@ -81,10 +81,33 @@ func TestEngineQuery(t *testing.T) {
 	if got := fmt.Sprint(codes(res.Rows)); got != "[FORKLIFT MANUAL PALLET_JACK WEB]" || res.Total != 4 {
 		t.Errorf("rows = %s, total %d", got, res.Total)
 	}
-	if tt := res.Totals; tt == nil || tt.Count != 4 || tt.Aggregates["code"].Distinct != 4 ||
-		tt.Aggregates["active"].Distinct != 1 || fmt.Sprint(tt.Aggregates["maxWeightKg"].Sum) != "4525" ||
-		tt.Aggregates["maxWeightKg"].Distinct != 3 {
+	n := func(p *int64) int64 {
+		if p == nil {
+			return -1
+		}
+		return *p
+	}
+	if tt := res.Totals; tt == nil || tt.Count != 4 || n(tt.Aggregates["code"].Distinct) != 4 ||
+		n(tt.Aggregates["active"].Distinct) != 1 || fmt.Sprint(tt.Aggregates["maxWeightKg"].Sum) != "4525" ||
+		n(tt.Aggregates["maxWeightKg"].Distinct) != 3 {
 		t.Errorf("totals = %+v", res.Totals)
+	}
+
+	// Chosen functions: min/max of texts and numbers, average, yes/no counts.
+	res, err = en.Query(ctx, l, q(`{"totals":true,"aggregate":["code:min","code:max","maxWeightKg:avg","maxWeightKg:max","active:yes","active:no"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tt := res.Totals; tt == nil || tt.Aggregates["code"].Min != "FORKLIFT" || tt.Aggregates["code"].Max != "WEB" ||
+		tt.Aggregates["code"].Distinct != nil || tt.Aggregates["maxWeightKg"].Sum != nil ||
+		fmt.Sprint(tt.Aggregates["maxWeightKg"].Max) != "2500" || tt.Aggregates["maxWeightKg"].Avg == nil ||
+		n(tt.Aggregates["active"].Yes) != 4 || n(tt.Aggregates["active"].No) != 0 {
+		t.Errorf("chosen totals = %+v", res.Totals)
+	}
+	// No aggregates at all.
+	res, err = en.Query(ctx, l, q(`{"totals":true,"aggregate":[]}`))
+	if err != nil || res.Totals == nil || res.Totals.Count != 4 || len(res.Totals.Aggregates) != 0 {
+		t.Errorf("no aggregates: %+v, %v", res.Totals, err)
 	}
 
 	// (code like "F*" or maxWeightKg < 100) and active = true, sorted by weight desc.

@@ -7,10 +7,13 @@
 //   filtering, grouping and aggregates run on the server.
 // - Sorting: click a column title (ascending, descending, off); Shift+click
 //   adds the column as a further sort key.
-// - Grouping: up to three levels, chosen in the group bar or a column's
-//   menu; group lines show their count and aggregates and open on click.
-// - Totals in the footer: per column the number of distinct values, and
-//   the sum for numbers; the row count is in the group bar.
+// - Grouping: up to three levels, chosen in the Group by menu of the group
+//   bar (its button shows the current grouping) or a column's menu; group
+//   lines show their count and aggregates and open on click.
+// - Aggregates in group lines and the footer: one per column, chosen in the
+//   column dialog (aggregate.ts): distinct values, minimum or maximum of
+//   texts and dates; sum, average, minimum or maximum of numbers; the number
+//   of yes or no. The row count is in the group bar.
 // - Selection: click selects a row, Ctrl/⌘+click adds or removes one,
 //   Shift+click selects a range; the checkbox column works like Ctrl+click.
 // - Keyboard (WAI-ARIA treegrid, one row at a time): ArrowUp/ArrowDown,
@@ -18,8 +21,12 @@
 //   selects; Enter opens the row (or a group); ArrowRight/ArrowLeft open and
 //   close groups; Ctrl+A selects all; Ctrl+C copies the selection as TSV
 //   (pastes into spreadsheets).
-// - Columns can be shown, hidden and resized (drag the right edge of a
-//   column title; double-click it for the default width).
+// - Columns: the Columns button in the group bar opens the column dialog
+//   (columns.ts): show, hide and reorder them (drag and drop), choose their
+//   aggregates and freeze up to 4 of the first columns (they stay in place
+//   when scrolling sideways, position: sticky). Resize a column by
+//   dragging the right edge of its title; double-click it for the default
+//   width.
 //
 // Events: "rowopen" {row} (double-click, Enter), "rowfocus" {row} (the active
 // row changed), "selectionchange" {count}, "statechange" (sort, grouping or
@@ -27,16 +34,20 @@
 // (something to tell the user, e.g. "4 rows copied."), "loaded" {count, ms}
 // (a load or reload answered: matching rows, time taken).
 
+import { aggOf, aggRequest, aggText, clampFrozen, maxFrozen } from "./aggregate.ts";
 import { copyText } from "./clipboard.ts";
-import { fieldTitle, formatCount, formatKey, formatNumber, formatValue, isNumeric, numberText } from "./format.ts";
+import { type ColumnLayout, openColumnDialog } from "./columns.ts";
+import { fieldTitle, formatCount, formatKey, formatValue, isNumeric, numberText } from "./format.ts";
 import { GridModel, type GroupNode, type Line, visibleRange } from "./model.ts";
 import { closeMenu, icon, iconButton, type MenuEntry, openMenu, separator } from "./popup.ts";
-import type { Aggregates, DataSource, FieldDef, FilterGroup, Row, SortKey, ViewState } from "./types.ts";
+import type { AggFn, Aggregates, DataSource, FieldDef, FilterGroup, Row, SortKey, ViewState } from "./types.ts";
 
 export const strings = {
   groupBy: "Group by",
-  addGrouping: "Add grouping",
-  removeGrouping: (f: string) => `Remove grouping by ${f}`,
+  noGrouping: "None",
+  groupHint: (by: string) => `Group by: ${by}`,
+  groupLevel: (f: string, level: number) => `${f} (${level})`,
+  ungroup: "Remove grouping",
   rows: (n: string) => `${n} rows`,
   oneRow: "1 row",
   selected: (n: string) => `${n} selected`,
@@ -52,13 +63,12 @@ export const strings = {
   sortOff: "Remove sort",
   groupByColumn: "Group by this column",
   hideColumn: "Hide column",
+  freezeHere: "Freeze up to this column",
+  unfreeze: "Unfreeze columns",
   columns: "Columns…",
   columnMenu: (f: string) => `Menu of column ${f}`,
   chooseColumns: "Columns",
-  resetColumns: "Reset columns",
-  distinct: (n: string) => `${n} distinct`,
-  sum: (s: string) => `Σ ${s}`,
-  aggTitle: (sum: string, distinct: string) => (sum ? `Sum: ${sum} · Distinct values: ${distinct}` : `Distinct values: ${distinct}`),
+  chooseColumnsHint: "Columns: show, hide and order them, choose their totals, freeze the first ones",
   sortHint: "Click to sort, Shift+click to add a sort key",
   expand: "Open group",
   collapse: "Close group",
@@ -97,6 +107,10 @@ export class YawmsGrid extends HTMLElement {
   private byName = new Map<string, FieldDef>();
   private cols: FieldDef[] = [];
   private widths: Record<string, number> = {};
+  /** Aggregate chosen per column; absent: the type's default. */
+  private aggs: Record<string, AggFn> = {};
+  /** Frozen visible columns, from the first one; clamp with frozenCount. */
+  private frozen = 0;
   private sort: SortKey[] = [];
   private defaultSort: SortKey[] = [];
   private group: string[] = [];
@@ -106,6 +120,8 @@ export class YawmsGrid extends HTMLElement {
   private readonly uid = `g${nextGridId++}`;
 
   private groupBar!: HTMLElement;
+  private groupButton!: HTMLButtonElement;
+  private columnsButton!: HTMLButtonElement;
   private countText!: HTMLElement;
   private scroller!: HTMLElement;
   private head!: HTMLElement;
@@ -136,6 +152,8 @@ export class YawmsGrid extends HTMLElement {
     const cols = (st.columns ?? []).map((c) => this.byName.get(c)).filter((f): f is FieldDef => f !== undefined);
     this.cols = cols.length > 0 ? cols : this.fields.filter((f) => !f.hidden);
     this.widths = { ...(st.widths ?? {}) };
+    this.aggs = { ...(st.aggregates ?? {}) };
+    this.frozen = clampFrozen(st.frozen, this.cols.length);
     this.model = new GridModel(
       cfg.source,
       () => this.schedule(),
@@ -163,7 +181,7 @@ export class YawmsGrid extends HTMLElement {
         ...(this.query.asOf ? { asOf: this.query.asOf } : {}),
         ...(this.sort.length > 0 ? { sort: this.sort } : {}),
         ...(this.group.length > 0 ? { group: this.group } : {}),
-        aggregate: this.cols.map((c) => c.name),
+        aggregate: aggRequest(this.cols, this.aggs),
       },
       keepOpen,
     );
@@ -180,8 +198,53 @@ export class YawmsGrid extends HTMLElement {
   }
 
   /** Sort, grouping and columns, to remember. */
-  get viewState(): Pick<ViewState, "sort" | "group" | "columns" | "widths"> {
-    return { sort: this.sort, group: this.group, columns: this.cols.map((c) => c.name), widths: this.widths };
+  get viewState(): Pick<ViewState, "sort" | "group" | "columns" | "widths" | "aggregates" | "frozen"> {
+    return {
+      sort: this.sort,
+      group: this.group,
+      columns: this.cols.map((c) => c.name),
+      widths: this.widths,
+      aggregates: this.aggs,
+      frozen: this.frozenCount,
+    };
+  }
+
+  /** The frozen columns, at most all visible ones. */
+  private get frozenCount(): number {
+    return clampFrozen(this.frozen, this.cols.length);
+  }
+
+  /** The Group by menu: the groupable fields as checkboxes, in the order chosen (numbered levels). */
+  private openGroupMenu(): void {
+    const fields = this.fields.filter((f) => f.groupable);
+    // The menu redraws the same entries after a choice (keepOpen): update brings them up to date.
+    const items = fields.map(
+      (f): MenuEntry => ({
+        label: f.title,
+        keepOpen: true,
+        run: () => {
+          this.toggleGroup(f.name);
+          update();
+        },
+      }),
+    );
+    const ungroup: MenuEntry = { label: strings.ungroup, icon: "close", run: () => this.setGroup([]) };
+    const update = () => {
+      fields.forEach((f, i) => {
+        const level = this.group.indexOf(f.name);
+        const e = items[i]!;
+        e.checked = level >= 0;
+        e.label = level >= 0 && this.group.length > 1 ? strings.groupLevel(f.title, level + 1) : f.title;
+        e.disabled = level < 0 && this.group.length >= this.maxGroup;
+      });
+      ungroup.disabled = this.group.length === 0;
+    };
+    update();
+    openMenu(this.groupButton, [...items, separator, ungroup], strings.groupBy);
+  }
+
+  private toggleGroup(name: string): void {
+    this.setGroup(this.group.includes(name) ? this.group.filter((g) => g !== name) : [...this.group, name]);
   }
 
   /** The selected rows (those loaded), in display order. */
@@ -243,24 +306,38 @@ export class YawmsGrid extends HTMLElement {
     return rows.length;
   }
 
-  /** Opens the column chooser below anchor. */
-  openColumnChooser(anchor: HTMLElement): void {
-    const entries: (MenuEntry | typeof separator)[] = this.fields.map((f) => ({
-      label: f.title,
-      checked: this.cols.includes(f),
-      keepOpen: true,
-      run: () => this.toggleColumn(f),
-    }));
-    entries.push(separator, {
-      label: strings.resetColumns,
-      icon: "restart_alt",
-      run: () => {
-        this.cols = this.fields.filter((f) => !f.hidden);
-        this.widths = {};
+  /** Opens the column dialog; the focus goes back to returnFocus (default: the Columns button). */
+  openColumnChooser(returnFocus: HTMLElement = this.columnsButton): void {
+    closeMenu();
+    const layout = (cols: FieldDef[], aggs: Record<string, AggFn>, frozen: number): ColumnLayout => ({
+      // The visible columns in their order, then the others in the list's order.
+      columns: [...cols, ...this.fields.filter((f) => !cols.includes(f))].map((f) => ({ name: f.name, visible: cols.includes(f), agg: aggOf(f, aggs[f.name]) })),
+      frozen,
+    });
+    openColumnDialog({
+      fields: this.fields,
+      layout: layout(this.cols, this.aggs, this.frozenCount),
+      defaults: layout(
+        this.fields.filter((f) => !f.hidden),
+        {},
+        0,
+      ),
+      returnFocus,
+      apply: (l) => {
+        const cols = l.columns.filter((c) => c.visible).map((c) => this.byName.get(c.name)).filter((f): f is FieldDef => f !== undefined);
+        if (cols.length === 0) return;
+        this.cols = cols;
+        // Only choices that differ from the default are kept.
+        this.aggs = {};
+        for (const c of l.columns) {
+          const f = this.byName.get(c.name);
+          if (f && c.agg !== aggOf(f, undefined)) this.aggs[c.name] = c.agg;
+        }
+        this.frozen = clampFrozen(l.frozen, cols.length);
+        if (l.resetWidths) this.widths = {};
         this.columnsChanged();
       },
     });
-    openMenu(anchor, entries, strings.chooseColumns);
   }
 
   focusGrid(): void {
@@ -271,11 +348,20 @@ export class YawmsGrid extends HTMLElement {
 
   private build(label: string): void {
     this.classList.add("g");
+    // Group bar: Columns, Group by (showing the grouping), the row count.
     this.groupBar = document.createElement("div");
     this.groupBar.className = "g-groupbar";
+    this.columnsButton = iconButton("view_column", strings.chooseColumnsHint, "g-button g-small g-columnsbutton", strings.chooseColumns);
+    this.columnsButton.setAttribute("aria-haspopup", "dialog");
+    this.columnsButton.addEventListener("click", () => this.openColumnChooser(this.columnsButton));
+    this.groupButton = iconButton("segment", strings.groupBy, "g-button g-small g-groupbutton", strings.noGrouping);
+    this.groupButton.append(icon("arrow_drop_down", "icon-sm g-groupcaret"));
+    this.groupButton.hidden = !this.fields.some((f) => f.groupable);
+    this.groupButton.addEventListener("click", () => this.openGroupMenu());
     this.countText = document.createElement("span");
     this.countText.className = "g-count";
     this.countText.setAttribute("aria-live", "polite");
+    this.groupBar.append(this.columnsButton, this.groupButton, this.countText);
 
     this.scroller = document.createElement("div");
     this.scroller.className = "g-scroll";
@@ -326,6 +412,21 @@ export class YawmsGrid extends HTMLElement {
     this.style.setProperty("--g-cols", `${checkWidth}px ${ws.join(" ")} minmax(0, 1fr)`);
     const total = checkWidth + this.cols.reduce((s, c) => s + this.width(c), 0);
     this.style.setProperty("--g-width", `${total}px`);
+    // Where the frozen columns stick: after the check column and the frozen ones before.
+    let left = checkWidth;
+    for (let i = 0; i < this.frozenCount; i++) {
+      this.style.setProperty(`--g-fl${i}`, `${left}px`);
+      left += this.width(this.cols[i]!);
+    }
+  }
+
+  /** Makes cell (column ci, -1: the check column) stick to the left if it is frozen. */
+  private freezeCell(cell: HTMLElement, ci: number): void {
+    const n = this.frozenCount;
+    if (n === 0 || ci >= n) return;
+    cell.classList.add("g-frozen");
+    if (ci === n - 1) cell.classList.add("g-frozen-last");
+    cell.style.left = ci < 0 ? "0" : `var(--g-fl${ci})`;
   }
 
   private buildHead(): void {
@@ -349,6 +450,7 @@ export class YawmsGrid extends HTMLElement {
       else void this.selectAll();
     });
     checkCell.append(this.headCheck);
+    this.freezeCell(checkCell, -1);
     row.append(checkCell);
 
     // Without a chosen sort, the list's default sort applies (on the server).
@@ -394,6 +496,7 @@ export class YawmsGrid extends HTMLElement {
       });
 
       cell.append(btn, menuBtn, resizer);
+      this.freezeCell(cell, ci);
       row.append(cell);
     });
     const filler = document.createElement("div");
@@ -460,6 +563,7 @@ export class YawmsGrid extends HTMLElement {
   }
 
   private openColumnMenu(f: FieldDef, anchor: HTMLElement): void {
+    const ci = this.cols.indexOf(f);
     const entries: (MenuEntry | typeof separator)[] = [
       { label: strings.sortAsc, icon: "arrow_upward", run: () => this.setSort(f, false) },
       { label: strings.sortDesc, icon: "arrow_downward", run: () => this.setSort(f, true) },
@@ -473,15 +577,31 @@ export class YawmsGrid extends HTMLElement {
       },
       { label: strings.hideColumn, icon: "visibility_off", disabled: this.cols.length <= 1, run: () => this.toggleColumn(f) },
       separator,
+      {
+        label: strings.freezeHere,
+        icon: "push_pin",
+        disabled: this.frozenCount === ci + 1 || ci >= maxFrozen || ci === this.cols.length - 1,
+        run: () => this.setFrozen(ci + 1),
+      },
+      { label: strings.unfreeze, icon: "close", disabled: this.frozenCount === 0, run: () => this.setFrozen(0) },
+      separator,
       { label: strings.columns, icon: "view_column", run: () => this.openColumnChooser(anchor) },
     ];
     openMenu(anchor, entries, strings.columnMenu(f.title));
   }
 
+  private setFrozen(n: number): void {
+    this.frozen = clampFrozen(n, this.cols.length);
+    this.buildHead();
+    this.emitState();
+  }
+
   private toggleColumn(f: FieldDef): void {
-    if (this.cols.includes(f)) {
+    const i = this.cols.indexOf(f);
+    if (i >= 0) {
       if (this.cols.length <= 1) return;
       this.cols = this.cols.filter((c) => c !== f);
+      if (i < this.frozenCount) this.frozen--; // the other frozen columns stay frozen
     } else {
       // Keep the definition's order for re-added columns.
       const order = new Map(this.fields.map((x, i) => [x.name, i]));
@@ -506,44 +626,14 @@ export class YawmsGrid extends HTMLElement {
     this.dispatchEvent(new CustomEvent("statechange"));
   }
 
+  /** The Group by button shows the grouping: "Active › Created", or None. */
   private renderGroupBar(): void {
-    const label = document.createElement("span");
-    label.className = "g-grouplabel";
-    label.append(icon("segment", "icon-sm"), document.createTextNode(strings.groupBy));
-    const chips = document.createElement("span");
-    chips.className = "g-groupchips";
-    this.group.forEach((name, i) => {
-      if (i > 0) chips.append(icon("chevron_right", "icon-sm g-groupsep"));
-      const f = this.byName.get(name);
-      const chip = document.createElement("span");
-      chip.className = "g-chip";
-      chip.textContent = f?.title ?? name;
-      const x = iconButton("close", strings.removeGrouping(f?.title ?? name), "g-chip-x");
-      x.addEventListener("click", () => this.setGroup(this.group.filter((g) => g !== name)));
-      chip.append(x);
-      chips.append(chip);
-    });
-    const free = this.fields.filter((f) => f.groupable && !this.group.includes(f.name));
-    if (this.group.length < this.maxGroup && free.length > 0) {
-      const sel = document.createElement("select");
-      sel.className = "g-groupadd";
-      sel.setAttribute("aria-label", strings.addGrouping);
-      const first = document.createElement("option");
-      first.value = "";
-      first.textContent = strings.addGrouping;
-      sel.append(first);
-      for (const f of free) {
-        const o = document.createElement("option");
-        o.value = f.name;
-        o.textContent = f.title;
-        sel.append(o);
-      }
-      sel.addEventListener("change", () => {
-        if (sel.value) this.setGroup([...this.group, sel.value]);
-      });
-      chips.append(sel);
-    }
-    this.groupBar.replaceChildren(label, chips, this.countText);
+    const by = this.group.length > 0 ? this.group.map((n) => this.byName.get(n)?.title ?? n).join(" › ") : strings.noGrouping;
+    const text = this.groupButton.querySelector(".btn-text");
+    if (text) text.textContent = by;
+    this.groupButton.title = strings.groupHint(by);
+    this.groupButton.setAttribute("aria-label", strings.groupHint(by));
+    this.groupButton.classList.toggle("g-grouped", this.group.length > 0);
   }
 
   // --- rendering ---
@@ -654,13 +744,15 @@ export class YawmsGrid extends HTMLElement {
     const check = document.createElement("div");
     check.className = "g-cell g-check";
     check.setAttribute("role", "gridcell");
+    this.freezeCell(check, -1);
     cells.push(check);
     if (!row) {
       el.className = `g-row g-placeholder${i === this.active ? " g-active" : ""}`;
-      for (const f of this.cols) {
+      for (const [ci, f] of this.cols.entries()) {
         const c = document.createElement("div");
         c.className = "g-cell";
         c.setAttribute("role", "gridcell");
+        this.freezeCell(c, ci);
         const bar = document.createElement("span");
         bar.className = "g-skeleton";
         bar.style.width = `${40 + ((i * 7 + f.name.length * 13) % 50)}%`;
@@ -682,6 +774,7 @@ export class YawmsGrid extends HTMLElement {
       c.className = `g-cell g-t-${f.type}${isNumeric(f) ? " g-num" : ""}`;
       c.setAttribute("role", "gridcell");
       c.setAttribute("aria-colindex", String(ci + 2));
+      this.freezeCell(c, ci);
       const v = row[f.name];
       if (f.type === "bool") {
         if (v === true) c.append(icon("check", "icon-sm g-true"));
@@ -710,12 +803,14 @@ export class YawmsGrid extends HTMLElement {
     toggle.setAttribute("role", "gridcell");
     toggle.append(icon(node.expanded ? "expand_more" : "chevron_right", "icon-sm"));
     toggle.title = node.expanded ? strings.collapse : strings.expand;
+    this.freezeCell(toggle, -1);
     const cells: HTMLElement[] = [toggle];
     this.cols.forEach((col, ci) => {
       const c = document.createElement("div");
       c.className = `g-cell${isNumeric(col) ? " g-num" : ""}`;
       c.setAttribute("role", "gridcell");
       c.setAttribute("aria-colindex", String(ci + 2));
+      this.freezeCell(c, ci);
       if (ci === 0) {
         c.classList.add("g-grouplabelcell");
         const name = document.createElement("span");
@@ -729,7 +824,7 @@ export class YawmsGrid extends HTMLElement {
         c.append(name, val, count);
         c.title = `${name.textContent}${val.textContent} (${count.textContent})`;
       } else {
-        fillAggregate(c, col, node.aggregates[col.name]);
+        fillAggregate(c, col, aggOf(col, this.aggs[col.name]), node.aggregates[col.name]);
       }
       cells.push(c);
     });
@@ -765,16 +860,18 @@ export class YawmsGrid extends HTMLElement {
     sigma.className = "g-cell g-check";
     sigma.setAttribute("role", "gridcell");
     sigma.append(icon("functions", "icon-sm"));
+    this.freezeCell(sigma, -1);
     row.append(sigma);
-    for (const f of this.cols) {
+    for (const [ci, f] of this.cols.entries()) {
       const c = document.createElement("div");
       c.className = `g-cell${isNumeric(f) ? " g-num" : ""}`;
       c.setAttribute("role", "gridcell");
-      if (t) fillAggregate(c, f, t.aggregates[f.name]);
+      this.freezeCell(c, ci);
+      if (t) fillAggregate(c, f, aggOf(f, this.aggs[f.name]), t.aggregates[f.name]);
       row.append(c);
     }
     row.append(filler());
-    const sig = JSON.stringify([t, this.cols.map((c) => c.name)]);
+    const sig = JSON.stringify([t, this.cols.map((c) => c.name), this.aggs, this.frozenCount]);
     if (this.foot.dataset.sig !== sig) {
       this.foot.dataset.sig = sig;
       this.foot.replaceChildren(row);
@@ -1001,25 +1098,22 @@ function filler(): HTMLElement {
   return d;
 }
 
-/** Puts a column's aggregates into a footer or group cell. */
-function fillAggregate(c: HTMLElement, f: FieldDef, a: Aggregates | undefined): void {
-  if (!a) return;
-  const distinct = formatCount(a.distinct);
-  const sum = a.sum !== undefined && isNumeric(f) ? formatNumber(a.sum, f.unit) : "";
+/** Puts a column's aggregate fn into a footer or group cell. */
+function fillAggregate(c: HTMLElement, f: FieldDef, fn: AggFn, a: Aggregates | undefined): void {
+  const t = aggText(f, fn, a);
+  if (!t) return;
   c.classList.add("g-agg");
-  // The distinct count gives way first when the column is narrow; the sum
-  // comes last, so it lines up with the numbers above it.
-  const d = document.createElement("span");
-  d.className = "g-agg-distinct";
-  d.textContent = strings.distinct(distinct);
-  c.append(d);
-  if (sum) {
-    const s = document.createElement("span");
-    s.className = "g-agg-sum";
-    s.textContent = strings.sum(sum);
-    c.append(s);
-  }
-  c.title = strings.aggTitle(sum, distinct);
+  // The label gives way first when the column is narrow; the value of
+  // numbers comes last, so it lines up with the numbers above it.
+  const label = document.createElement("span");
+  label.className = "g-agg-label";
+  label.textContent = t.label;
+  const value = document.createElement("span");
+  value.className = "g-agg-value";
+  value.textContent = t.value;
+  if (t.labelAfter) c.append(value, label);
+  else c.append(label, value);
+  c.title = t.title;
 }
 
 customElements.define("yawms-grid", YawmsGrid);

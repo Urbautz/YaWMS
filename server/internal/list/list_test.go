@@ -220,6 +220,22 @@ func TestCompileQuery(t *testing.T) {
 		t.Errorf("GroupField = %v", c.GroupField)
 	}
 
+	// Chosen aggregate functions, merged per field; an empty list: none.
+	c, err = l.Compile(Query{Totals: true, Aggregate: []string{"maxWeightKg:avg", "code:max", "maxWeightKg:min", "active:no"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s = ext(t, c.Pipeline)
+	want := `{"$group":{"_id":null,"count":{"$sum":1},"a_maxWeightKg":{"$avg":"$maxWeightKg"},"n_maxWeightKg":{"$min":"$maxWeightKg"},` +
+		`"x_code":{"$max":"$code"},"o_active":{"$sum":{"$cond":[{"$eq":["$active",false]},1,0]}}}}`
+	if !strings.Contains(s, want) {
+		t.Errorf("pipeline lacks %s:\n%s", want, s)
+	}
+	c, err = l.Compile(Query{Totals: true, Aggregate: []string{}})
+	if err != nil || len(c.Aggregate) != 0 {
+		t.Errorf("empty aggregate list: %+v, %v", c, err)
+	}
+
 	// Invalid requests.
 	for _, q := range []Query{
 		{Sort: []Sort{{Field: "nope"}}},
@@ -229,6 +245,10 @@ func TestCompileQuery(t *testing.T) {
 		{Group: []string{"code"}, GroupPath: []json.RawMessage{json.RawMessage(`"A"`), json.RawMessage(`"B"`)}},
 		{TimeZone: "Mars/Olympus"},
 		{Aggregate: []string{"nope"}},
+		{Aggregate: []string{"code:sum"}},   // no sum of texts
+		{Aggregate: []string{"active:min"}}, // no minimum of yes/no
+		{Aggregate: []string{"maxWeightKg:yes"}},
+		{Aggregate: []string{"code:median"}},
 	} {
 		if _, err := l.Compile(q); err == nil {
 			t.Errorf("Compile(%+v) succeeded", q)

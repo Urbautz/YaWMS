@@ -3,6 +3,7 @@ package list
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -16,8 +17,11 @@ import (
 //     groups of the next level inside the opened ones, each with its count
 //     and aggregates.
 //
-// Aggregates are, per field: the number of distinct non-empty values, and
-// for numbers their sum. Totals are the same over all matching documents.
+// Aggregates are computed per field with the functions the request names
+// (AggFn): the number of distinct non-empty values, sum, average, minimum,
+// maximum, or for yes/no fields the number of yes or no. A field named
+// without a function gets its default: distinct values, and for numbers
+// also the sum. Totals are the same over all matching documents.
 
 // More request limits (filter.go has the others).
 const (
@@ -41,9 +45,10 @@ type Query struct {
 	Limit     int               `json:"limit,omitempty"`
 	// Totals asks for the aggregates over all matching documents.
 	Totals bool `json:"totals,omitempty"`
-	// Aggregate names the fields to compute aggregates for; empty: all
-	// fields that are not hidden.
-	Aggregate []string `json:"aggregate,omitempty"`
+	// Aggregate names the aggregates to compute: "field" (the field's
+	// default ones) or "field:fn" (fn an AggFn). Absent: the defaults of
+	// all fields that are not hidden; an empty list: none.
+	Aggregate []string `json:"aggregate"`
 	// TimeZone is the IANA time zone for days in the filter and for grouping
 	// by day, e.g. "Europe/Berlin"; empty: UTC.
 	TimeZone string `json:"timeZone,omitempty"`
@@ -60,7 +65,7 @@ type Compiled struct {
 	Pipeline bson.A
 	// GroupField is the field grouped by in groups mode, else nil.
 	GroupField *Field
-	Aggregate  []*Field
+	Aggregate  []Agg
 	// Totals: the result has totals (rows mode, asked for).
 	Totals bool
 	Loc    *time.Location
@@ -231,52 +236,155 @@ func hasKey(d bson.D, k string) bool {
 	return false
 }
 
-// aggregateFields resolves the requested aggregate fields; none requested
-// means every field that is not hidden.
-func (l *List) aggregateFields(names []string) ([]*Field, error) {
-	var out []*Field
-	if len(names) == 0 {
+// AggFn is an aggregate function of a field.
+type AggFn string
+
+const (
+	AggDistinct AggFn = "distinct" // distinct non-empty values; every type
+	AggSum      AggFn = "sum"      // numbers
+	AggAvg      AggFn = "avg"      // numbers
+	AggMin      AggFn = "min"      // every type but yes/no
+	AggMax      AggFn = "max"      // every type but yes/no
+	AggYes      AggFn = "yes"      // yes/no: how many are yes
+	AggNo       AggFn = "no"       // yes/no: how many are no
+)
+
+// prefix is the key of the function's accumulator: <prefix><field>.
+func (fn AggFn) prefix() string {
+	switch fn {
+	case AggDistinct:
+		return "d_"
+	case AggSum:
+		return "s_"
+	case AggAvg:
+		return "a_"
+	case AggMin:
+		return "n_"
+	case AggMax:
+		return "x_"
+	case AggYes:
+		return "y_"
+	case AggNo:
+		return "o_"
+	}
+	return ""
+}
+
+// allowsAgg reports whether fn applies to the field's type.
+func (f *Field) allowsAgg(fn AggFn) bool {
+	switch fn {
+	case AggDistinct:
+		return true
+	case AggSum, AggAvg:
+		return f.summable()
+	case AggMin, AggMax:
+		return f.Type != TypeBool
+	case AggYes, AggNo:
+		return f.Type == TypeBool
+	}
+	return false
+}
+
+// defaultAggs are the functions of a field named without one.
+func (f *Field) defaultAggs() []AggFn {
+	if f.summable() {
+		return []AggFn{AggDistinct, AggSum}
+	}
+	return []AggFn{AggDistinct}
+}
+
+// Agg is a field with the aggregate functions to compute for it.
+type Agg struct {
+	Field *Field
+	Fns   []AggFn
+}
+
+// aggregateFields resolves the requested aggregates ("field" or
+// "field:fn"), merged per field in the order first named; nil means the
+// defaults of every field that is not hidden.
+func (l *List) aggregateFields(specs []string) ([]Agg, error) {
+	var out []Agg
+	if specs == nil {
 		for i := range l.Fields {
-			if !l.Fields[i].Hidden {
-				out = append(out, &l.Fields[i])
+			if f := &l.Fields[i]; !f.Hidden {
+				out = append(out, Agg{Field: f, Fns: f.defaultAggs()})
 			}
 		}
 		return out, nil
 	}
-	for _, n := range names {
-		f, ok := l.Field(n)
+	for _, spec := range specs {
+		name, fnName, hasFn := strings.Cut(spec, ":")
+		f, ok := l.Field(name)
 		if !ok {
-			return nil, &FilterError{Path: []int{}, Field: n, Reason: ReasonUnknownField}
+			return nil, &FilterError{Path: []int{}, Field: name, Reason: ReasonUnknownField}
 		}
-		if !slices.Contains(out, f) {
-			out = append(out, f)
+		fns := f.defaultAggs()
+		if hasFn {
+			fn := AggFn(fnName)
+			if !f.allowsAgg(fn) {
+				return nil, &FilterError{Path: []int{}, Field: name, Reason: ReasonAggregate}
+			}
+			fns = []AggFn{fn}
+		}
+		i := slices.IndexFunc(out, func(a Agg) bool { return a.Field == f })
+		if i < 0 {
+			out = append(out, Agg{Field: f})
+			i = len(out) - 1
+		}
+		for _, fn := range fns {
+			if !slices.Contains(out[i].Fns, fn) {
+				out[i].Fns = append(out[i].Fns, fn)
+			}
 		}
 	}
 	return out, nil
 }
 
-// accumulators are the $group accumulators of the aggregates: d_<field> the
-// set of distinct values, s_<field> the sum. $addToSet keeps every distinct
-// value in memory, which is fine for master data; big collections (stock)
-// will need a separate $group per field.
-func accumulators(fields []*Field) bson.D {
+// accumulators are the $group accumulators of the aggregates, one per field
+// and function: d_<field> the set of distinct values, s_ the sum, a_ the
+// average, n_ the minimum, x_ the maximum, y_ and o_ the yes and no counts.
+// $addToSet keeps every distinct value in memory, which is fine for master
+// data; big collections (stock) will need a separate $group per field.
+func accumulators(aggs []Agg) bson.D {
 	var d bson.D
-	for _, f := range fields {
-		d = append(d, bson.E{Key: "d_" + f.Name, Value: bson.D{{Key: "$addToSet", Value: "$" + f.Name}}})
-		if f.summable() {
-			d = append(d, bson.E{Key: "s_" + f.Name, Value: bson.D{{Key: "$sum", Value: "$" + f.Name}}})
+	for _, a := range aggs {
+		ref := "$" + a.Field.Name
+		for _, fn := range a.Fns {
+			var acc bson.D
+			switch fn {
+			case AggDistinct:
+				acc = bson.D{{Key: "$addToSet", Value: ref}}
+			case AggSum:
+				acc = bson.D{{Key: "$sum", Value: ref}}
+			case AggAvg:
+				acc = bson.D{{Key: "$avg", Value: ref}}
+			case AggMin:
+				acc = bson.D{{Key: "$min", Value: ref}}
+			case AggMax:
+				acc = bson.D{{Key: "$max", Value: ref}}
+			case AggYes, AggNo:
+				acc = bson.D{{Key: "$sum", Value: bson.D{{Key: "$cond", Value: bson.A{
+					bson.D{{Key: "$eq", Value: bson.A{ref, fn == AggYes}}}, 1, 0,
+				}}}}}
+			}
+			d = append(d, bson.E{Key: fn.prefix() + a.Field.Name, Value: acc})
 		}
 	}
 	return d
 }
 
-// sizes is the $project after the accumulators: distinct sets become counts.
-func sizes(fields []*Field) bson.D {
+// sizes is the $project after the accumulators: distinct sets become
+// counts, the other accumulators stay as they are.
+func sizes(aggs []Agg) bson.D {
 	d := bson.D{{Key: "count", Value: 1}}
-	for _, f := range fields {
-		d = append(d, bson.E{Key: "d_" + f.Name, Value: bson.D{{Key: "$size", Value: "$d_" + f.Name}}})
-		if f.summable() {
-			d = append(d, bson.E{Key: "s_" + f.Name, Value: 1})
+	for _, a := range aggs {
+		for _, fn := range a.Fns {
+			key := fn.prefix() + a.Field.Name
+			if fn == AggDistinct {
+				d = append(d, bson.E{Key: key, Value: bson.D{{Key: "$size", Value: "$" + key}}})
+			} else {
+				d = append(d, bson.E{Key: key, Value: 1})
+			}
 		}
 	}
 	return d

@@ -147,6 +147,187 @@
   background: var(--c-border);
 }
 
+/* --- the column dialog (columns.ts) --- */
+
+.g-dialog {
+  width: min(560px, calc(100vw - 2 * var(--sp-6)));
+  max-height: calc(100dvh - 2 * var(--sp-6));
+  padding: 0;
+  overflow: hidden;
+  background: var(--c-surface);
+  border: 1px solid var(--c-border-strong);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  color: var(--c-text);
+
+  &::backdrop {
+    background: rgb(0 0 0 / 0.55);
+  }
+
+  & select {
+    height: var(--control-h);
+    padding: 0 var(--sp-3);
+    background: var(--c-surface-2);
+    border: 1px solid var(--c-border-strong);
+    border-radius: var(--radius);
+    color: var(--c-text);
+    font: inherit;
+
+    &:focus {
+      outline: none;
+      border-color: var(--c-accent);
+      box-shadow: 0 0 0 3px var(--c-accent-ring);
+    }
+  }
+}
+
+.g-dialog-box {
+  display: flex;
+  flex-direction: column;
+  max-height: inherit;
+}
+
+.g-dialog-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-5);
+  padding: var(--sp-6) var(--sp-6) var(--sp-4);
+
+  & > div {
+    flex: 1;
+  }
+
+  & h2 {
+    margin: 0 0 var(--sp-2);
+    font-size: var(--fs-lg);
+    font-weight: 650;
+  }
+
+  & p {
+    margin: 0;
+    color: var(--c-text-muted);
+  }
+}
+
+.g-dialog-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-4);
+  padding: var(--sp-5) var(--sp-6);
+  border-top: 1px solid var(--c-border);
+}
+
+.g-dialog-spacer {
+  flex: 1;
+}
+
+.g-coldialog-error {
+  margin: var(--sp-3) var(--sp-6) 0;
+}
+
+.g-collist {
+  flex: 1;
+  min-height: 120px;
+  margin: 0;
+  padding: var(--sp-2) var(--sp-4);
+  overflow: auto;
+  list-style: none;
+  border-top: 1px solid var(--c-border);
+}
+
+.g-colitem {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: 34px;
+  padding: var(--sp-1) var(--sp-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+
+  &:hover {
+    background: var(--c-surface-2);
+  }
+
+  & .g-colagg {
+    width: 150px;
+    height: 26px;
+    font-size: var(--fs-sm);
+  }
+}
+
+.g-colhandle {
+  cursor: grab;
+  touch-action: none;
+}
+
+.g-colcheck {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--sp-3);
+  min-width: 0;
+  cursor: pointer;
+
+  & input {
+    width: 14px;
+    height: 14px;
+    margin: 0;
+    accent-color: var(--c-accent);
+  }
+}
+
+.g-colname {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.g-col-hidden .g-colname {
+  color: var(--c-text-faint);
+}
+
+/* the pin: grey, a click freezes up to its column; on frozen columns in the accent colour */
+.g-colpin {
+  color: var(--c-text-faint);
+
+  &[aria-pressed="true"] {
+    color: var(--c-accent);
+  }
+}
+
+.g-col-frozen {
+  background: var(--c-accent-soft);
+
+  &:hover {
+    background: var(--c-accent-soft);
+  }
+}
+
+/* the line after the last frozen column */
+.g-col-frozenlast {
+  box-shadow: 0 2px 0 -1px var(--c-accent);
+  margin-bottom: var(--sp-2);
+}
+
+.g-collist-dragging {
+  cursor: grabbing;
+
+  & .g-colitem:hover:not(.g-col-dragging, .g-col-frozen) {
+    background: none;
+  }
+}
+
+.g-col-dragging {
+  border-color: var(--c-accent);
+  background: var(--c-surface-3);
+  box-shadow: var(--shadow);
+
+  & .g-colhandle {
+    cursor: grabbing;
+  }
+}
+
 /* --- the grid --- */
 
 yawms-grid {
@@ -171,36 +352,34 @@ yawms-grid {
   font-size: var(--fs-sm);
 }
 
-.g-grouplabel {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-2);
+.g-columnsbutton,
+.g-groupbutton {
+  color: var(--c-text-muted);
+
+  &:hover {
+    color: var(--c-text);
+  }
 }
 
-.g-groupchips {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--sp-2);
-}
-
-.g-groupsep {
-  color: var(--c-text-faint);
-}
-
-.g-chip {
-  display: inline-flex;
-  align-items: center;
+/* Group by: the grouping as its text ("Active › Created"), the caret after it */
+.g-groupbutton {
   gap: var(--sp-1);
-  height: 22px;
-  padding: 0 var(--sp-1) 0 var(--sp-3);
-  background: var(--c-accent-soft);
-  border: 1px solid color-mix(in srgb, var(--c-accent) 35%, transparent);
-  border-radius: 11px;
-  color: var(--c-text);
+  max-width: 100%;
+
+  & .btn-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  &.g-grouped {
+    color: var(--c-text);
+  }
 }
 
-.g-chip-x,
+.g-groupcaret {
+  margin-right: calc(-1 * var(--sp-2));
+}
+
 .fb-chip-x {
   display: inline-grid;
   place-items: center;
@@ -225,12 +404,6 @@ yawms-grid {
   &:focus-visible {
     outline: 2px solid var(--c-accent);
   }
-}
-
-.g-groupadd {
-  height: 22px;
-  padding: 0 var(--sp-2);
-  font-size: var(--fs-sm);
 }
 
 .g-count {
@@ -498,32 +671,70 @@ yawms-grid {
 }
 
 .g-agg {
-  gap: var(--sp-3);
+  gap: var(--sp-2);
   color: var(--c-text-muted);
   font-size: var(--fs-sm);
   font-variant-numeric: tabular-nums;
 
-  /* too narrow: cut on the right, never the sum's start */
+  /* too narrow: cut on the right, never the value's start */
   &.g-num {
     justify-content: safe flex-end;
   }
 }
 
-.g-agg-sum {
-  flex: none;
-  color: var(--c-text);
-  font-weight: 600;
-}
-
-.g-agg-distinct {
+/* "Σ", "Min", "distinct" …: gives way first when the column is narrow */
+.g-agg-label {
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   color: var(--c-text-faint);
 }
 
-.g-total .g-agg-sum {
-  color: var(--c-accent);
+.g-agg-value {
+  flex: 0 0 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+  color: var(--c-text);
+  font-weight: 700;
+}
+
+/*
+ * Frozen columns (and then the check column): stick to the left when the
+ * grid scrolls sideways. Opaque, in the colour of their row: --g-base is
+ * the row's background, --g-tint a translucent layer on it (selection).
+ */
+.g-cell.g-frozen {
+  position: sticky;
+  z-index: 2;
+  background: linear-gradient(var(--g-tint, transparent), var(--g-tint, transparent)), var(--g-base, var(--c-surface));
+}
+
+.g-frozen-last {
+  box-shadow: inset -1px 0 0 var(--c-border-strong);
+}
+
+.g-head,
+.g-foot,
+.g-grouprow,
+.g-data:hover {
+  --g-base: var(--c-surface-2);
+}
+
+.g-grouprow:hover {
+  --g-base: var(--c-surface-3);
+}
+
+.g-selected,
+.g-selected:hover {
+  --g-base: var(--c-surface);
+  --g-tint: var(--c-accent-soft);
+}
+
+/* the active row's mark is on the row, under the frozen check cell: repeat it there */
+.g-active > .g-frozen:first-child {
+  box-shadow: inset 2px 0 0 var(--c-accent);
 }
 
 .g-skeleton {
