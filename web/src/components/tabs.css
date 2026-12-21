@@ -187,46 +187,49 @@
  * The collapsed rail: icons only, in a narrow column. While the pointer is
  * on it (rail-open, set by tabs.ts after a short delay, so passing over it
  * does nothing) or the keyboard focus is in it, it opens to full width over
- * the work area; its content switches at the same moment.
+ * the work area; its content switches at the same moment. Only on wide
+ * screens: on narrow ones the rail is a horizontal strip that scrolls.
  */
-.workspace.rail-collapsed {
-  --rail-collapsed: 56px;
-  grid-template-columns: var(--rail-collapsed) minmax(0, 1fr);
+@media (width > 720px) {
+  .workspace.rail-collapsed {
+    --rail-collapsed: 56px;
+    grid-template-columns: var(--rail-collapsed) minmax(0, 1fr);
 
-  & .tabrail {
-    position: relative;
-    z-index: 20;
-    width: var(--rail-collapsed);
-    overflow-x: hidden;
-    transition: width 120ms ease, box-shadow 120ms ease;
+    & .tabrail {
+      position: relative;
+      z-index: 20;
+      width: var(--rail-collapsed);
+      overflow-x: hidden;
+      transition: width 120ms ease, box-shadow 120ms ease;
 
-    &.rail-open,
-    &:has(:focus-visible) {
-      width: 220px;
-      box-shadow: var(--shadow);
-    }
-  }
-
-  & .tabrail:not(.rail-open, :has(:focus-visible)) {
-    & .tab-title,
-    & .tab-close,
-    & .tab-new-label,
-    & .tab-collapse-label {
-      display: none;
+      &.rail-open,
+      &:has(:focus-visible) {
+        width: 220px;
+        box-shadow: var(--shadow);
+      }
     }
 
-    & .tab,
-    & .tab-new,
-    & .tab-collapse {
-      justify-content: center;
-      padding: 0;
-    }
+    & .tabrail:not(.rail-open, :has(:focus-visible)) {
+      & .tab-title,
+      & .tab-close,
+      & .tab-new-label,
+      & .tab-collapse-label {
+        display: none;
+      }
 
-    & .tab-sub {
-      margin-left: var(--sp-4);
+      & .tab,
+      & .tab-new,
+      & .tab-collapse {
+        justify-content: center;
+        padding: 0;
+      }
 
-      &::before {
-        left: calc(-1 * var(--sp-3));
+      & .tab-sub {
+        margin-left: var(--sp-4);
+
+        &::before {
+          left: calc(-1 * var(--sp-3));
+        }
       }
     }
   }
@@ -366,10 +369,6 @@
   /* across, the strip scrolls: nothing to collapse */
   .tab-collapse {
     display: none;
-  }
-
-  .workspace.rail-collapsed .tabrail {
-    width: auto;
   }
 
   .tabpanel {
