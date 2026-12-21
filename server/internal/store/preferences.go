@@ -25,6 +25,9 @@ type Preferences struct {
 	TimeZone           string `bson:"timeZone" json:"timeZone"` // "" = the browser's
 	WeightUnit         string `bson:"weightUnit" json:"weightUnit"`
 	LengthUnit         string `bson:"lengthUnit" json:"lengthUnit"`
+	// OpenInSubTab: records opened from a list open in a sub-tab. Optional in
+	// the schema (added in v7), so it is left out while false.
+	OpenInSubTab bool `bson:"openInSubTab,omitempty" json:"openInSubTab"`
 }
 
 // The allowed values, kept equal to schema/collections/base.user.json (a

@@ -2,16 +2,22 @@
 // grid and the detail panel (src/grid/), on the session's list API
 // (GET /api/list/{id}/meta etc., server/internal/child/lists.go).
 //
-//   ┌ toolbar: Refresh▾ · search · Filter · New · Delete · Copy · Columns ┐
+//   ┌ toolbar: Refresh▾ · search · Filter · View · Edit · New · Delete · Copy · Columns ┐
 //   │ filter chips (if any), the filter editor (when open)             │
 //   │ ┌ grid ─────────────────────────────┐ ┃ ┌ detail panel ────────┐ │
-//   │ │                                   │ ┃ │ title   ↑ ↓ Edit  ✕  │ │
+//   │ │                                   │ ┃ │ Details ↑ ↓ Edit ⧉ ✕ │ │
 //   └─┴───────────────────────────────────┴─┸─┴──────────────────────┴─┘
 //
 // Single click selects a row (and shows it in the panel if that is open),
-// double-click or Enter opens it. The panel can be resized with the
-// separator (mouse or ArrowLeft/ArrowRight). On narrow screens it covers
-// the grid.
+// double-click or Enter opens it: in the panel, or in a sub-tab
+// (recordview.ts) if the user's setting "Always open records in a sub-tab"
+// is on; the panel's pop-out button moves the record there too. While
+// several rows are selected, the panel goes through them ("Details (2/5)")
+// and offers "Save for all". The panel can be resized with the separator
+// (mouse or ArrowLeft/ArrowRight). On narrow screens it covers the grid.
+//
+// Saves and deletes are announced (announceChange), so other tabs of the
+// same list (and its sub-tabs) show them.
 //
 // Filter (with the history time), sort, grouping, columns, the open record
 // and the auto-refresh interval are the view's state: the tab keeps it
@@ -32,13 +38,17 @@ import "../grid/record.ts";
 import type { YawmsFilterBar } from "../grid/filterbar.ts";
 import type { YawmsGrid } from "../grid/grid.ts";
 import { formatCount, formatTime } from "../grid/format.ts";
-import { effectiveTimeZone, formatDecimal } from "../grid/prefs.ts";
+import { effectiveTimeZone, formatDecimal, preferences } from "../grid/prefs.ts";
 import { iconButton, openMenu } from "../grid/popup.ts";
-import type { YawmsRecord } from "../grid/record.ts";
+import { recordName, type SelectionRef, type YawmsRecord } from "../grid/record.ts";
 import { DataError, type DataSource, type FilterGroup, type HistoryResult, type ListMeta, type Row, type Use, type ViewState } from "../grid/types.ts";
 import { messageBar } from "./messagebar.ts";
 
 const strings = {
+  view: "View",
+  viewHint: "Open the selected rows, the first one shown, the others with ↑ ↓",
+  edit: "Edit",
+  editHint: "Edit the selected rows: the first one shown; Save for all changes them all",
   newRecord: "New",
   newHint: "Create a new record",
   copy: "Copy",
@@ -75,12 +85,42 @@ const strings = {
   invalidFilter: "The server did not accept the filter: see the highlighted condition.",
   copyFailed: "Copying is not allowed by the browser here.",
   saved: (name: string) => `${name} saved.`,
+  savedAll: (n: number) => `Saved in ${n} records.`,
   created: (name: string) => `${name} created.`,
   notFound: "The record is no longer there.",
 } as const;
 
 /** The error codes after which the session has to start over. */
-const sessionCodes = new Set(["notLoggedIn", "passwordChangeRequired", "selectionRequired", "userInactive"]);
+export const sessionCodes: ReadonlySet<string> = new Set(["notLoggedIn", "passwordChangeRequired", "selectionRequired", "userInactive"]);
+
+/** Records of a list that were saved or deleted (announceChange). */
+export interface RecordChange {
+  list: string;
+  rows?: Row[];
+  deleted?: string[];
+  /** The view that changed them; it shows the change already. */
+  origin: Element;
+}
+
+const changeEvent = "yawms:recordchange";
+
+/** Tells the other views of list (other tabs, sub-tabs) that records were saved or deleted. */
+export function announceChange(list: string, origin: Element, change: { rows?: Row[]; deleted?: string[] }): void {
+  document.dispatchEvent(new CustomEvent<RecordChange>(changeEvent, { detail: { list, origin, ...change } }));
+}
+
+/** Calls run for changes of list made by other views, as long as view is in the page. */
+export function onRecordChange(view: Element, list: string, run: (change: RecordChange) => void): void {
+  const listener = (ev: Event) => {
+    if (!view.isConnected) {
+      document.removeEventListener(changeEvent, listener);
+      return;
+    }
+    const change = (ev as CustomEvent<RecordChange>).detail;
+    if (change.list === list && change.origin !== view) run(change);
+  };
+  document.addEventListener(changeEvent, listener);
+}
 
 /** Loads a list's description; undefined if the menu point has no list (yet). Throws DataError. */
 export function loadListMeta(id: string): Promise<ListMeta | undefined> {
@@ -103,7 +143,7 @@ async function call<T>(method: "GET" | "POST", url: string, body?: unknown, sign
 }
 
 /** The DataSource of list id on the server, with the preferred time zone for days. */
-function remoteSource(id: string): DataSource {
+export function remoteSource(id: string): DataSource {
   const base = `/api/list/${encodeURIComponent(id)}`;
   const timeZone = effectiveTimeZone();
   const need = <T>(v: T | undefined): T => {
@@ -128,6 +168,8 @@ export interface ListHost {
   /** The view's state as the tab remembers it. */
   state: ViewState | undefined;
   saveState(state: ViewState): void;
+  /** Opens a record in a sub-tab of the list's tab, with the selected rows if it is one of them; edit: in edit mode. */
+  openRecord?(record: { id: string; title: string; selection: SelectionRef[]; edit?: boolean }): void;
 }
 
 /** Reports a failed request to the message bar; a lost session goes back to the login. */
@@ -153,6 +195,8 @@ export function renderList(content: HTMLElement, meta: ListMeta, host: ListHost)
   const state: ViewState = { ...(host.state ?? {}) };
   const save = () => host.saveState({ ...state });
   const label = (row: Row) => String(row[meta.key] ?? row[meta.label] ?? meta.title);
+  // Read when the view is built: saving the settings rebuilds every tab.
+  const subTabs = host.openRecord !== undefined && preferences().openInSubTab === true;
 
   const root = document.createElement("div");
   root.className = "lv";
@@ -180,6 +224,18 @@ export function renderList(content: HTMLElement, meta: ListMeta, host: ListHost)
   const filterSlot = document.createElement("div");
   filterSlot.className = "lv-filter";
   toolbar.append(filterSlot);
+  // View / Edit: the selected rows, the first one shown ("Details (1/5)").
+  const view = iconButton("visibility", strings.viewHint, "g-button lv-view", strings.view);
+  view.disabled = true;
+  view.addEventListener("click", () => openSelected(false));
+  toolbar.append(view);
+  let edit: HTMLButtonElement | undefined;
+  if (meta.canWrite) {
+    edit = iconButton("edit", strings.editHint, "g-button lv-edit", strings.edit);
+    edit.disabled = true;
+    edit.addEventListener("click", () => openSelected(true));
+    toolbar.append(edit);
+  }
   let add: HTMLButtonElement | undefined;
   if (meta.canWrite) {
     add = iconButton("add", strings.newHint, "g-button lv-new", strings.newRecord);
@@ -250,6 +306,7 @@ export function renderList(content: HTMLElement, meta: ListMeta, host: ListHost)
     canWrite: meta.canWrite,
     canDelete: meta.canDelete,
     canHistory: meta.canHistory,
+    popOut: host.openRecord !== undefined && !subTabs,
   });
   record.setAsOf(state.asOf);
 
@@ -282,10 +339,17 @@ export function renderList(content: HTMLElement, meta: ListMeta, host: ListHost)
   let selected = 0;
   const updateToolbar = () => {
     copy.disabled = selected === 0;
+    view.disabled = selected === 0;
+    if (edit) edit.disabled = selected === 0 || state.asOf !== undefined;
     if (del) del.disabled = selected === 0 || state.asOf !== undefined;
     if (add) add.disabled = state.asOf !== undefined;
     const why = state.asOf ? strings.asOfReadOnly : "";
-    for (const b of [add, del]) if (b) b.title = why || (b === add ? strings.newHint : strings.deleteHint);
+    const hints = new Map([
+      [add, strings.newHint],
+      [edit, strings.editHint],
+      [del, strings.deleteHint],
+    ]);
+    for (const [b, hint] of hints) if (b) b.title = why || hint;
   };
   const showRow = (row: Row, focus: boolean) => {
     openPanel();
@@ -295,6 +359,37 @@ export function renderList(content: HTMLElement, meta: ListMeta, host: ListHost)
     save();
     if (focus) record.focusTitle();
   };
+  /** The selected rows, for the panel: "Details (2/5)", Save for all. */
+  const selectionRefs = (): SelectionRef[] =>
+    grid.selectedRows.map((r) => ({ id: r.id, ...(r.version !== undefined ? { version: r.version } : {}), label: recordName(r, meta.key, meta.label) || label(r) }));
+  /** Opens row in a sub-tab, with the selection if row is part of it; edit: in edit mode. */
+  const openSubTab = (row: Row, edit = false) => {
+    const selection = selectionRefs();
+    host.openRecord?.({
+      id: row.id,
+      title: recordName(row, meta.key, meta.label) || meta.title,
+      selection: selection.length > 1 && selection.some((r) => r.id === row.id) ? selection : [],
+      edit,
+    });
+  };
+  /**
+   * View / Edit: the first selected row, with the others to go through and
+   * (in edit mode) to save for all. In a sub-tab if the user's setting says
+   * so (not while the list shows a past state), else in the panel.
+   */
+  function openSelected(editing: boolean): void {
+    const first = grid.selectedRows[0];
+    if (!first || (editing && state.asOf)) return;
+    if (subTabs && !state.asOf) {
+      openSubTab(first, editing);
+      return;
+    }
+    if (record.recordId !== first.id || record.hidden) {
+      if (!record.confirmDiscard()) return;
+      showRow(first, !editing);
+    }
+    if (editing && !record.dirty) record.edit(); // changes being made stay
+  }
 
   split.addEventListener("pointerdown", (ev) => {
     ev.preventDefault();
@@ -344,6 +439,10 @@ export function renderList(content: HTMLElement, meta: ListMeta, host: ListHost)
   });
   grid.addEventListener("rowopen", (ev) => {
     const { row } = (ev as CustomEvent<{ row: Row }>).detail;
+    if (state.asOf === undefined && subTabs) {
+      openSubTab(row);
+      return;
+    }
     if (record.recordId === row.id && !record.hidden) {
       record.focusTitle();
       return;
@@ -361,6 +460,7 @@ export function renderList(content: HTMLElement, meta: ListMeta, host: ListHost)
   grid.addEventListener("selectionchange", (ev) => {
     selected = (ev as CustomEvent<{ count: number }>).detail.count;
     updateToolbar();
+    record.setSelection(selectionRefs());
   });
   grid.addEventListener("dataerror", (ev) => {
     const { error } = (ev as CustomEvent<{ error: unknown }>).detail;
@@ -374,6 +474,7 @@ export function renderList(content: HTMLElement, meta: ListMeta, host: ListHost)
   grid.addEventListener("notice", (ev) => messageBar.info((ev as CustomEvent<{ message: string }>).detail.message));
   grid.addEventListener("loaded", (ev) => {
     const { count, ms } = (ev as CustomEvent<{ count: number | undefined; ms: number }>).detail;
+    record.setSelection(selectionRefs()); // the rows as loaded now, with their versions
     if (count === undefined) return;
     const s = formatDecimal(ms / 1000, 2, 2);
     messageBar.status(
@@ -388,9 +489,20 @@ export function renderList(content: HTMLElement, meta: ListMeta, host: ListHost)
   });
   record.addEventListener("reloaded", (ev) => grid.updateRow((ev as CustomEvent<{ row: Row }>).detail.row));
   record.addEventListener("navigate", (ev) => {
-    const { dir } = (ev as CustomEvent<{ dir: 1 | -1 }>).detail;
+    const { dir, ref } = (ev as CustomEvent<{ dir: 1 | -1; ref?: SelectionRef }>).detail;
+    if (ref) {
+      // Through the selection: the selected rows are loaded.
+      const next = grid.selectedRows.find((r) => r.id === ref.id);
+      if (next) showRow(next, false);
+      return;
+    }
     const next = grid.neighbor(record.recordId, dir);
     if (next) showRow(next, false);
+  });
+  record.addEventListener("popout", (ev) => {
+    const { row } = (ev as CustomEvent<{ row: Row }>).detail;
+    closePanel(); // first: it focuses the grid, the sub-tab then takes the focus
+    openSubTab(row);
   });
   record.addEventListener("saved", (ev) => {
     const { row, created } = (ev as CustomEvent<{ row: Row; created: boolean }>).detail;
@@ -402,6 +514,18 @@ export function renderList(content: HTMLElement, meta: ListMeta, host: ListHost)
     // totals change. Open groups stay open.
     grid.reload(true);
     grid.setActive(row.id);
+    announceChange(meta.id, root, { rows: [row] });
+  });
+  record.addEventListener("savedall", (ev) => {
+    const { rows, failed } = (ev as CustomEvent<{ rows: Row[]; failed: { error: unknown }[] }>).detail;
+    const lost = failed.find(({ error }) => error instanceof DataError && sessionCodes.has(error.code));
+    if (lost) reportListError(lost.error);
+    else if (failed.length === 0) messageBar.ok(strings.savedAll(rows.length));
+    // (what failed is in the panel and, through "problem", in the message bar)
+    for (const r of rows) grid.updateRow(r);
+    grid.reload(true);
+    if (rows[0]) grid.setActive(rows[0].id);
+    announceChange(meta.id, root, { rows });
   });
 
   record.addEventListener("deleted", (ev) => {
@@ -410,6 +534,19 @@ export function renderList(content: HTMLElement, meta: ListMeta, host: ListHost)
     grid.clearSelection();
     closePanel();
     grid.reload(true);
+    announceChange(meta.id, root, { deleted: [row.id] });
+  });
+
+  // Saved or deleted in another view of this list (a sub-tab, another tab).
+  onRecordChange(root, meta.id, (change) => {
+    for (const r of change.rows ?? []) grid.updateRow(r);
+    grid.reload(true);
+    if (record.hidden || record.dirty || state.asOf) return;
+    if (change.deleted?.includes(record.recordId)) closePanel();
+    else {
+      const r = change.rows?.find((x) => x.id === record.recordId);
+      if (r) record.show(r);
+    }
   });
 
   // Delete the selected rows, one after the other; report what failed.
@@ -420,10 +557,12 @@ export function renderList(content: HTMLElement, meta: ListMeta, host: ListHost)
     del.disabled = true;
     let done = 0;
     const failed: string[] = [];
+    const deleted: string[] = [];
     for (const row of rows) {
       try {
         await source.delete(row.id, row.version ?? 0);
         done++;
+        deleted.push(row.id);
         if (record.recordId === row.id) closePanel();
       } catch (err) {
         if (err instanceof DataError && sessionCodes.has(err.code)) {
@@ -435,6 +574,7 @@ export function renderList(content: HTMLElement, meta: ListMeta, host: ListHost)
     }
     grid.clearSelection();
     grid.reload(true);
+    if (deleted.length > 0) announceChange(meta.id, root, { deleted });
     if (failed.length === 0) messageBar.ok(rows.length === 1 ? strings.deleted(label(rows[0]!)) : strings.deletedN(done));
     else messageBar.error([...(done > 0 ? [strings.deletedN(done)] : []), ...failed].join(" "));
   });

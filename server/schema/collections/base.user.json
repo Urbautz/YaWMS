@@ -1,13 +1,14 @@
 {
   "name": "base.user",
-  "version": 6,
+  "version": 7,
   "changelog": [
     "v1: initial",
     "v2: optional mustChangePassword (set for the bootstrapped admin user)",
     "v3: JSON schema file; history enabled, passwordHash excluded from history",
     "v4: required warehouses and companies the user may work in/for; [\"*\"] = all",
     "v5: optional lastSelection: the warehouse, role and device chosen at the last login, preselected at the next",
-    "v6: optional preferences: how numbers, amounts, dates, times, weights and lengths are shown to the user"
+    "v6: optional preferences: how numbers, amounts, dates, times, weights and lengths are shown to the user",
+    "v7: optional preferences.openInSubTab: records opened from a list always open in a sub-tab"
   ],
   "history": true,
   "historyExclude": ["passwordHash"],
@@ -80,7 +81,8 @@
           "showSeconds": { "bsonType": "bool", "description": "Times show seconds" },
           "timeZone": { "bsonType": "string", "description": "IANA time zone for dates and times, e.g. Europe/Berlin (existence checked in Go); \"\" = the browser's", "pattern": "^([A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9_+-]+)*)?$", "maxLength": 64 },
           "weightUnit": { "enum": ["mg", "g", "kg", "lb"], "description": "Unit weights are shown and entered in" },
-          "lengthUnit": { "enum": ["mm", "cm", "m", "in", "yd"], "description": "Unit lengths are shown and entered in" }
+          "lengthUnit": { "enum": ["mm", "cm", "m", "in", "yd"], "description": "Unit lengths are shown and entered in" },
+          "openInSubTab": { "bsonType": "bool", "description": "Optional: records opened from a list open in a sub-tab, not in the detail panel; missing = false" }
         }
       },
       "active": { "bsonType": "bool", "description": "Inactive users cannot log in" },

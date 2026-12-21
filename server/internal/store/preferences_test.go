@@ -6,6 +6,7 @@ import (
 	"os"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -86,11 +87,12 @@ func TestSavePreferences(t *testing.T) {
 		p.TimeFormat, p.CurrencyPosition = preferenceChoices["timeFormat"][i%2], preferenceChoices["currencyPosition"][i%2]
 		p.CurrencyDecimals, p.ShowSeconds = preferenceChoices["currencyDecimals"][i%2], i%2 == 0
 		p.TimeZone = []string{"", "UTC", "America/New_York"}[i%3]
+		p.OpenInSubTab = i%2 == 1
 		if err := s.SavePreferences(ctx, admin.ID, p, "user:admin"); err != nil {
 			t.Fatalf("save %+v: %v", p, err)
 		}
 	}
-	p.DecimalSeparator, p.ThousandsSeparator = ".", ","
+	p.DecimalSeparator, p.ThousandsSeparator, p.OpenInSubTab = ".", ",", true
 	if err := s.SavePreferences(ctx, admin.ID, p, "user:admin"); err != nil {
 		t.Fatalf("save %+v: %v", p, err)
 	}
@@ -141,12 +143,20 @@ func TestPreferencesSchema(t *testing.T) {
 			t.Errorf("%s: schema enum %q, Go %q", field, got, choices)
 		}
 	}
-	var fields []string
+	// Every struct field is in the schema, required unless optional (omitempty).
+	var fields, required []string
 	typ := reflect.TypeFor[Preferences]()
 	for i := range typ.NumField() {
-		fields = append(fields, typ.Field(i).Tag.Get("json"))
+		name := typ.Field(i).Tag.Get("json")
+		fields = append(fields, name)
+		if _, ok := schema.Properties[name]; !ok {
+			t.Errorf("%s: not in the schema", name)
+		}
+		if !strings.HasSuffix(typ.Field(i).Tag.Get("bson"), ",omitempty") {
+			required = append(required, name)
+		}
 	}
-	if !slices.Equal(fields, schema.Required) || len(schema.Properties) != len(fields) {
-		t.Errorf("schema fields %q (required), struct %q", schema.Required, fields)
+	if !slices.Equal(required, schema.Required) || len(schema.Properties) != len(fields) {
+		t.Errorf("schema: required %q, %d properties; struct: required %q, fields %q", schema.Required, len(schema.Properties), required, fields)
 	}
 }

@@ -131,7 +131,7 @@ History indexes: `docId_version_unique`, `changedAt`, `changedBy_changedAt`.
 | `base.devicetype` | yes | 3 |
 | `base.device` | yes | 2 |
 | `base.role` | yes | 3 |
-| `base.user` | yes, `passwordHash` excluded | 6 |
+| `base.user` | yes, `passwordHash` excluded | 7 |
 | `base.warehouse` | yes | 2 |
 | `sys.process` | no (runtime state) | 1 |
 | `sys.session` | no (runtime state) | 1 |
@@ -213,7 +213,7 @@ A warehouse run by the operator. Any company can have stock in any warehouse, so
 | `lastSelection` | object | optional; what the user chose at the last login, preselected at the next: `warehouse`, `role` (codes), `device` (code, optional), `at` (date). Written only when the choice differs from the stored one |
 | `preferences` | object | optional; the user's settings (gear in the main menu): how values are shown and typed. Missing until first saved; until then the browser's conventions apply. Written by the user, only when changed. See below |
 
-**`preferences`** (all fields required once the object exists; the browser formats with them, `web/src/grid/prefs.ts`):
+**`preferences`** (all fields but `openInSubTab` required once the object exists; the browser formats with them, `web/src/grid/prefs.ts`):
 
 | Field | Values | Notes |
 |-------|--------|-------|
@@ -229,6 +229,7 @@ A warehouse run by the operator. Any company can have stock in any warehouse, so
 | `timeZone` | IANA name, or `""` | `""` = the browser's. Also the zone of days in list filters and grouping. Existence checked in Go |
 | `weightUnit` | `mg`, `g`, `kg`, `lb` | Weights are shown, filtered and typed in this unit |
 | `lengthUnit` | `mm`, `cm`, `m`, `in`, `yd` | Lengths likewise |
+| `openInSubTab` | bool, optional (since v7) | Records opened from a list open in a sub-tab instead of the detail panel. Missing = false; not stored while false |
 
 Units only change what the user sees and types: a field keeps its stored unit (e.g. `maxWeightKg` in kg), and typed values are converted to it exactly (1 lb = 0.45359237 kg, 1 in = 0.0254 m). The filter's text expression keeps the stored units.
 

@@ -46,6 +46,11 @@
   }
 }
 
+/* A record in a sub-tab (recordview.ts): the detail panel, full-size */
+.fn-record .fn-content > yawms-record {
+  flex: 1;
+}
+
 .lv {
   --lv-panel: 420px;
   container: lv / inline-size;

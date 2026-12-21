@@ -98,10 +98,11 @@
 {{end}}
 
 {{/*
-  The user's settings, opened by the gear in the main menu: how numbers,
-  amounts, dates, times, weights and lengths are shown. A modal dialog; its
-  script is src/components/settings.ts, which also fills the choices (their
-  texts show examples) and the preview.
+  The user's settings, opened by the gear in the main menu, in tabs: Formats
+  (how numbers, amounts, dates, times, weights and lengths are shown) and
+  Lists (how records open). A modal dialog; its script is
+  src/components/settings.ts, which also fills the choices (their texts show
+  examples) and switches the tabs.
 */}}
 {{define "settings"}}
 <dialog class="settings" id="settings" aria-labelledby="settings-title" aria-describedby="settings-intro">
@@ -109,14 +110,23 @@
     <header class="settings-head">
       <div>
         <h2 id="settings-title">Settings</h2>
-        <p id="settings-intro">How numbers, dates and units are shown to you, and how you type them. Saved for your user, on every device.</p>
+        <p id="settings-intro">How the application shows things to you and works for you. Saved for your user, on every device.</p>
       </div>
       <button type="button" class="settings-close" id="settings-close" aria-label="Close" title="Close (Esc)">
         <span class="icon" aria-hidden="true" translate="no">close</span>
       </button>
     </header>
 
-    <div class="settings-body">
+    <div class="settings-tabs" role="tablist" aria-label="Settings">
+      <button type="button" class="settings-tab" role="tab" id="settings-tab-formats" aria-controls="settings-formats" aria-selected="true">
+        <span class="icon icon-sm" aria-hidden="true" translate="no">tune</span>Formats
+      </button>
+      <button type="button" class="settings-tab" role="tab" id="settings-tab-lists" aria-controls="settings-lists" aria-selected="false" tabindex="-1">
+        <span class="icon icon-sm" aria-hidden="true" translate="no">table_rows</span>Lists
+      </button>
+    </div>
+
+    <div class="settings-body" role="tabpanel" id="settings-formats" aria-labelledby="settings-tab-formats">
       <fieldset class="settings-group">
         <legend><span class="icon icon-sm" aria-hidden="true" translate="no">pin</span>Numbers</legend>
         <label class="settings-field">Decimal separator<select name="decimalSeparator"></select></label>
@@ -148,11 +158,14 @@
         <label class="settings-field">Lengths<select name="lengthUnit"></select></label>
         <p class="settings-note">Weights and lengths are shown, filtered and entered in these units, and stored exactly as before.</p>
       </fieldset>
+    </div>
 
-      <section class="settings-preview" aria-labelledby="settings-preview-title">
-        <h3 id="settings-preview-title">Preview</h3>
-        <dl id="settings-preview"></dl>
-      </section>
+    <div class="settings-body" role="tabpanel" id="settings-lists" aria-labelledby="settings-tab-lists" hidden>
+      <fieldset class="settings-group">
+        <legend><span class="icon icon-sm" aria-hidden="true" translate="no">open_in_new</span>Opening records</legend>
+        <label class="settings-check"><input type="checkbox" name="openInSubTab">Always open records in a sub-tab</label>
+        <p class="settings-note">Otherwise a record opens in the panel next to the list, with a button to move it to a sub-tab.</p>
+      </fieldset>
     </div>
 
     <p class="message settings-error" id="settings-error" role="alert" hidden></p>

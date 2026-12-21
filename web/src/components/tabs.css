@@ -39,6 +39,25 @@
   }
 }
 
+/* A sub-tab (a record of a list): indented under the list's tab, on a guide line */
+.tab-sub {
+  margin-left: var(--sp-6);
+
+  &::before {
+    position: absolute;
+    top: calc(-1 * var(--sp-1));
+    bottom: 0;
+    left: calc(-1 * var(--sp-4));
+    border-left: 1px solid var(--c-border-strong);
+    content: "";
+  }
+
+  & .tab {
+    gap: var(--sp-3);
+    height: calc(var(--control-h) - 4px);
+  }
+}
+
 .tab {
   display: flex;
   flex: 1;
@@ -228,6 +247,21 @@
   .tab-item {
     flex: none;
     width: 160px;
+  }
+
+  /* across: a sub-tab follows its list's tab, joined by a short line */
+  .tab-sub {
+    width: 140px;
+    margin-left: var(--sp-4);
+
+    &::before {
+      top: 50%;
+      bottom: auto;
+      left: calc(-1 * var(--sp-4) - var(--sp-1));
+      width: var(--sp-4);
+      border-top: 1px solid var(--c-border-strong);
+      border-left: 0;
+    }
   }
 
   .tab {

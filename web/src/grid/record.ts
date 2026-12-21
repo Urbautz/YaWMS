@@ -1,11 +1,16 @@
 // <yawms-record>: the detail panel of a list, next to the grid.
 //
 // It shows one record, built from the list's field definitions. The toolbar
-// stays at the top while the fields scroll: the record's name, previous /
-// next record, History (with the history right: the record's changes,
-// newest first), Edit (with write access), Delete (with the delete right),
-// and in edit mode Save and Cancel. "New" in the list opens it empty, in
-// edit mode. A record shown "as of" a past time (setAsOf) is read-only.
+// stays at the top while the fields scroll: "Details" (with "(2/5)" while
+// several rows are selected and the shown one is among them: setSelection),
+// previous / next record (through the selected rows, if so), History (with
+// the history right: the record's changes, newest first), Edit (with write
+// access), Delete (with the delete right), the pop-out to a sub-tab (if
+// configured), and in edit mode Save, "Save for all" (several rows selected:
+// after a confirmation, the changed fields go to every selected record) and
+// Cancel. "New" in the
+// list opens it empty, in edit mode. A record shown "as of" a past time
+// (setAsOf) is read-only.
 //
 // Fields are checked as the user types (required, length, pattern, number >
 // 0), the same rules the server applies; the server's answer is shown at
@@ -16,10 +21,12 @@
 // Keyboard: Ctrl+S saves, Escape cancels editing (or closes the panel),
 // Alt+ArrowUp / Alt+ArrowDown go to the previous / next record.
 //
-// Events: "close", "navigate" {dir: 1 | -1}, "saved" {row, created},
-// "reloaded" {row} (loaded again, e.g. after a version conflict),
-// "deleted" {row}, "problem" {message} (a save or delete failed; the panel
-// shows the message too).
+// Events: "close", "navigate" {dir: 1 | -1, ref?} (ref: the selected record
+// to go to, when navigating through the selection), "popout" {row},
+// "saved" {row, created}, "savedall" {rows, failed: [{ref, error}]} (Save
+// for all; rows are the saved ones, the shown one first), "reloaded" {row}
+// (loaded again, e.g. after a version conflict), "deleted" {row}, "problem"
+// {message} (a save or delete failed; the panel shows the message too).
 
 import { fieldTitle, formatTime, formatValue, isNumeric, numberInput, parseNumberInput } from "./format.ts";
 import { icon, iconButton } from "./popup.ts";
@@ -27,8 +34,26 @@ import { DataError, type DataSource, type FieldDef, type HistoryEntry, type Hist
 
 export const strings = {
   newRecord: (list: string) => `New: ${list}`,
+  heading: "Details",
+  headingN: (n: number, m: number) => `Details (${n}/${m})`,
   edit: "Edit",
   save: "Save",
+  saveAll: "Save for all",
+  saveAllHint: (m: number) => `Save the changed fields in all ${m} selected records`,
+  saveAllConfirm: (m: number, fields: string) =>
+    `Change ${fields} in all ${m} selected records? Their other fields stay as they are. This cannot be undone in one step; the history keeps the old values.`,
+  savedAll: (m: number) => `Saved in all ${m} records.`,
+  savedSome: (done: number, m: number, failed: string) => `Saved in ${done} of ${m} records. Not saved: ${failed}`,
+  notSaved: (name: string, why: string) => `${name} (${why})`,
+  why: {
+    versionConflict: "changed by someone else meanwhile",
+    invalid: "values refused",
+    notFound: "no longer there",
+    forbidden: "not allowed",
+    network: "no connection",
+    other: "failed",
+  } as Record<string, string>,
+  popOut: "Open in a sub-tab",
   cancel: "Cancel",
   close: "Close",
   previous: "Previous record (Alt+↑)",
@@ -75,7 +100,7 @@ export const strings = {
   deleteConflict: "Someone else changed this record after you opened it. Reload it and check it before deleting.",
   deleteFailed: "The record could not be deleted. Try again.",
   history: "History: the changes of this record",
-  details: "Back to the details",
+  backToDetails: "Back to the details",
   historyLoading: "Loading the history …",
   historyFailed: "The history could not be loaded.",
   historyMore: "Older changes are not shown.",
@@ -99,6 +124,19 @@ export interface RecordConfig {
   canWrite: boolean;
   canDelete: boolean;
   canHistory: boolean;
+  /** Offers the pop-out to a sub-tab ("popout" event). */
+  popOut?: boolean;
+  /** Shows previous / next even without a selection to go through (default true). */
+  navigation?: boolean;
+}
+
+/** A selected record, as the list knows it. */
+export interface SelectionRef {
+  id: string;
+  /** The version the list showed; saving for all uses it, so changes made meanwhile are not overwritten. */
+  version?: number;
+  /** Its name (code · name), for messages. */
+  label?: string;
 }
 
 type Mode = "view" | "edit" | "create";
@@ -121,6 +159,8 @@ export class YawmsRecord extends HTMLElement {
   private history: { id: string; result?: HistoryResult; failed?: boolean } | undefined;
   /** RFC 3339: the record is shown as it was then (read-only). */
   private asOf: string | undefined;
+  /** The selected records of the list (setSelection). */
+  private selection: SelectionRef[] = [];
 
   private titleEl!: HTMLElement;
   private bar!: HTMLElement;
@@ -171,6 +211,7 @@ export class YawmsRecord extends HTMLElement {
   show(row: Row): void {
     if (this.history?.id !== row.id || row.version !== this.row?.version) this.history = undefined;
     this.row = row;
+    if (!this.asOf) this.noteVersion(row);
     this.mode = "view";
     this.errors = {};
     this.say("", "");
@@ -216,6 +257,49 @@ export class YawmsRecord extends HTMLElement {
 
   focusTitle(): void {
     this.titleEl.focus();
+  }
+
+  /** The record shown (undefined while creating one or none). */
+  get shown(): Row | undefined {
+    return this.mode === "create" ? undefined : this.row;
+  }
+
+  /**
+   * Tells the panel which records are selected in the list, in display
+   * order. Versions it already knows newer (from its own saves) are kept.
+   */
+  setSelection(refs: SelectionRef[]): void {
+    const known = new Map(this.selection.map((r) => [r.id, r.version]));
+    this.selection = refs.map((r) => {
+      const v = known.get(r.id);
+      return v !== undefined && (r.version === undefined || v > r.version) ? { ...r, version: v } : { ...r };
+    });
+    if (this.row) this.noteVersion(this.row);
+    if (this.cfg) this.renderBar();
+  }
+
+  /** The selected records, with the versions the panel knows. */
+  get selected(): SelectionRef[] {
+    return this.selection.map((r) => ({ ...r }));
+  }
+
+  /** Where the shown record is among several selected ones (-1: not, or only one selected). */
+  private get selectionIndex(): number {
+    if (this.selection.length < 2 || this.mode === "create" || !this.row) return -1;
+    const id = this.row.id;
+    return this.selection.findIndex((r) => r.id === id);
+  }
+
+  /** The selected record before or after the shown one; undefined at the ends or outside a selection. */
+  private selectionNeighbor(dir: 1 | -1): SelectionRef | undefined {
+    const i = this.selectionIndex;
+    return i < 0 ? undefined : this.selection[i + dir];
+  }
+
+  /** Keeps the version of row in the selection, if it is there. */
+  private noteVersion(row: Row): void {
+    const ref = this.selection.find((r) => r.id === row.id);
+    if (ref && row.version !== undefined && (ref.version === undefined || row.version > ref.version)) ref.version = row.version;
   }
 
   // --- rendering ---
@@ -268,35 +352,53 @@ export class YawmsRecord extends HTMLElement {
     }
   }
 
-  /** "Code · Name" of the shown record, or "New: list". */
+  /** "Code · Name" of the shown record, or "New: list": for messages. */
   get heading(): string {
     return this.titleText();
   }
 
   private titleText(): string {
     const { keyField, labelField } = this.cfg;
-    return this.mode === "create"
-      ? strings.newRecord(this.cfg.listTitle)
-      : [this.row?.[keyField], this.row?.[labelField]].filter((x) => x !== undefined && x !== null && x !== "").join(" · ");
+    return this.mode === "create" ? strings.newRecord(this.cfg.listTitle) : recordName(this.row, keyField, labelField);
+  }
+
+  /** What the bar shows: "Details", "Details (2/5)", or "New: list". */
+  private barText(): string {
+    if (this.mode === "create") return strings.newRecord(this.cfg.listTitle);
+    const i = this.selectionIndex;
+    return i < 0 ? strings.heading : strings.headingN(i + 1, this.selection.length);
+  }
+
+  /** Previous / next are offered: through the selection, or along the list. */
+  private get navigable(): boolean {
+    return this.selectionIndex >= 0 || this.cfg.navigation !== false;
   }
 
   private renderBar(): void {
-    const title = this.titleText();
+    const title = this.barText();
     const ic = this.mode !== "view" ? "edit_note" : this.view === "history" ? "history" : "description";
     this.titleEl.replaceChildren(icon(ic, "icon-sm"), document.createTextNode(title));
-    this.setAttribute("aria-label", title);
+    const name = this.titleText();
+    this.setAttribute("aria-label", name && name !== title ? `${title}: ${name}` : title);
 
     const tools = document.createElement("div");
     tools.className = "rec-tools";
     if (this.mode === "view") {
-      const prev = iconButton("keyboard_arrow_up", strings.previous);
-      prev.addEventListener("click", () => this.navigate(-1));
-      const next = iconButton("keyboard_arrow_down", strings.next);
-      next.addEventListener("click", () => this.navigate(1));
-      tools.append(prev, next);
+      if (this.navigable) {
+        const prev = iconButton("keyboard_arrow_up", strings.previous);
+        prev.addEventListener("click", () => this.navigate(-1));
+        const next = iconButton("keyboard_arrow_down", strings.next);
+        next.addEventListener("click", () => this.navigate(1));
+        const i = this.selectionIndex;
+        if (i >= 0) {
+          prev.disabled = i === 0;
+          next.disabled = i === this.selection.length - 1;
+        }
+        tools.append(prev, next);
+      }
       if (this.cfg.canHistory) {
         const inHistory = this.view === "history";
-        const hist = iconButton("history", inHistory ? strings.details : strings.history);
+        const hist = iconButton("history", inHistory ? strings.backToDetails : strings.history);
         hist.classList.add("rec-history-toggle");
         hist.setAttribute("aria-pressed", String(inHistory));
         hist.addEventListener("click", () => this.setView(inHistory ? "fields" : "history"));
@@ -314,6 +416,12 @@ export class YawmsRecord extends HTMLElement {
         del.addEventListener("click", () => void this.deleteRecord());
         tools.append(del);
       }
+      if (this.cfg.popOut && this.row && !this.asOf) {
+        const out = iconButton("open_in_new", strings.popOut, "g-icon-button rec-popout");
+        const row = this.row;
+        out.addEventListener("click", () => this.dispatchEvent(new CustomEvent("popout", { detail: { row } })));
+        tools.append(out);
+      }
     } else {
       const save = document.createElement("button");
       save.type = "button";
@@ -326,9 +434,17 @@ export class YawmsRecord extends HTMLElement {
       save.setAttribute("aria-busy", String(this.busy));
       save.disabled = this.busy;
       save.addEventListener("click", () => void this.save());
+      tools.append(save);
+      if (this.mode === "edit" && this.selectionIndex >= 0) {
+        const all = iconButton("done_all", strings.saveAllHint(this.selection.length), "g-button rec-save-all", strings.saveAll);
+        all.setAttribute("aria-busy", String(this.busy));
+        all.disabled = this.busy;
+        all.addEventListener("click", () => void this.saveAll());
+        tools.append(all);
+      }
       const cancel = iconButton("undo", `${strings.cancel} (Esc)`, "g-button rec-cancel", strings.cancel);
       cancel.addEventListener("click", () => this.cancelEdit());
-      tools.append(save, cancel);
+      tools.append(cancel);
     }
     const close = iconButton("close", strings.close);
     close.addEventListener("click", () => this.close());
@@ -530,6 +646,75 @@ export class YawmsRecord extends HTMLElement {
       this.render();
       this.focusFirstInvalid();
     }
+  }
+
+  /**
+   * Save for all: the fields changed in the shown record go to every
+   * selected record, each saved with the version the list showed. The shown
+   * one goes first, so the server's objections show at its fields; the
+   * others follow one by one, and what failed is listed.
+   */
+  private async saveAll(): Promise<void> {
+    if (this.mode !== "edit" || this.busy || !this.row || this.selectionIndex < 0) return;
+    this.errors = {};
+    for (const f of this.editable()) {
+      const err = this.check(f, this.values[f.name] ?? null);
+      if (err) this.errors[f.name] = err;
+    }
+    if (Object.keys(this.errors).length > 0) {
+      this.say(strings.fixFields, "error");
+      this.render();
+      this.focusFirstInvalid();
+      return;
+    }
+    const values = this.changed();
+    if (Object.keys(values).length === 0) {
+      this.mode = "view";
+      this.render();
+      return;
+    }
+    const shown = this.row;
+    const all = this.selection.length;
+    const others = this.selection.filter((r) => r.id !== shown.id);
+    const titles = this.cfg.fields.filter((f) => f.name in values).map((f) => fieldTitle(f));
+    if (!window.confirm(strings.saveAllConfirm(all, titles.join(", ")))) return;
+    this.busy = true;
+    this.renderBar();
+    let first: Row;
+    try {
+      first = await this.cfg.source.save({ id: shown.id, version: shown.version ?? 0, values });
+    } catch (err) {
+      this.busy = false;
+      this.handleSaveError(err);
+      this.render();
+      this.focusFirstInvalid();
+      return;
+    }
+    const rows: Row[] = [first];
+    this.noteVersion(first);
+    const failed: { ref: SelectionRef; error: unknown }[] = [];
+    for (const ref of others) {
+      try {
+        const version = ref.version ?? (await this.cfg.source.row(ref.id)).version ?? 0;
+        const row = await this.cfg.source.save({ id: ref.id, version, values });
+        rows.push(row);
+        this.noteVersion(row);
+      } catch (error) {
+        failed.push({ ref, error });
+      }
+    }
+    this.busy = false;
+    this.history = undefined;
+    this.row = first;
+    this.mode = "view";
+    this.render();
+    if (failed.length === 0) this.say(strings.savedAll(all), "ok");
+    else {
+      const list = failed.map(({ ref, error }) => strings.notSaved(ref.label || ref.id, saveProblem(error))).join(", ");
+      this.say(strings.savedSome(rows.length, all, list), "error");
+    }
+    this.dispatchEvent(new CustomEvent("savedall", { detail: { rows, failed } }));
+    this.titleEl.focus();
   }
 
   private handleSaveError(err: unknown): void {
@@ -767,9 +952,14 @@ export class YawmsRecord extends HTMLElement {
     this.dispatchEvent(new CustomEvent("close"));
   }
 
+  /** To the previous / next record: through the selection while the shown one is in it. */
   private navigate(dir: 1 | -1): void {
+    if (!this.navigable) return;
+    const inSelection = this.selectionIndex >= 0;
+    const ref = this.selectionNeighbor(dir);
+    if (inSelection && !ref) return; // at the end of the selection
     if (!this.confirmDiscard()) return;
-    this.dispatchEvent(new CustomEvent("navigate", { detail: { dir } }));
+    this.dispatchEvent(new CustomEvent("navigate", { detail: ref ? { dir, ref: { ...ref } } : { dir } }));
   }
 
   private onKey(ev: KeyboardEvent): void {
@@ -809,6 +999,17 @@ export class YawmsRecord extends HTMLElement {
   private focusFirstInvalid(): void {
     (this.body.querySelector<HTMLElement>(".rec-invalid .rec-control") ?? this.titleEl).focus();
   }
+}
+
+/** "Code · Name" of row. */
+export function recordName(row: Row | undefined, keyField: string, labelField: string): string {
+  return [row?.[keyField], row?.[labelField]].filter((x) => x !== undefined && x !== null && x !== "").join(" · ");
+}
+
+/** Why saving one of several records failed, in a few words. */
+function saveProblem(err: unknown): string {
+  const code = err instanceof DataError ? err.code : "";
+  return strings.why[code] ?? strings.why.other!;
 }
 
 /** "user:anna" → "anna", "system:dad" → "System"; others as they are. */

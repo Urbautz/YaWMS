@@ -1,6 +1,6 @@
 /*
- * The settings dialog (settings.ts, the "settings" partial). Two columns of
- * groups on wide screens, one on narrow ones; the preview spans the width.
+ * The settings dialog (settings.ts, the "settings" partial). Tabs on top;
+ * in a tab, two columns of groups on wide screens, one on narrow ones.
  * Uses only the tokens from tokens.css.
  */
 
@@ -71,11 +71,56 @@
   }
 }
 
+/* The tabs: Formats, Lists, … */
+.settings-tabs {
+  display: flex;
+  gap: var(--sp-2);
+  padding: var(--sp-4) var(--sp-6) 0;
+  border-bottom: 1px solid var(--c-border);
+}
+
+.settings-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-3);
+  margin-bottom: -1px;
+  padding: var(--sp-3) var(--sp-5);
+  background: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  color: var(--c-text-muted);
+  font: inherit;
+  cursor: pointer;
+
+  &:hover {
+    color: var(--c-text);
+  }
+
+  &[aria-selected="true"] {
+    border-bottom-color: var(--c-accent);
+    color: var(--c-text);
+    font-weight: 600;
+
+    & .icon {
+      color: var(--c-accent);
+    }
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--c-accent);
+    outline-offset: -2px;
+  }
+}
+
 .settings-body {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--sp-6) var(--sp-7);
   padding: var(--sp-6);
+
+  &[hidden] {
+    display: none;
+  }
 }
 
 .settings-group {
@@ -153,39 +198,6 @@
   margin: 0;
   color: var(--c-text-faint);
   font-size: var(--fs-sm);
-}
-
-.settings-preview {
-  grid-column: 1 / -1;
-  padding: var(--sp-5) var(--sp-6);
-  background: var(--c-surface-2);
-  border: 1px solid var(--c-border);
-
-  & h3 {
-    margin: 0 0 var(--sp-4);
-    color: var(--c-text-muted);
-    font-size: var(--fs-sm);
-    font-weight: 650;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-  }
-
-  & dl {
-    display: grid;
-    grid-template-columns: max-content minmax(0, 1fr);
-    gap: var(--sp-3) var(--sp-6);
-    margin: 0;
-  }
-
-  & dt {
-    color: var(--c-text-muted);
-  }
-
-  & dd {
-    margin: 0;
-    font-variant-numeric: tabular-nums;
-    overflow-wrap: anywhere;
-  }
 }
 
 .settings-error {

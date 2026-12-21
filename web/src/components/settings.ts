@@ -1,9 +1,10 @@
 // The settings dialog (the "settings" partial in public/partials.html),
-// opened by the gear in the main menu: the user's display preferences
-// (grid/prefs.ts). Every choice shows an example, and the preview below
-// shows the result at once; nothing changes until Save. Saving stores them
-// for the user (POST /api/preferences) and shows the page anew
-// ("yawms:preferences", core/preferences.ts).
+// opened by the gear in the main menu: the user's preferences
+// (grid/prefs.ts), in tabs (WAI-ARIA tabs, automatic activation): Formats
+// (numbers, amounts, dates and times, units; every choice shows an example
+// in the formats chosen) and Lists. Nothing changes until Save, which stores
+// all tabs at once for the user (POST /api/preferences) and shows the page
+// anew ("yawms:preferences", core/preferences.ts).
 //
 // "Use my browser's conventions" fills in what the browser's language
 // suggests; it too takes effect only with Save.
@@ -18,8 +19,6 @@ import {
   formatCurrency,
   formatDate,
   formatDateTime,
-  formatDecimal,
-  formatMeasure,
   lengthUnits,
   type Preferences,
   preferences,
@@ -58,14 +57,6 @@ const strings = {
     in: "Inches (in)",
     yd: "Yards (yd)",
   } as Record<string, string>,
-  preview: {
-    number: "Number",
-    amount: "Amount",
-    exact: "Exact amount",
-    dateTime: "Date and time",
-    weight: "Weight",
-    length: "Length",
-  },
   saved: "Your settings have been saved.",
   invalid: "This setting is not possible. Please choose another value.",
   failed: "The settings could not be saved. Please try again.",
@@ -84,7 +75,7 @@ export function initSettings(): void {
   const dialog = byId("settings", HTMLDialogElement);
   const form = byId("settings-form", HTMLFormElement);
   const tz = byId("settings-tz", YawmsCombobox);
-  const preview = byId("settings-preview", HTMLDListElement);
+  const tabs = [...dialog.querySelectorAll<HTMLButtonElement>('.settings-tabs [role="tab"]')];
   const error = byId("settings-error", HTMLParagraphElement);
   const save = byId("settings-save", HTMLButtonElement);
   const select = (name: keyof Preferences) => form.elements.namedItem(name) as HTMLSelectElement;
@@ -105,6 +96,7 @@ export function initSettings(): void {
     timeZone: tz.value === automatic ? "" : tz.value,
     weightUnit: select("weightUnit").value as Preferences["weightUnit"],
     lengthUnit: select("lengthUnit").value as Preferences["lengthUnit"],
+    openInSubTab: check("openInSubTab").checked,
   });
 
   /** Fills every choice (their examples follow p) and selects p's values. */
@@ -156,36 +148,43 @@ export function initSettings(): void {
     }
     check("currencySpace").checked = p.currencySpace;
     check("showSeconds").checked = p.showSeconds;
+    check("openInSubTab").checked = p.openInSubTab === true;
     tz.value = p.timeZone && validTimeZone(p.timeZone) ? p.timeZone : automatic;
   };
 
-  /** The preview of p: one example of everything. */
-  const show = (p: Preferences): void => {
-    const rows: [string, string][] = [
-      [strings.preview.number, formatDecimal(1234567.891, 6, 0, p)],
-      [strings.preview.amount, `${formatCurrency(1234.5, "EUR", p)} · ${formatCurrency(-1234.5, "EUR", p)}`],
-      [strings.preview.exact, formatCurrency("1.1200000111", "EUR", p)],
-      [strings.preview.dateTime, formatDateTime(new Date(), p)],
-      [strings.preview.weight, `${formatMeasure(2500, "kg", p)} ${p.weightUnit} (${formatDecimal(2500, 6, 0, p)} kg)`],
-      [strings.preview.length, `${formatMeasure("1.2", "m", p)} ${p.lengthUnit} (${formatDecimal("1.2", 6, 0, p)} m)`],
-    ];
-    preview.replaceChildren(
-      ...rows.flatMap(([term, value]) => {
-        const dt = document.createElement("dt");
-        dt.textContent = term;
-        const dd = document.createElement("dd");
-        dd.textContent = value;
-        return [dt, dd];
-      }),
-    );
+  /** Shows tab (its panel); with focus, the focus goes to the tab. */
+  const showTab = (tab: HTMLButtonElement, focus: boolean): void => {
+    for (const t of tabs) {
+      const on = t === tab;
+      t.setAttribute("aria-selected", String(on));
+      t.tabIndex = on ? 0 : -1;
+      const panel = document.getElementById(t.getAttribute("aria-controls") ?? "");
+      if (panel) panel.hidden = !on;
+    }
+    if (focus) tab.focus();
   };
+  /** Shows the tab that holds el, e.g. a field the server refused. */
+  const showTabOf = (el: Element): void => {
+    const panel = el.closest('[role="tabpanel"]');
+    const tab = tabs.find((t) => t.getAttribute("aria-controls") === panel?.id);
+    if (tab) showTab(tab, false);
+  };
+  for (const t of tabs) t.addEventListener("click", () => showTab(t, true));
+  dialog.querySelector(".settings-tabs")?.addEventListener("keydown", (ev) => {
+    const e = ev as KeyboardEvent;
+    const i = tabs.findIndex((t) => t === document.activeElement);
+    if (i < 0) return;
+    const to = { ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: tabs.length - 1 }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    showTab(tabs[(to + tabs.length) % tabs.length]!, true);
+  });
 
   /** After a change: the other choices' examples follow, the thousands separator never equals the decimal mark. */
   const update = (): void => {
     const p = read();
     if (p.thousandsSeparator === p.decimalSeparator) p.thousandsSeparator = p.decimalSeparator === "." ? "," : ".";
     fill(p);
-    show(p);
     error.hidden = true;
   };
 
@@ -201,8 +200,8 @@ export function initSettings(): void {
       // Show what is in force.
     }
     fill(p);
-    show(p);
     error.hidden = true;
+    showTab(tabs[0]!, false);
     dialog.showModal();
     select("decimalSeparator").focus();
   };
@@ -239,8 +238,11 @@ export function initSettings(): void {
     } else {
       error.textContent = code === "invalidPreferences" ? strings.invalid : code === "network" ? strings.network : strings.failed;
       const field = res?.body?.field;
-      if (field === "timeZone") tz.input.focus();
-      else if (field) (form.elements.namedItem(field) as HTMLElement | null)?.focus();
+      const el = field === "timeZone" ? tz.input : field ? (form.elements.namedItem(field) as HTMLElement | null) : null;
+      if (el) {
+        showTabOf(el);
+        el.focus();
+      }
     }
     error.hidden = false;
   };
@@ -254,9 +256,8 @@ export function initSettings(): void {
   byId("settings-close", HTMLButtonElement).addEventListener("click", close);
   byId("settings-cancel", HTMLButtonElement).addEventListener("click", close);
   byId("settings-reset", HTMLButtonElement).addEventListener("click", () => {
-    const p = defaultPreferences();
-    fill(p);
-    show(p);
+    // Formats only: what to open records in is no convention of the browser.
+    fill({ ...defaultPreferences(), openInSubTab: check("openInSubTab").checked });
     error.hidden = true;
   });
   // Escape: an open time zone list closes first (the combobox closes it on
@@ -277,10 +278,6 @@ export function initSettings(): void {
   dialog.addEventListener("click", (ev) => {
     if (ev.target === dialog) close();
   });
-  // While open, the preview's clock keeps time.
-  setInterval(() => {
-    if (dialog.open) show(read());
-  }, 1000);
 }
 
 /** A fixed moment for the examples of the clocks: 14:30:05 here. */

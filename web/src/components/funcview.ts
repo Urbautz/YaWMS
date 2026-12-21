@@ -5,6 +5,7 @@
 
 import { findItem, type Menu } from "../core/menu.ts";
 import { query } from "../core/dom.ts";
+import type { SelectionRef } from "../grid/record.ts";
 import type { ViewState } from "../grid/types.ts";
 import { loadListMeta, renderList, reportListError } from "./listview.ts";
 import { loadMenu } from "./menuload.ts";
@@ -33,6 +34,8 @@ export interface FunctionHost {
   state: unknown;
   /** Remembers the view's state in this tab. */
   saveState(state: unknown): void;
+  /** Opens a record of the list in a sub-tab of this tab (recordview.ts). */
+  openRecord(record: { id: string; title: string; selection: SelectionRef[]; edit?: boolean }): void;
 }
 
 /** Fills panel with the function itemId from template. */
@@ -102,6 +105,7 @@ export function renderFunction(panel: HTMLElement, template: HTMLTemplateElement
             host.state = st;
             host.saveState(st);
           },
+          openRecord: (r) => host.openRecord(r),
         });
       },
       (err: unknown) => {

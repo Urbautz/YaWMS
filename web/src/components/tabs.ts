@@ -18,6 +18,12 @@
 // shows what the tab showed before; a function tab without history goes
 // back to the menu.
 //
+// A record opened from a list can get a sub-tab of the list's tab
+// (recordview.ts): it is listed indented right under the list's tab, after
+// the list's other sub-tabs, and closes with it. Going back from a sub-tab
+// shows its list. If the list's tab moves on to something else, its
+// sub-tabs stay, as tabs of their own.
+//
 // Each tab keeps its own panel, so its content (and later its state) stays
 // when another tab is shown. Which tabs are open, with their history, is
 // remembered for this browser tab (sessionStorage), so a reload restores
@@ -26,26 +32,32 @@
 
 import { byId } from "../core/dom.ts";
 import { invalidateMenu, type MenuItem } from "../core/menu.ts";
+import type { SelectionRef } from "../grid/record.ts";
 import { renderFunction } from "./funcview.ts";
 import { messageBar } from "./messagebar.ts";
 import { renderNewTab, type View } from "./newtab.ts";
+import { maxSelection, renderRecordTab, type RecordState } from "./recordview.ts";
 
 /** All user-visible strings of the tabs, ready for the i18n catalog. */
 const strings = {
   newTab: "New tab",
   close: (title: string) => `Close ${title}`,
+  subTab: (title: string, list: string) => `${title} (in ${list})`,
+  inList: (list: string) => `Sub-tab of ${list}`,
   tooMany: (max: number) => `You can have at most ${max} tabs open. Close one first.`,
   openedInNewTab: (title: string) => `${title} opened in a new tab.`,
 } as const;
 
-/** What a tab shows: the new tab page, or a function of the main menu. */
-type TabKind = "start" | "function";
+/** What a tab shows: the new tab page, a function of the main menu, or one record of a list. */
+type TabKind = "start" | "function" | "record";
 
 /** What a tab shows at one point of its history. */
 interface Content {
   kind: TabKind;
-  /** The menu point of a function tab, e.g. "base.user". */
+  /** The menu point of a function tab, e.g. "base.user"; of a record tab, its list. */
   item?: string;
+  /** The record of a record tab. */
+  record?: string;
   title: string;
   icon: string;
   /** What the function's view remembers, e.g. a list's filter (FunctionHost.saveState). */
@@ -56,7 +68,11 @@ interface Tab extends Content {
   id: string;
   /** What the tab showed before, the latest last. */
   back: Content[];
+  /** A sub-tab: the id of the list's tab it belongs to. */
+  parent?: string;
 }
+
+const recordIcon = "description";
 
 interface Saved {
   tabs: Tab[];
@@ -68,6 +84,8 @@ export const maxTabs = 20;
 const maxBack = 30;
 /** Longest view state kept per history entry (JSON characters). */
 const maxStateSize = 16_000;
+/** The same for a record tab, which keeps the selected records. */
+const maxRecordStateSize = 80_000;
 const storageKey = "yawms.tabs";
 /** A menu point id (server/internal/auth). */
 const itemPattern = /^[a-z][a-zA-Z0-9]{0,39}\.[a-z][a-zA-Z0-9]{0,39}$/;
@@ -84,6 +102,7 @@ let area: HTMLElement;
 let empty: HTMLElement;
 let startTemplate: HTMLTemplateElement;
 let functionTemplate: HTMLTemplateElement;
+let recordTemplate: HTMLTemplateElement;
 
 /** Sets up the tabs of the current page and restores the open ones. Call once. */
 export function initTabs(): void {
@@ -92,6 +111,7 @@ export function initTabs(): void {
   empty = byId("tab-empty", HTMLElement);
   startTemplate = byId("tab-start", HTMLTemplateElement);
   functionTemplate = byId("tab-function", HTMLTemplateElement);
+  recordTemplate = byId("tab-record", HTMLTemplateElement);
 
   byId("tab-new", HTMLButtonElement).addEventListener("click", () => openTab(startTab()));
   byId("tab-empty-new", HTMLButtonElement).addEventListener("click", () => openTab(startTab()));
@@ -143,6 +163,7 @@ function functionContent(item: MenuItem): Content {
 
 function contentOf(t: Tab): Content {
   const c: Content = t.item === undefined ? { kind: t.kind, title: t.title, icon: t.icon } : { kind: t.kind, item: t.item, title: t.title, icon: t.icon };
+  if (t.record !== undefined) c.record = t.record;
   if (t.state !== undefined) c.state = t.state;
   return c;
 }
@@ -159,12 +180,12 @@ function functionTab(item: MenuItem): Tab {
  * Opens a new tab after the last one. It is shown, with the focus on it,
  * unless background is set. Returns false if too many tabs are open.
  */
-function openTab(tab: Tab, { focus = true, background = false } = {}): boolean {
+function openTab(tab: Tab, { focus = true, background = false, at = tabs.length } = {}): boolean {
   if (tabs.length >= maxTabs) {
     messageBar.error(strings.tooMany(maxTabs));
     return false;
   }
-  tabs.push(tab);
+  tabs.splice(at, 0, tab);
   panels.set(tab.id, createPanel(tab));
   if (!background) active = tab.id;
   render();
@@ -173,12 +194,42 @@ function openTab(tab: Tab, { focus = true, background = false } = {}): boolean {
   return true;
 }
 
-/** Shows something else in tab id, with back as its history. */
+/**
+ * Opens record of the list in tab parentId in a sub-tab, after the list's
+ * other sub-tabs, and shows it; edit: in edit mode. A sub-tab of the list
+ * that has the record already is shown instead, with the new selection (if
+ * one is given, or edit) unless its record is being edited.
+ */
+function openSubTab(parentId: string, record: { id: string; title: string; selection: SelectionRef[]; edit?: boolean }): void {
+  const parent = tabs.find((t) => t.id === parentId);
+  if (!parent?.item) return;
+  const state: RecordState = {
+    ...(record.selection.length > 1 ? { selection: record.selection.slice(0, maxSelection) } : {}),
+    ...(record.edit ? { edit: true } : {}),
+  };
+  const open = tabs.find((t) => t.parent === parentId && t.record === record.id);
+  if (open) {
+    select(open.id, true);
+    if (record.selection.length > 1 || record.edit) {
+      open.state = state;
+      save();
+      views.get(open.id)?.refresh(); // keeps a record being edited as it is
+    }
+    return;
+  }
+  let at = tabs.indexOf(parent) + 1;
+  while (tabs[at]?.parent === parentId) at++;
+  const tab: Tab = { kind: "record", item: parent.item, record: record.id, title: record.title, icon: recordIcon, state, id: newId(), back: [], parent: parentId };
+  openTab(tab, { at });
+}
+
+/** Shows something else in tab id, with back as its history. Its sub-tabs become tabs of their own. */
 function replaceTab(id: string, next: Content, back: Content[]): void {
   const i = tabs.findIndex((t) => t.id === id);
   const panel = panels.get(id);
   if (i < 0 || !panel) return;
   const tab: Tab = { ...next, id, back: back.slice(-maxBack) };
+  for (const t of tabs) if (t.parent === id) delete t.parent;
   tabs[i] = tab;
   panel.replaceChildren();
   fill(panel, tab);
@@ -201,11 +252,21 @@ function navigate(id: string, next: Content): void {
 export function goBack(id = active): boolean {
   const tab = tabs.find((t) => t.id === id);
   if (!tab) return false;
+  if (tab.kind === "record") {
+    showList(tab);
+    return true;
+  }
   const prev = tab.back.at(-1);
   if (prev) replaceTab(id, prev, tab.back.slice(0, -1));
   else if (tab.kind !== "start") replaceTab(id, startContent(), []);
   else return false;
   return true;
+}
+
+/** From record tab t to its list: the list's tab, or (without one) the list in t. */
+function showList(t: Tab): void {
+  if (t.parent && tabs.some((x) => x.id === t.parent)) select(t.parent, true);
+  else if (t.item) replaceTab(t.id, { kind: "function", item: t.item, title: t.item, icon: "widgets" }, []);
 }
 
 /** Loads the content of every tab again, e.g. on the Reload key. */
@@ -224,17 +285,22 @@ function retitle(tab: Tab, title: string, icon: string): void {
   save();
 }
 
+/** Closes tab id, with its sub-tabs. */
 function closeTab(id: string, fromKeyboard: boolean): void {
   const i = tabs.findIndex((t) => t.id === id);
   if (i < 0) return;
   const hadFocus = list.contains(document.activeElement);
-  tabs.splice(i, 1);
-  panels.get(id)?.remove();
-  panels.delete(id);
-  views.delete(id);
-  if (active === id) {
-    // Like browsers: the tab below, else the one above.
-    active = tabs[Math.min(i, tabs.length - 1)]?.id ?? "";
+  const parent = tabs[i]!.parent;
+  const gone = new Set([id, ...tabs.filter((t) => t.parent === id).map((t) => t.id)]);
+  tabs = tabs.filter((t) => !gone.has(t.id));
+  for (const g of gone) {
+    panels.get(g)?.remove();
+    panels.delete(g);
+    views.delete(g);
+  }
+  if (gone.has(active)) {
+    // A sub-tab: back to its list. Else like browsers: the tab below, else the one above.
+    active = parent && tabs.some((t) => t.id === parent) ? parent : (tabs[Math.min(i, tabs.length - 1)]?.id ?? "");
   }
   render();
   save();
@@ -297,8 +363,9 @@ function render(): void {
   list.replaceChildren();
   for (const t of tabs) {
     const selected = t.id === active;
+    const parent = t.parent ? tabs.find((p) => p.id === t.parent) : undefined;
     const li = document.createElement("li");
-    li.className = "tab-item";
+    li.className = parent ? "tab-item tab-sub" : "tab-item";
     li.setAttribute("role", "presentation");
     li.dataset.id = t.id;
 
@@ -312,7 +379,9 @@ function render(): void {
     tab.setAttribute("aria-controls", `panel-${t.id}`);
     tab.setAttribute("aria-keyshortcuts", "Delete");
     tab.tabIndex = selected ? 0 : -1;
-    tab.title = t.title;
+    tab.title = parent ? strings.subTab(t.title, parent.title) : t.title;
+    // The list a sub-tab belongs to, for screen readers too.
+    if (parent) tab.setAttribute("aria-description", strings.inList(parent.title));
     const icon = document.createElement("span");
     icon.className = "icon";
     icon.setAttribute("aria-hidden", "true");
@@ -374,6 +443,41 @@ function fill(panel: HTMLElement, t: Tab): void {
           t.state = state;
           save();
         },
+        openRecord: (record) => {
+          if (tabs.includes(t)) openSubTab(t.id, record);
+        },
+      }),
+    );
+    return;
+  }
+  if (t.kind === "record" && t.item && t.record) {
+    views.set(
+      t.id,
+      renderRecordTab(panel, recordTemplate, t.item, t.record, {
+        setRecord: (id, title) => {
+          if (!tabs.includes(t) || (t.record === id && t.title === title)) return;
+          t.record = id;
+          t.title = title;
+          render();
+          save();
+        },
+        toList: () => showList(t),
+        get state() {
+          return t.state;
+        },
+        close: () => {
+          if (!tabs.includes(t)) return;
+          closeTab(t.id, false);
+          // The focus was in the closed panel: on to what is shown now, e.g. the list.
+          const next = views.get(active);
+          if (next) next.focus();
+          else byId("tab-empty-new", HTMLButtonElement).focus();
+        },
+        saveState: (state) => {
+          if (!tabs.includes(t)) return;
+          t.state = state;
+          save();
+        },
       }),
     );
     return;
@@ -420,11 +524,24 @@ function restore(): Saved | undefined {
     .map((t): Tab | undefined => {
       const content = parseContent(t);
       if (!content) return undefined;
+      if (content.kind === "record") {
+        // A sub-tab, if its list's tab comes before it.
+        const tab: Tab = { ...content, id: t.id, back: [] };
+        if (typeof t.parent === "string") tab.parent = t.parent;
+        return tab;
+      }
       const back = Array.isArray(t.back) ? t.back.map(parseContent).filter((c) => c !== undefined) : [];
       return { ...content, id: t.id, back: back.slice(-maxBack) };
     })
     .filter((t): t is Tab => t !== undefined)
     .slice(0, maxTabs);
+  for (const [i, t] of valid.entries()) {
+    if (t.parent === undefined) continue;
+    const p = valid.findIndex((x) => x.id === t.parent);
+    // Right after the list's tab or its other sub-tabs, as openSubTab puts it.
+    const ok = p >= 0 && p < i && valid[p]!.kind === "function" && valid[p]!.item === t.item && valid.slice(p + 1, i).every((x) => x.parent === t.parent);
+    if (!ok) delete t.parent;
+  }
   if (valid.length === 0) return undefined;
   const activeOk = valid.some((t) => t.id === saved.active);
   return { tabs: valid, active: activeOk ? saved.active : valid[0]!.id };
@@ -442,6 +559,13 @@ function parseContent(raw: unknown): Content | undefined {
     const out: Content = { kind: "function", item: c.item, title, icon };
     // A view's state is its own business; only its size is limited here.
     if (typeof c.state === "object" && c.state !== null && JSON.stringify(c.state).length <= maxStateSize) out.state = c.state;
+    return out;
+  }
+  if (c.kind === "record" && typeof c.item === "string" && itemPattern.test(c.item) && typeof c.record === "string" && c.record.length > 0 && c.record.length <= 200) {
+    const title = typeof c.title === "string" && c.title.length <= 200 ? c.title : c.record;
+    const out: Content = { kind: "record", item: c.item, record: c.record, title, icon: recordIcon };
+    // The selection it was opened with (recordview.ts): up to maxSelection records.
+    if (typeof c.state === "object" && c.state !== null && JSON.stringify(c.state).length <= maxRecordStateSize) out.state = c.state;
     return out;
   }
   return undefined;

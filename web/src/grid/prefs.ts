@@ -36,6 +36,8 @@ export interface Preferences {
   timeZone: string;
   weightUnit: WeightUnit;
   lengthUnit: LengthUnit;
+  /** Records opened from a list open in a sub-tab, not in the detail panel. Missing: false. */
+  openInSubTab?: boolean;
 }
 
 // --- The current preferences ---
@@ -122,6 +124,7 @@ export function defaultPreferences(locale?: string): Preferences {
     timeZone: "",
     weightUnit: imperial ? "lb" : "kg",
     lengthUnit: imperial ? "in" : "m",
+    openInSubTab: false,
   };
 }
 

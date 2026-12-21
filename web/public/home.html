@@ -94,5 +94,23 @@
     <div class="fn-content" aria-live="polite"></div>
   </div>
 </template>
+<template id="tab-record">
+  <div class="fn fn-list fn-record">
+    <nav class="fn-crumbs" aria-label="Breadcrumb">
+      <ol>
+        <li><button type="button" class="link-button fn-back"><span class="icon icon-sm" aria-hidden="true" translate="no">arrow_back</span><span class="fn-list-name">List</span></button></li>
+        <li class="fn-current" aria-current="page" tabindex="-1"></li>
+      </ol>
+    </nav>
+    <header class="fn-head" hidden>
+      <span class="icon empty-icon fn-icon" aria-hidden="true" translate="no"></span>
+      <div>
+        <h1 class="fn-title" tabindex="-1"></h1>
+        <p class="fn-description" hidden></p>
+      </div>
+    </header>
+    <div class="fn-content"></div>
+  </div>
+</template>
 </body>
 </html>
