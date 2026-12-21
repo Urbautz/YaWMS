@@ -31,7 +31,8 @@
 {{define "logo"}}
 <svg class="logo {{.}}" viewBox="0 0 32 32" aria-hidden="true">
   <rect x="1" y="1" width="30" height="30" rx="7"/>
-  <path d="M8 22h16M8 16h16M8 10h16M11 7v18M21 7v18"/>
+  <!-- Material Icons "storage" (Apache 2.0), centred in the frame -->
+  <path class="logo-glyph" transform="translate(4 4)" d="M2 20h20v-4H2v4zm2-3h2v2H4v-2zM2 4v4h20V4H2zm4 3H4V5h2v2zm-4 7h20v-4H2v4zm2-3h2v2H4v-2z"/>
 </svg>
 {{end}}
 
@@ -50,7 +51,7 @@
 
   <!-- The command bar: src/components/commandbar.ts -->
   <div class="menu-command" role="search">
-    <span class="icon cmd-lead" aria-hidden="true" translate="no">search</span>
+    <span class="icon cmd-lead" aria-hidden="true" translate="no">terminal</span>
     <input id="command" type="text" role="combobox" aria-label="Command bar" aria-describedby="command-help"
       aria-autocomplete="both" aria-expanded="false" aria-controls="command-list" aria-keyshortcuts="Control+E"
       placeholder="Commandbar" title="Command bar (Ctrl+E)"
