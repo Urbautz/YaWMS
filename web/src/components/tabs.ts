@@ -48,8 +48,6 @@ interface Content {
   item?: string;
   title: string;
   icon: string;
-  /** What the function's view remembers, e.g. a list's filter (FunctionHost.saveState). */
-  state?: unknown;
 }
 
 interface Tab extends Content {
@@ -66,8 +64,6 @@ interface Saved {
 export const maxTabs = 20;
 /** Entries of a tab's history that are kept. */
 const maxBack = 30;
-/** Longest view state kept per history entry (JSON characters). */
-const maxStateSize = 16_000;
 const storageKey = "yawms.tabs";
 /** A menu point id (server/internal/auth). */
 const itemPattern = /^[a-z][a-zA-Z0-9]{0,39}\.[a-z][a-zA-Z0-9]{0,39}$/;
@@ -142,9 +138,7 @@ function functionContent(item: MenuItem): Content {
 }
 
 function contentOf(t: Tab): Content {
-  const c: Content = t.item === undefined ? { kind: t.kind, title: t.title, icon: t.icon } : { kind: t.kind, item: t.item, title: t.title, icon: t.icon };
-  if (t.state !== undefined) c.state = t.state;
-  return c;
+  return t.item === undefined ? { kind: t.kind, title: t.title, icon: t.icon } : { kind: t.kind, item: t.item, title: t.title, icon: t.icon };
 }
 
 function startTab(): Tab {
@@ -368,12 +362,6 @@ function fill(panel: HTMLElement, t: Tab): void {
       renderFunction(panel, functionTemplate, t.item, {
         setTitle: (title, icon) => retitle(t, title, icon),
         back: () => goBack(t.id),
-        state: t.state,
-        saveState: (state) => {
-          if (!tabs.includes(t)) return; // replaced meanwhile
-          t.state = state;
-          save();
-        },
       }),
     );
     return;
@@ -439,10 +427,7 @@ function parseContent(raw: unknown): Content | undefined {
   if (c.kind === "function" && typeof c.item === "string" && itemPattern.test(c.item)) {
     const title = typeof c.title === "string" && c.title.length <= 100 ? c.title : c.item;
     const icon = typeof c.icon === "string" && /^[a-z0-9_]{1,40}$/.test(c.icon) ? c.icon : "widgets";
-    const out: Content = { kind: "function", item: c.item, title, icon };
-    // A view's state is its own business; only its size is limited here.
-    if (typeof c.state === "object" && c.state !== null && JSON.stringify(c.state).length <= maxStateSize) out.state = c.state;
-    return out;
+    return { kind: "function", item: c.item, title, icon };
   }
   return undefined;
 }

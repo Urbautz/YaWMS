@@ -14,8 +14,6 @@
 @import "../components/tabs.css";
 @import "../components/newtab.css";
 @import "../components/messagebar.css";
-@import "../grid/grid.css";
-@import "../components/listview.css";
 
 .app {
   display: grid;

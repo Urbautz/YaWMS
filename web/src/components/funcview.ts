@@ -1,12 +1,9 @@
 // A tab with a function of the main menu (<template id="tab-function"> in
-// home.html). A menu point with an object list on the server shows it
-// (listview.ts); the others are not built yet, and the tab says so. When
-// the role changes and the new role may not read it, the tab says so too.
+// home.html). No function is built yet: the tab shows which one it is. When
+// the role changes and the new role may not read it, the tab says so.
 
 import { findItem, type Menu } from "../core/menu.ts";
 import { query } from "../core/dom.ts";
-import type { ViewState } from "../grid/types.ts";
-import { loadListMeta, renderList, reportListError } from "./listview.ts";
 import { loadMenu } from "./menuload.ts";
 import type { View } from "./newtab.ts";
 import { text } from "./newtab.ts";
@@ -20,7 +17,6 @@ const strings = {
     `Your role ${role} has no access to this function. Choose another role in the menu bar, or ask an administrator for access.`,
   failed: "Not available",
   failedText: "The menu could not be loaded.",
-  failedList: "The list could not be loaded.",
   retry: "Try again",
 } as const;
 
@@ -30,10 +26,6 @@ export interface FunctionHost {
   setTitle(title: string, icon: string): void;
   /** Goes back in this tab, at the latest to the menu. */
   back(): void;
-  /** What the view remembered in this tab (restored on Back and Reload). */
-  state: unknown;
-  /** Remembers the view's state in this tab. */
-  saveState(state: unknown): void;
 }
 
 /** Fills panel with the function itemId from template. */
@@ -47,7 +39,6 @@ export function renderFunction(panel: HTMLElement, template: HTMLTemplateElement
   const content = query(panel, ".fn-content", HTMLElement);
   query(panel, ".fn-back", HTMLButtonElement).addEventListener("click", () => host.back());
   let loads = 0;
-  let list: { focus(): void } | undefined;
 
   const head = (iconName: string, heading: string, desc: string): void => {
     headIcon.textContent = iconName;
@@ -57,12 +48,9 @@ export function renderFunction(panel: HTMLElement, template: HTMLTemplateElement
   };
 
   const show = (menu: Menu): void => {
-    list = undefined;
     const found = findItem(menu, itemId);
     panel.classList.toggle("fn-denied", !found);
     if (!found) {
-      panel.classList.remove("fn-list");
-      panel.querySelector(".fn")?.classList.remove("fn-list");
       crumbArea.hidden = crumbItem.hidden = true;
       head("lock", strings.noAccess, strings.noAccessText(menu.role));
       content.replaceChildren();
@@ -74,37 +62,7 @@ export function renderFunction(panel: HTMLElement, template: HTMLTemplateElement
     crumbArea.hidden = crumbItem.hidden = false;
     head(item.icon, item.title, "");
     host.setTitle(item.title, item.icon);
-    const n = loads;
-    loadListMeta(item.id).then(
-      (meta) => {
-        if (n !== loads) return;
-        const isList = meta !== undefined;
-        panel.classList.toggle("fn-list", isList);
-        panel.querySelector(".fn")?.classList.toggle("fn-list", isList);
-        if (!meta) {
-          content.replaceChildren(text("message info", strings.notBuilt, "p"));
-          return;
-        }
-        list = renderList(content, meta, {
-          state: host.state as ViewState | undefined,
-          saveState: (st) => {
-            host.state = st;
-            host.saveState(st);
-          },
-        });
-      },
-      (err: unknown) => {
-        if (n !== loads) return;
-        reportListError(err);
-        head("cloud_off", strings.failed, strings.failedList);
-        const b = document.createElement("button");
-        b.type = "button";
-        b.className = "link-button";
-        b.textContent = strings.retry;
-        b.addEventListener("click", load);
-        content.replaceChildren(b);
-      },
-    );
+    content.replaceChildren(text("message info", strings.notBuilt, "p"));
   };
 
   function load(): void {
@@ -126,5 +84,5 @@ export function renderFunction(panel: HTMLElement, template: HTMLTemplateElement
 
   head("hourglass_empty", strings.loading, "");
   load();
-  return { refresh: load, focus: () => (list ? list.focus() : title.focus()) };
+  return { refresh: load, focus: () => title.focus() };
 }
