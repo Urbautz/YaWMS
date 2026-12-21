@@ -204,6 +204,23 @@
   overflow-wrap: anywhere;
 }
 
+/* A link after a message's text (e.g. the one just copied); opens in a new browser tab */
+.msgbar-link {
+  color: var(--c-accent);
+  font-variant-numeric: tabular-nums;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+
+  &:hover {
+    color: var(--c-text);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--c-accent);
+    outline-offset: 1px;
+  }
+}
+
 .msgbar-list-empty {
   color: var(--c-text-faint);
 }

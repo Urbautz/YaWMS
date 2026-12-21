@@ -4,13 +4,15 @@ import { initBackNavigation } from "../components/backnav.ts";
 import { initMainMenu } from "../components/menu.ts";
 import { initMessageBar } from "../components/messagebar.ts";
 import { goBack, initTabs, reloadTabs } from "../components/tabs.ts";
+import { takeRecordLink } from "../core/deeplink.ts";
 import { initPreferences } from "../core/preferences.ts";
 
 // The user's settings first: everything after formats by them.
 initPreferences();
 initMessageBar();
 initMainMenu();
-initTabs();
+// Opened by a link to a record (core/deeplink.ts): open it.
+initTabs(takeRecordLink());
 initBackNavigation({ back: () => goBack(), reload: reloadTabs });
 // Changed settings (settings.ts): show every tab anew in the new format.
 document.addEventListener("yawms:preferences", reloadTabs);

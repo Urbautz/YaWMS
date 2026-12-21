@@ -16,6 +16,7 @@
 // a message with an action, or a message younger than a few seconds.
 //
 // Usage: messageBar.ok("Saved."), messageBar.error("…"),
+//        messageBar.ok("Link copied:", "https://…") (with a link after the text),
 //        messageBar.info("…", { label: "Cancel", run: () => … }),
 //        messageBar.status("6 rows loaded.").
 // initMessageBar() wires up the history; call it once per page.
@@ -33,6 +34,8 @@ export interface MessageAction {
 interface Entry {
   kind: MessageKind;
   text: string;
+  /** A link shown after the text, e.g. the one just copied. */
+  link?: string;
   at: Date;
 }
 
@@ -136,17 +139,29 @@ export function initMessageBar(): void {
   });
 }
 
-function show(kind: MessageKind, text: string, act?: MessageAction): void {
+/** The link of a message, opening in a new browser tab. */
+function linkElement(href: string): HTMLAnchorElement {
+  const a = document.createElement("a");
+  a.className = "msgbar-link";
+  a.href = href;
+  a.target = "_blank";
+  a.rel = "noopener";
+  a.textContent = href;
+  return a;
+}
+
+function show(kind: MessageKind, text: string, act?: MessageAction, link?: string): void {
   const e = get();
-  const entry: Entry = { kind, text, at: new Date() };
+  const entry: Entry = { kind, text, at: new Date(), ...(link ? { link } : {}) };
   history.unshift(entry);
   history.length = Math.min(history.length, historyLimit);
 
   e.bar.dataset.kind = kind;
   e.bar.dataset.fresh = "";
   e.icon.textContent = icons[kind];
-  e.text.textContent = text;
-  e.text.title = text; // the full text, where the bar cuts it off
+  e.text.replaceChildren(text);
+  if (link) e.text.append(" ", linkElement(link));
+  e.text.title = link ? `${text} ${link}` : text; // the full text, where the bar cuts it off
   e.time.dateTime = entry.at.toISOString();
   e.time.textContent = timeFormat.format(entry.at);
   setAction(act);
@@ -156,7 +171,7 @@ function show(kind: MessageKind, text: string, act?: MessageAction): void {
   // Announce: re-setting the text makes screen readers read it again.
   const region = kind === "error" ? e.alert : e.status;
   region.textContent = "";
-  requestAnimationFrame(() => (region.textContent = text));
+  requestAnimationFrame(() => (region.textContent = e.text.title));
 
   shownAt = performance.now();
   clearTimeout(fadeTimer);
@@ -213,6 +228,7 @@ function renderHistory(): void {
     kind.className = "visually-hidden";
     kind.textContent = `${strings.kind[m.kind]} `; // the colour and icon, for screen readers
     text.append(kind, m.text);
+    if (m.link) text.append(" ", linkElement(m.link));
     const time = document.createElement("time");
     time.dateTime = m.at.toISOString();
     time.textContent = timeFormat.format(m.at);
@@ -223,9 +239,10 @@ function renderHistory(): void {
 
 /** Posts messages to the message bar. */
 export const messageBar = {
-  ok: (text: string): void => show("ok", text),
+  /** link: shown after the text, e.g. a link just copied. */
+  ok: (text: string, link?: string): void => show("ok", text, undefined, link),
   error: (text: string): void => show("error", text),
-  info: (text: string, act?: MessageAction): void => show("info", text, act),
+  info: (text: string, act?: MessageAction, link?: string): void => show("info", text, act, link),
   /** A neutral status line, not kept in the history (see above); icon is a Material icon name. */
   status: (text: string, icon = "check"): void => showStatus(text, icon),
   /** Removes the action of the latest message, once it no longer applies. */

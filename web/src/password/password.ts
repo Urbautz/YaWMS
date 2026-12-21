@@ -6,6 +6,7 @@
 // The server checks the rules again; the checks here only save a round trip.
 
 import { api, errorCode, wireSignOut } from "../core/api.ts";
+import { withRecordLink } from "../core/deeplink.ts";
 import { byId } from "../core/dom.ts";
 
 /** All user-visible strings of this page's script, ready for the i18n catalog. */
@@ -73,7 +74,7 @@ async function change(): Promise<void> {
     return show(messages.network);
   }
   if (res.ok) {
-    location.assign(required ? "/" : "/?password=changed");
+    location.assign(required ? withRecordLink("/") : "/?password=changed");
     return;
   }
   setBusy(false);

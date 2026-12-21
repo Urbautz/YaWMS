@@ -20,9 +20,14 @@
 <div class="workspace">
   <nav class="tabrail" aria-label="Open tabs">
     <ul class="tablist" id="tablist" role="tablist" aria-orientation="vertical"></ul>
-    <button type="button" class="tab-new" id="tab-new">
+    <button type="button" class="tab-new" id="tab-new" title="New tab">
       <span class="icon" aria-hidden="true" translate="no">add</span>
       <span class="tab-new-label">New tab</span>
+    </button>
+    <!-- collapses the rail to its icons; it then opens while hovered (tabs.ts) -->
+    <button type="button" class="tab-collapse" id="tab-collapse" aria-pressed="false" aria-label="Collapse the tab bar" title="Collapse the tab bar">
+      <span class="icon" aria-hidden="true" translate="no">keyboard_double_arrow_left</span>
+      <span class="tab-collapse-label" aria-hidden="true">Collapse</span>
     </button>
   </nav>
 

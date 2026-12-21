@@ -5,12 +5,15 @@
 // several rows are selected and the shown one is among them: setSelection),
 // previous / next record (through the selected rows, if so), History (with
 // the history right: the record's changes, newest first), Edit (with write
-// access), Delete (with the delete right), the pop-out to a sub-tab (if
-// configured), and in edit mode Save, "Save for all" (several rows selected:
-// after a confirmation, the changed fields go to every selected record) and
-// Cancel. "New" in the
-// list opens it empty, in edit mode. A record shown "as of" a past time
-// (setAsOf) is read-only.
+// access), Delete (with the delete right), Get link (if configured: copies
+// a link that opens the record, in its current version), the pop-out to a
+// sub-tab (if configured), and in edit mode Save, "Save for all" (several
+// rows selected: after a confirmation, the changed fields go to every
+// selected record) and Cancel. "New" in the list opens it empty, in edit
+// mode. A record shown "as of" a past time (setAsOf) is read-only.
+//
+// Problems are shown in the panel (and reported, "problem"); success is not:
+// the host reports it in its message bar ("saved", "savedall", "message").
 //
 // Fields are checked as the user types (required, length, pattern, number >
 // 0), the same rules the server applies; the server's answer is shown at
@@ -23,11 +26,14 @@
 //
 // Events: "close", "navigate" {dir: 1 | -1, ref?} (ref: the selected record
 // to go to, when navigating through the selection), "popout" {row},
-// "saved" {row, created}, "savedall" {rows, failed: [{ref, error}]} (Save
-// for all; rows are the saved ones, the shown one first), "reloaded" {row}
-// (loaded again, e.g. after a version conflict), "deleted" {row}, "problem"
-// {message} (a save or delete failed; the panel shows the message too).
+// "saved" {row, created, deactivated?}, "savedall" {rows, failed: [{ref,
+// error}]} (Save for all; rows are the saved ones, the shown one first),
+// "reloaded" {row} (loaded again, e.g. after a version conflict), "deleted"
+// {row}, "problem" {message} (a save or delete failed; the panel shows the
+// message too), "message" {kind: "ok" | "info", text, link?} (for the
+// host's message bar, e.g. "Link copied:" with the link).
 
+import { copyText } from "./clipboard.ts";
 import { fieldTitle, formatTime, formatValue, isNumeric, numberInput, parseNumberInput } from "./format.ts";
 import { icon, iconButton } from "./popup.ts";
 import { DataError, type DataSource, type FieldDef, type HistoryEntry, type HistoryResult, type Row, type Scalar, type Use } from "./types.ts";
@@ -42,7 +48,6 @@ export const strings = {
   saveAllHint: (m: number) => `Save the changed fields in all ${m} selected records`,
   saveAllConfirm: (m: number, fields: string) =>
     `Change ${fields} in all ${m} selected records? Their other fields stay as they are. This cannot be undone in one step; the history keeps the old values.`,
-  savedAll: (m: number) => `Saved in all ${m} records.`,
   savedSome: (done: number, m: number, failed: string) => `Saved in ${done} of ${m} records. Not saved: ${failed}`,
   notSaved: (name: string, why: string) => `${name} (${why})`,
   why: {
@@ -54,6 +59,10 @@ export const strings = {
     other: "failed",
   } as Record<string, string>,
   popOut: "Open in a sub-tab",
+  getLink: "Get link",
+  getLinkHint: "Copy a link that opens this record (always its current version)",
+  linkCopied: "Link copied (opens the record in its current version):",
+  linkManual: "The browser does not allow copying here. Copy the link (right-click it):",
   cancel: "Cancel",
   close: "Close",
   previous: "Previous record (Alt+↑)",
@@ -65,8 +74,6 @@ export const strings = {
   version: (v: string) => `Version ${v}`,
   noAccess: "You can view this record, but your role may not change it.",
   discard: "Discard your unsaved changes?",
-  saved: "Saved.",
-  created: "Created.",
   conflict: "Someone else changed this record after you opened it. Reload it to see the current state; your changes are not saved.",
   notFound: "This record no longer exists.",
   forbidden: "Your role may not change this record.",
@@ -96,7 +103,6 @@ export const strings = {
   deleteConfirm: (name: string) => `Delete ${name}? This cannot be undone; the history keeps its last state.`,
   inUse: (uses: string) => `Not deleted: still used by ${uses}.`,
   deactivate: "Deactivate instead",
-  deactivated: "Deactivated.",
   deleteConflict: "Someone else changed this record after you opened it. Reload it and check it before deleting.",
   deleteFailed: "The record could not be deleted. Try again.",
   history: "History: the changes of this record",
@@ -128,6 +134,8 @@ export interface RecordConfig {
   popOut?: boolean;
   /** Shows previous / next even without a selection to go through (default true). */
   navigation?: boolean;
+  /** The link that opens record id, always in its current version ("Get link"). */
+  linkFor?(id: string): string;
 }
 
 /** A selected record, as the list knows it. */
@@ -416,6 +424,12 @@ export class YawmsRecord extends HTMLElement {
         del.addEventListener("click", () => void this.deleteRecord());
         tools.append(del);
       }
+      if (this.cfg.linkFor && this.row) {
+        const link = iconButton("link", strings.getLinkHint, "g-button rec-link", strings.getLink);
+        const id = this.row.id;
+        link.addEventListener("click", () => void this.copyLink(id));
+        tools.append(link);
+      }
       if (this.cfg.popOut && this.row && !this.asOf) {
         const out = iconButton("open_in_new", strings.popOut, "g-icon-button rec-popout");
         const row = this.row;
@@ -637,7 +651,7 @@ export class YawmsRecord extends HTMLElement {
       this.row = row;
       this.mode = "view";
       this.render();
-      this.say(created ? strings.created : strings.saved, "ok");
+      this.say("", ""); // success is the host's to report ("saved"), in the message bar
       this.dispatchEvent(new CustomEvent("saved", { detail: { row, created } }));
       this.titleEl.focus();
     } catch (err) {
@@ -708,7 +722,8 @@ export class YawmsRecord extends HTMLElement {
     this.row = first;
     this.mode = "view";
     this.render();
-    if (failed.length === 0) this.say(strings.savedAll(all), "ok");
+    // Success is the host's to report ("savedall"), in the message bar.
+    if (failed.length === 0) this.say("", "");
     else {
       const list = failed.map(({ ref, error }) => strings.notSaved(ref.label || ref.id, saveProblem(error))).join(", ");
       this.say(strings.savedSome(rows.length, all, list), "error");
@@ -807,8 +822,8 @@ export class YawmsRecord extends HTMLElement {
       this.history = undefined;
       this.row = saved;
       this.render();
-      this.say(strings.deactivated, "ok");
-      this.dispatchEvent(new CustomEvent("saved", { detail: { row: saved, created: false } }));
+      this.say("", "");
+      this.dispatchEvent(new CustomEvent("saved", { detail: { row: saved, created: false, deactivated: true } }));
     } catch (err) {
       this.busy = false;
       this.handleSaveError(err);
@@ -950,6 +965,20 @@ export class YawmsRecord extends HTMLElement {
     if (!confirmed && !this.confirmDiscard()) return;
     this.mode = "view";
     this.dispatchEvent(new CustomEvent("close"));
+  }
+
+  /**
+   * Get link: copies the link of record id. The host shows the outcome, with
+   * the link, in its message bar ("message"); where the browser refuses to
+   * copy, the link is there to copy by hand.
+   */
+  private async copyLink(id: string): Promise<void> {
+    const url = this.cfg.linkFor?.(id);
+    if (!url) return;
+    const copied = await copyText(url);
+    this.dispatchEvent(
+      new CustomEvent("message", { detail: copied ? { kind: "ok", text: strings.linkCopied, link: url } : { kind: "info", text: strings.linkManual, link: url } }),
+    );
   }
 
   /** To the previous / next record: through the selection while the shown one is in it. */

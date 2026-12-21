@@ -15,12 +15,13 @@
 // being edited. Deleting the record or closing it (✕, Escape) closes the
 // sub-tab.
 
+import { recordLink } from "../core/deeplink.ts";
 import { findItem } from "../core/menu.ts";
 import { query } from "../core/dom.ts";
 import "../grid/record.ts";
 import { recordName, type SelectionRef, type YawmsRecord } from "../grid/record.ts";
 import { DataError, type Row } from "../grid/types.ts";
-import { announceChange, loadListMeta, onRecordChange, remoteSource, reportListError, sessionCodes } from "./listview.ts";
+import { announceChange, forwardMessages, loadListMeta, onRecordChange, remoteSource, reportListError, sessionCodes } from "./listview.ts";
 import { loadMenu } from "./menuload.ts";
 import { messageBar } from "./messagebar.ts";
 import type { View } from "./newtab.ts";
@@ -37,6 +38,7 @@ const strings = {
   retry: "Try again",
   problem: (name: string, message: string) => `${name}: ${message}`,
   saved: (name: string) => `${name} saved.`,
+  deactivated: (name: string) => `${name} deactivated.`,
   savedAll: (n: number) => `Saved in ${n} records.`,
   deleted: (name: string) => `${name} deleted.`,
 } as const;
@@ -138,6 +140,7 @@ export function renderRecordTab(panel: HTMLElement, template: HTMLTemplateElemen
       canDelete: meta.canDelete,
       canHistory: meta.canHistory,
       navigation: false,
+      linkFor: (id) => recordLink(itemId, id),
     });
     const state = (host.state ?? {}) as RecordState;
     rec.setSelection(Array.isArray(state.selection) ? state.selection.slice(0, maxSelection) : []);
@@ -175,9 +178,10 @@ export function renderRecordTab(panel: HTMLElement, template: HTMLTemplateElemen
         (err: unknown) => reportListError(err),
       );
     });
+    forwardMessages(rec);
     rec.addEventListener("saved", (ev) => {
-      const { row: r } = (ev as CustomEvent<{ row: Row }>).detail;
-      messageBar.ok(strings.saved(name(r)));
+      const { row: r, deactivated } = (ev as CustomEvent<{ row: Row; deactivated?: boolean }>).detail;
+      messageBar.ok(deactivated ? strings.deactivated(name(r)) : strings.saved(name(r)));
       showRow(r);
       remember();
       announceChange(meta.id, panel, { rows: [r] });

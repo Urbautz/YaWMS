@@ -155,6 +155,83 @@
   }
 }
 
+/* Collapse / keep open: at the foot of the rail */
+.tab-collapse {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  height: var(--control-h);
+  margin-top: auto;
+  padding: 0 var(--sp-4);
+  background: none;
+  border: 0;
+  border-radius: var(--radius);
+  color: var(--c-text-faint);
+  font: inherit;
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--c-surface-2);
+    color: var(--c-text);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--c-accent);
+    outline-offset: -2px;
+  }
+}
+
+/*
+ * The collapsed rail: icons only, in a narrow column. While the pointer is
+ * on it (after a short delay, so passing over it does nothing) or the
+ * keyboard focus is in it, it opens to full width over the work area.
+ */
+.workspace.rail-collapsed {
+  --rail-collapsed: 56px;
+  grid-template-columns: var(--rail-collapsed) minmax(0, 1fr);
+
+  & .tabrail {
+    position: relative;
+    z-index: 20;
+    width: var(--rail-collapsed);
+    overflow-x: hidden;
+    transition: width 120ms ease, box-shadow 120ms ease;
+
+    &:hover,
+    &:has(:focus-visible) {
+      width: 220px;
+      box-shadow: var(--shadow);
+      transition-delay: 250ms;
+    }
+  }
+
+  & .tabrail:not(:hover, :has(:focus-visible)) {
+    & .tab-title,
+    & .tab-close,
+    & .tab-new-label,
+    & .tab-collapse-label {
+      display: none;
+    }
+
+    & .tab,
+    & .tab-new,
+    & .tab-collapse {
+      justify-content: center;
+      padding: 0;
+    }
+
+    & .tab-sub {
+      margin-left: var(--sp-4);
+
+      &::before {
+        left: calc(-1 * var(--sp-3));
+      }
+    }
+  }
+}
+
 /* Work area */
 
 .workarea {
@@ -284,6 +361,15 @@
 
   .tab-new-label {
     display: none;
+  }
+
+  /* across, the strip scrolls: nothing to collapse */
+  .tab-collapse {
+    display: none;
+  }
+
+  .workspace.rail-collapsed .tabrail {
+    width: auto;
   }
 
   .tabpanel {

@@ -7,6 +7,7 @@
 
 import { YawmsCombobox } from "../components/combobox.ts";
 import { errorCode, wireSignOut } from "../core/api.ts";
+import { withRecordLink } from "../core/deeplink.ts";
 import { byId } from "../core/dom.ts";
 import {
   type DeviceOption,
@@ -157,7 +158,7 @@ async function save(): Promise<void> {
     return show(messages.network);
   }
   if (res.ok) {
-    location.assign("/");
+    location.assign(withRecordLink("/")); // on to a linked record, if the page was opened by a link
     return;
   }
   setBusy(false);

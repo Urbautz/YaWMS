@@ -32,6 +32,7 @@
 // it is shown again. A record being edited is never reloaded.
 
 import { api, errorCode } from "../core/api.ts";
+import { recordLink } from "../core/deeplink.ts";
 import "../grid/filterbar.ts";
 import "../grid/grid.ts";
 import "../grid/record.ts";
@@ -87,6 +88,7 @@ const strings = {
   saved: (name: string) => `${name} saved.`,
   savedAll: (n: number) => `Saved in ${n} records.`,
   created: (name: string) => `${name} created.`,
+  deactivated: (name: string) => `${name} deactivated.`,
   notFound: "The record is no longer there.",
 } as const;
 
@@ -170,6 +172,15 @@ export interface ListHost {
   saveState(state: ViewState): void;
   /** Opens a record in a sub-tab of the list's tab, with the selected rows if it is one of them; edit: in edit mode. */
   openRecord?(record: { id: string; title: string; selection: SelectionRef[]; edit?: boolean }): void;
+}
+
+/** Shows the detail panel's messages (e.g. "Link copied:" with the link) in the message bar. */
+export function forwardMessages(record: YawmsRecord): void {
+  record.addEventListener("message", (ev) => {
+    const { kind, text, link } = (ev as CustomEvent<{ kind: "ok" | "info"; text: string; link?: string }>).detail;
+    if (kind === "ok") messageBar.ok(text, link);
+    else messageBar.info(text, undefined, link);
+  });
 }
 
 /** Reports a failed request to the message bar; a lost session goes back to the login. */
@@ -307,6 +318,7 @@ export function renderList(content: HTMLElement, meta: ListMeta, host: ListHost)
     canDelete: meta.canDelete,
     canHistory: meta.canHistory,
     popOut: host.openRecord !== undefined && !subTabs,
+    linkFor: (id) => recordLink(meta.id, id),
   });
   record.setAsOf(state.asOf);
 
@@ -504,9 +516,10 @@ export function renderList(content: HTMLElement, meta: ListMeta, host: ListHost)
     closePanel(); // first: it focuses the grid, the sub-tab then takes the focus
     openSubTab(row);
   });
+  forwardMessages(record);
   record.addEventListener("saved", (ev) => {
-    const { row, created } = (ev as CustomEvent<{ row: Row; created: boolean }>).detail;
-    messageBar.ok(created ? strings.created(label(row)) : strings.saved(label(row)));
+    const { row, created, deactivated } = (ev as CustomEvent<{ row: Row; created: boolean; deactivated?: boolean }>).detail;
+    messageBar.ok(created ? strings.created(label(row)) : deactivated ? strings.deactivated(label(row)) : strings.saved(label(row)));
     state.open = row.id;
     save();
     grid.updateRow(row);

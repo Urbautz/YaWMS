@@ -24,12 +24,19 @@
 // shows its list. If the list's tab moves on to something else, its
 // sub-tabs stay, as tabs of their own.
 //
+// A deep link to a record (core/deeplink.ts) opens it in a sub-tab of a tab
+// with its list, else in a tab of its own.
+//
+// The rail can be collapsed to its icons (initCollapse); it then opens over
+// the work area while hovered.
+//
 // Each tab keeps its own panel, so its content (and later its state) stays
 // when another tab is shown. Which tabs are open, with their history, is
 // remembered for this browser tab (sessionStorage), so a reload restores
 // them; their content is rebuilt. When the role changes ("yawms:selection",
 // menu.ts), every tab shows the menu and rights of the new role.
 
+import type { RecordLink } from "../core/deeplink.ts";
 import { byId } from "../core/dom.ts";
 import { invalidateMenu, type MenuItem } from "../core/menu.ts";
 import type { SelectionRef } from "../grid/record.ts";
@@ -44,6 +51,11 @@ const strings = {
   close: (title: string) => `Close ${title}`,
   subTab: (title: string, list: string) => `${title} (in ${list})`,
   inList: (list: string) => `Sub-tab of ${list}`,
+  linked: "Record",
+  collapseRail: "Collapse the tab bar",
+  expandRail: "Keep the tab bar open",
+  collapse: "Collapse",
+  keepOpen: "Keep open",
   tooMany: (max: number) => `You can have at most ${max} tabs open. Close one first.`,
   openedInNewTab: (title: string) => `${title} opened in a new tab.`,
 } as const;
@@ -104,8 +116,11 @@ let startTemplate: HTMLTemplateElement;
 let functionTemplate: HTMLTemplateElement;
 let recordTemplate: HTMLTemplateElement;
 
-/** Sets up the tabs of the current page and restores the open ones. Call once. */
-export function initTabs(): void {
+/**
+ * Sets up the tabs of the current page and restores the open ones; link (a
+ * deep link the page was opened with) opens its record too. Call once.
+ */
+export function initTabs(link?: RecordLink): void {
   list = byId("tablist", HTMLUListElement);
   area = byId("main", HTMLElement);
   empty = byId("tab-empty", HTMLElement);
@@ -142,15 +157,76 @@ export function initTabs(): void {
     for (const v of views.values()) v.refresh();
   });
 
+  initCollapse();
+
   const saved = restore();
   if (saved) {
     tabs = saved.tabs;
     for (const t of tabs) panels.set(t.id, createPanel(t));
     active = saved.active;
     render();
-  } else {
+  } else if (!link) {
     openTab(startTab(), { focus: false });
   }
+  if (link) openLinked(link);
+}
+
+/**
+ * Opens the record of a deep link: the tab that shows it already, else a
+ * sub-tab of a tab with its list, else a tab of its own.
+ */
+function openLinked(link: RecordLink): void {
+  const open = tabs.find((t) => t.kind === "record" && t.item === link.list && t.record === link.id);
+  if (open) {
+    select(open.id, false);
+    return;
+  }
+  const list = tabs.find((t) => t.kind === "function" && t.item === link.list);
+  if (list) {
+    openSubTab(list.id, { id: link.id, title: strings.linked, selection: [] });
+    return;
+  }
+  openTab({ kind: "record", item: link.list, record: link.id, title: strings.linked, icon: recordIcon, state: {}, id: newId(), back: [] }, { focus: false });
+}
+
+// --- Collapsing the tab rail ---
+
+const collapsedKey = "yawms.tabs.collapsed";
+
+/**
+ * The button at the foot of the rail collapses it to its icons (remembered
+ * in this browser). A collapsed rail opens over the work area while the
+ * pointer is on it or the keyboard focus is in it (tabs.css).
+ */
+function initCollapse(): void {
+  const button = byId("tab-collapse", HTMLButtonElement);
+  const workspace = list.closest<HTMLElement>(".workspace");
+  const set = (collapsed: boolean) => {
+    workspace?.classList.toggle("rail-collapsed", collapsed);
+    // A toggle: the label stays, aria-pressed tells the state.
+    button.setAttribute("aria-pressed", String(collapsed));
+    button.title = collapsed ? strings.expandRail : strings.collapseRail;
+    const ic = button.querySelector(".icon");
+    if (ic) ic.textContent = collapsed ? "keyboard_double_arrow_right" : "keyboard_double_arrow_left";
+    const label = button.querySelector(".tab-collapse-label"); // visible only, aria-hidden
+    if (label) label.textContent = collapsed ? strings.keepOpen : strings.collapse;
+  };
+  let collapsed = false;
+  try {
+    collapsed = localStorage.getItem(collapsedKey) === "1";
+  } catch {
+    // Storage disabled: start open.
+  }
+  set(collapsed);
+  button.addEventListener("click", () => {
+    collapsed = !collapsed;
+    set(collapsed);
+    try {
+      localStorage.setItem(collapsedKey, collapsed ? "1" : "0");
+    } catch {
+      // Not remembered, then.
+    }
+  });
 }
 
 function startContent(): Content {

@@ -27,6 +27,7 @@
 // (something to tell the user, e.g. "4 rows copied."), "loaded" {count, ms}
 // (a load or reload answered: matching rows, time taken).
 
+import { copyText } from "./clipboard.ts";
 import { fieldTitle, formatCount, formatKey, formatNumber, formatValue, isNumeric, numberText } from "./format.ts";
 import { GridModel, type GroupNode, type Line, visibleRange } from "./model.ts";
 import { closeMenu, icon, iconButton, type MenuEntry, openMenu, separator } from "./popup.ts";
@@ -237,7 +238,7 @@ export class YawmsGrid extends HTMLElement {
     const clean = (s: string) => s.replace(/[\t\r\n]+/g, " ");
     const cell = (f: FieldDef, v: unknown) => (isNumeric(f) ? numberText(f, v) : formatValue(f, v));
     const lines = [this.cols.map((c) => clean(isNumeric(c) ? fieldTitle(c) : c.title)).join("\t"), ...rows.map((r) => this.cols.map((c) => clean(cell(c, r[c.name]))).join("\t"))];
-    await navigator.clipboard.writeText(`${lines.join("\r\n")}\r\n`);
+    if (!(await copyText(`${lines.join("\r\n")}\r\n`))) throw new Error("copy refused");
     this.dispatchEvent(new CustomEvent("notice", { detail: { message: strings.copied(formatCount(rows.length)) } }));
     return rows.length;
   }
