@@ -36,6 +36,23 @@ type backend interface {
 	AddToScratchpad(ctx context.Context, userID bson.ObjectID, e store.ScratchpadEntry, actor string) ([]store.ScratchpadEntry, error)
 	RemoveFromScratchpad(ctx context.Context, userID bson.ObjectID, list, id, actor string) ([]store.ScratchpadEntry, error)
 
+	// Saved views and filters (views.go, store views.go).
+	ListViews(ctx context.Context, list, username string) ([]store.SavedView, error)
+	// FindView returns store.ErrNotFound if there is no such view.
+	FindView(ctx context.Context, id bson.ObjectID) (store.SavedView, error)
+	// SaveView returns store.ErrViewNameTaken or store.ErrInvalidView if refused.
+	SaveView(ctx context.Context, v store.SavedView, overwrite bool, actor string) (store.SavedView, error)
+	DeleteView(ctx context.Context, id bson.ObjectID, version int64, actor string) error
+	SetSharedDefault(ctx context.Context, list, kind string, id *bson.ObjectID, actor string) error
+	SetPersonalDefault(ctx context.Context, userID bson.ObjectID, list, kind string, id *bson.ObjectID, standard bool, actor string) ([]store.ListDefault, error)
+
+	// The command bar history (commandhistory.go). AddCommand and
+	// RemoveCommand return store.ErrInvalidCommand for a command that cannot
+	// be kept.
+	CommandHistory(ctx context.Context, userID bson.ObjectID) ([]store.CommandEntry, error)
+	AddCommand(ctx context.Context, userID bson.ObjectID, c store.Command) ([]store.CommandEntry, error)
+	RemoveCommand(ctx context.Context, userID bson.ObjectID, c store.Command) ([]store.CommandEntry, error)
+
 	// The object lists (lists.go, package list).
 	ListQuery(ctx context.Context, l *list.List, q list.Query) (list.Result, error)
 	ListValues(ctx context.Context, l *list.List, q list.ValuesQuery) ([]list.Value, error)
@@ -118,6 +135,42 @@ func (b *dbBackend) AddToScratchpad(ctx context.Context, userID bson.ObjectID, e
 
 func (b *dbBackend) RemoveFromScratchpad(ctx context.Context, userID bson.ObjectID, list, id, actor string) ([]store.ScratchpadEntry, error) {
 	return b.s.RemoveFromScratchpad(ctx, userID, list, id, actor)
+}
+
+func (b *dbBackend) ListViews(ctx context.Context, list, username string) ([]store.SavedView, error) {
+	return b.s.ListViews(ctx, list, username)
+}
+
+func (b *dbBackend) FindView(ctx context.Context, id bson.ObjectID) (store.SavedView, error) {
+	return b.s.FindView(ctx, id)
+}
+
+func (b *dbBackend) SaveView(ctx context.Context, v store.SavedView, overwrite bool, actor string) (store.SavedView, error) {
+	return b.s.SaveView(ctx, v, overwrite, actor)
+}
+
+func (b *dbBackend) DeleteView(ctx context.Context, id bson.ObjectID, version int64, actor string) error {
+	return b.s.DeleteView(ctx, id, version, actor)
+}
+
+func (b *dbBackend) SetSharedDefault(ctx context.Context, list, kind string, id *bson.ObjectID, actor string) error {
+	return b.s.SetSharedDefault(ctx, list, kind, id, actor)
+}
+
+func (b *dbBackend) SetPersonalDefault(ctx context.Context, userID bson.ObjectID, list, kind string, id *bson.ObjectID, standard bool, actor string) ([]store.ListDefault, error) {
+	return b.s.SetPersonalDefault(ctx, userID, list, kind, id, standard, actor)
+}
+
+func (b *dbBackend) CommandHistory(ctx context.Context, userID bson.ObjectID) ([]store.CommandEntry, error) {
+	return b.s.CommandHistory(ctx, userID)
+}
+
+func (b *dbBackend) AddCommand(ctx context.Context, userID bson.ObjectID, c store.Command) ([]store.CommandEntry, error) {
+	return b.s.AddCommand(ctx, userID, c)
+}
+
+func (b *dbBackend) RemoveCommand(ctx context.Context, userID bson.ObjectID, c store.Command) ([]store.CommandEntry, error) {
+	return b.s.RemoveCommand(ctx, userID, c)
 }
 
 func (b *dbBackend) ListQuery(ctx context.Context, l *list.List, q list.Query) (list.Result, error) {

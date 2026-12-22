@@ -2,15 +2,20 @@
 // home.html). A menu point with an object list on the server shows it
 // (listview.ts); the others are not built yet, and the tab says so. When
 // the role changes and the new role may not read it, the tab says so too.
+//
+// A list opened anew (from the menu, or by the command bar with -v and -f)
+// starts with the saved view and filter named, else with the user's own
+// defaults, else with those for everyone (viewmenu.ts initialState).
 
 import { findItem, type Menu } from "../core/menu.ts";
 import { query } from "../core/dom.ts";
-import type { ViewState } from "../grid/types.ts";
+import type { ListState } from "../core/viewstate.ts";
 import { loadListMeta, type OpenRecord, renderList, reportListError } from "./listview.ts";
 import { loadMenu } from "./menuload.ts";
 import type { View } from "./newtab.ts";
 import { text } from "./newtab.ts";
 import type { OpenRelated } from "./related.ts";
+import { initialState } from "./viewmenu.ts";
 
 /** All user-visible strings of the view, ready for the i18n catalog. */
 const strings = {
@@ -101,14 +106,25 @@ export function renderFunction(panel: HTMLElement, template: HTMLTemplateElement
           content.replaceChildren(text("message info", strings.notBuilt, "p"));
           return;
         }
-        list = renderList(content, meta, {
-          state: host.state as ViewState | undefined,
-          saveState: (st) => {
-            host.state = st;
-            host.saveState(st);
-          },
-          openRecord: (r) => host.openRecord(r),
-          openRelated: (rel) => host.openRelated(rel),
+        const render = (state: ListState | undefined): void => {
+          list = renderList(content, meta, {
+            state,
+            saveState: (st) => {
+              host.state = st;
+              host.saveState(st);
+            },
+            openRecord: (r) => host.openRecord(r),
+            openRelated: (rel) => host.openRelated(rel),
+          });
+        };
+        const st = host.state as ListState | undefined;
+        if (st !== undefined && st.request === undefined) return render(st);
+        // Opened anew: the named or default view and filter first.
+        void initialState(meta, st).then((fresh) => {
+          if (n !== loads) return;
+          host.state = fresh;
+          host.saveState(fresh);
+          render(fresh);
         });
       },
       (err: unknown) => {

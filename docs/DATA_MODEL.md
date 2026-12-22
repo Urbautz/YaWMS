@@ -1,6 +1,8 @@
 # YaWMS – Data Model
 
-> Status: **Draft v0.3** · Last updated: 2026-12-21
+> Status: **Draft v0.4** · Last updated: 2026-12-22
+>
+> v0.4: saved views and filters (`base.view`), the user's own defaults (`base.user listDefaults`), the command bar history (`sys.commandhistory`) and the `views` right.
 > Source of truth: the JSON schema files in [server/schema/](../server/schema/). This document gives an overview.
 
 ---
@@ -131,8 +133,10 @@ History indexes: `docId_version_unique`, `changedAt`, `changedBy_changedAt`.
 | `base.devicetype` | yes | 3 |
 | `base.device` | yes | 2 |
 | `base.role` | yes | 3 |
-| `base.user` | yes, `passwordHash` excluded | 7 |
+| `base.user` | yes, `passwordHash` excluded | 10 |
+| `base.view` | yes | 1 |
 | `base.warehouse` | yes | 2 |
+| `sys.commandhistory` | no (runtime state) | 2 |
 | `sys.process` | no (runtime state) | 1 |
 | `sys.session` | no (runtime state) | 1 |
 | `<each versioned>.history` | (template `history.json`, no validator) | 2 |
@@ -214,6 +218,7 @@ A warehouse run by the operator. Any company can have stock in any warehouse, so
 | `preferences` | object | optional; the user's settings (gear in the main menu): how values are shown and typed. Missing until first saved; until then the browser's conventions apply. Written by the user, only when changed. See below |
 | `favorites` | string[] | optional; ids of the menu points the user starred (e.g. `base.user`), in the order they were starred, at most 50, no duplicates. Shown at the top of the menu, as far as the role may read them. Only menu points of the menu can be starred; any id can be taken away. Written by the user, only when changed |
 | `scratchpad` | object[] | optional; the objects the user put aside (record panel, Share › Add to scratchpad), newest first, at most 100, one entry per object: `list` (menu point id of its list), `id` (record id), `code` and `name` (optional) as they were then, `remark` (optional, up to 500 characters), `at` (date). Adding an object again moves it to the top (keeping its remark unless a new one is given). An entry stays when its object is deleted. Written by the user |
+| `listDefaults` | object[] | optional; the user's own defaults: what a list opens with, at most 200, one per list and kind: `list` (menu point id), `kind` (`view` or `filter`), `view` (the `base.view` _id; missing: the standard layout, or no filter, even if there is a default for everyone). A list and kind without an entry opens with the default for everyone. An entry whose view was deleted falls back the same way. Written by the user |
 
 **`preferences`** (all fields but `openInSubTab` required once the object exists; the browser formats with them, `web/src/grid/prefs.ts`):
 
@@ -256,7 +261,7 @@ Access is granted per **menu point** of the main menu. The menu is defined in co
 | `<area>.*:<right>` | the right on all menu points of an area, e.g. `base.*:read` |
 | `*:<right>` | the right on all menu points, e.g. `*:history` |
 
-The rights are `read` (see the list and the details), `history` (see the change history, and lists as they were at a past time), `write` (create, change, deactivate) and `delete` (remove for good; refused while other documents still refer to the document, and the history keeps its last state), plus **detailed rights** that a menu point may define under them, such as `write.password` on `base.user`. `*` as the right means all rights. Rules:
+The rights are `read` (see the list and the details), `history` (see the change history, and lists as they were at a past time), `write` (create, change, deactivate), `delete` (remove for good; refused while other documents still refer to the document, and the history keeps its last state) and `views` (share saved views and filters of the list with all users, change and delete shared ones, and set the defaults for everyone; saving one's own views and filters needs only `read`), plus **detailed rights** that a menu point may define under them, such as `write.password` on `base.user`. `*` as the right means all rights. Rules:
 
 - A right includes its detailed rights: `write` includes `write.password`.
 - **Any** right on a menu point includes `read`: nobody can work with what they cannot see. So `base.user:write.password` alone shows the user list and allows setting passwords, nothing more.
@@ -282,6 +287,24 @@ What counts is the role chosen for the session (`sys.session`), not every role o
 | `deviceType` | string | Device type code |
 | `serialNumber` | string | optional |
 | `active` | bool | |
+
+### `base.view`
+A saved **view** (the layout of an object list: visible columns in order, widths, sort, grouping, aggregates, frozen columns, the detail panel's width, the auto-refresh interval) or **filter** (its filter conditions and quick search) of an object list. The open record and the history time are never saved. Personal ones belong to their owner; shared ones have no owner and are seen by everyone whose role may read the list. Written through the views API (`server/internal/child/views.go`).
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `list` | string | The list (menu point id), e.g. `base.device` |
+| `kind` | `view` \| `filter` | |
+| `name` | string | As typed; no spaces (`^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$`), so the command bar can name it: `base.device -v compact -f open` |
+| `key` | string | `name` in lowercase: names are unique per list, kind and owner, ignoring case |
+| `owner` | string | optional; username of the owner. Missing: shared with all users (needs the `views` right) |
+| `state` | string | The saved part of the list view's state as JSON, at most 16,000 characters. Checked against the list before it is stored (`list.ValidateSaved`: the same rules as a list request); widths and aggregates of fields the list no longer has are dropped |
+| `default` | bool | optional, shared ones only: the default for everyone of its list and kind (at most one) |
+
+A list opens (from the menu, or from the command bar) with the view and filter the command names, else the user's own default (`base.user listDefaults`), else the default for everyone, else the standard layout and no filter. Indexes: `list_kind_owner_key_unique`, `list_owner`.
+
+### `sys.commandhistory`
+The command bar history of one user (`_id`: the user's `base.user` _id): `entries`, the latest 50 commands, newest first, each once, and `updatedAt`. A command is kept in its parts, not as the text typed: `{fn, search?, view?, filter?, at}` (`fn` the function, a menu point id; `search` up to 200 characters; `view` and `filter` the names of saved views and filters, `base.view`; e.g. `{fn: "base.device", search: "scanner", view: "compact", filter: "open"}`, which the command bar shows as `base.device scanner -v compact -f open`). Two entries are the same command when all four parts are; one run again moves to the top. Runtime data, not versioned: it changes with every command, and a new `base.user` version with a history snapshot each time would bury the real changes. Written by the session's Child (`/api/commandhistory`) when the command bar opens a function, and when the user saves a view or saves or loads a filter of a list. v2 replaced v1's `{text, at}` entries; the upgrade splits the texts into their parts and drops those that are not a valid command.
 
 ### `sys.process`
 One document per Dad (`_id: "dad"`) and per Mum (`_id: "mum@<host>"`). It is the process's heartbeat, its lease and its stop switch ([PROCESS_MODEL.md §6](PROCESS_MODEL.md#6-mutual-supervision-mum--dad)). Written by Dad, Mum and `yawms stop` only.

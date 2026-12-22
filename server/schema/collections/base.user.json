@@ -1,6 +1,6 @@
 {
   "name": "base.user",
-  "version": 9,
+  "version": 10,
   "changelog": [
     "v1: initial",
     "v2: optional mustChangePassword (set for the bootstrapped admin user)",
@@ -10,7 +10,8 @@
     "v6: optional preferences: how numbers, amounts, dates, times, weights and lengths are shown to the user",
     "v7: optional preferences.openInSubTab: records opened from a list always open in a sub-tab",
     "v8: optional favorites: the menu points the user starred, shown at the top of the menu",
-    "v9: optional scratchpad: objects the user put aside (list, record id, code, name, remark), shown on the new tab page"
+    "v9: optional scratchpad: objects the user put aside (list, record id, code, name, remark), shown on the new tab page",
+    "v10: optional listDefaults: the saved view and filter (base.view) each list opens with for the user"
   ],
   "history": true,
   "historyExclude": ["passwordHash"],
@@ -109,6 +110,21 @@
             "name": { "bsonType": "string", "description": "Optional: the object's name when it was put aside", "minLength": 1, "maxLength": 200 },
             "remark": { "bsonType": "string", "description": "Optional: the user's remark", "minLength": 1, "maxLength": 500 },
             "at": { "bsonType": "date", "description": "When it was put aside (last)" }
+          }
+        }
+      },
+      "listDefaults": {
+        "bsonType": "array",
+        "description": "Optional: the user's own defaults: the saved view or filter (base.view) a list opens with. A list and kind without an entry opens with the default for everyone",
+        "maxItems": 200,
+        "items": {
+          "bsonType": "object",
+          "required": ["list", "kind"],
+          "additionalProperties": false,
+          "properties": {
+            "list": { "bsonType": "string", "description": "The list (menu point id), e.g. base.device", "pattern": "^[a-z][a-z0-9]*(\\.[a-z][a-z0-9_-]*)+$", "maxLength": 64 },
+            "kind": { "enum": ["view", "filter"], "description": "A view or a filter" },
+            "view": { "bsonType": "objectId", "description": "The saved view or filter (base.view _id); missing: the standard layout, or no filter, even if there is a default for everyone" }
           }
         }
       },

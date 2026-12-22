@@ -369,18 +369,30 @@ yawms-record {
   }
 }
 
-/* Group by: the grouping as its text ("Active › Created"), the caret after it */
+/* Group by: its label, then the grouping ("Active › Created"; none without one), the caret after it */
 .g-groupbutton {
   gap: var(--sp-1);
   max-width: 100%;
+}
 
-  & .btn-text {
-    overflow: hidden;
-    text-overflow: ellipsis;
+/* The value after a bar button's label (the grouping; the saved view, listview.css), in the
+   accent colour like a saved filter's name; hidden while nothing is chosen */
+.g-barvalue {
+  max-width: 14em;
+  margin-left: var(--sp-1);
+  overflow: hidden;
+  color: var(--c-text-muted);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+
+  .g-grouped > &,
+  .lv-saved-on > & {
+    color: var(--c-accent);
   }
 
-  &.g-grouped {
-    color: var(--c-text);
+  &[hidden] {
+    display: none;
   }
 }
 
@@ -1379,11 +1391,25 @@ yawms-record {
   align-items: center;
   gap: var(--sp-3);
   min-height: var(--g-bar-h);
-  padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-4);
+  padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-3);
   background: var(--c-surface-2);
   border-bottom: 1px solid var(--c-border-strong);
 }
 
+/* previous / next first, then the counter (2/5), then the key */
+.rec-nav {
+  display: flex;
+  align-items: center;
+}
+
+.rec-counter {
+  color: var(--c-text-muted);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* the record's key, in a smaller font */
 .rec-title {
   display: flex;
   flex: 1;
@@ -1392,7 +1418,7 @@ yawms-record {
   min-width: 0;
   margin: 0;
   overflow: hidden;
-  font-size: var(--fs-md);
+  font-size: var(--fs-sm);
   font-weight: 600;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -1426,6 +1452,15 @@ yawms-record {
     height: var(--control-h);
     padding: 0 var(--sp-5);
   }
+}
+
+/* the icon buttons of the bar (all but previous / next): with a border, as high as the other buttons */
+.rec-boxed {
+  width: var(--control-h);
+  height: var(--control-h);
+  background: var(--c-surface-2);
+  border: 1px solid var(--c-border-strong);
+  border-radius: var(--radius);
 }
 
 .rec-message {

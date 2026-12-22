@@ -1,0 +1,37 @@
+{
+  "name": "sys.commandhistory",
+  "version": 2,
+  "changelog": [
+    "v1: initial: the commands a user ran in the command bar, newest first",
+    "v2: a command is kept in its parts (fn, search, view, filter) instead of as the text typed; the texts are split by the upgrade"
+  ],
+  "history": false,
+  "jsonSchema": {
+    "bsonType": "object",
+    "description": "The command bar history of one user (components/commandbar.ts): the latest commands, newest first, each once. Runtime data, not versioned: it changes with every command.",
+    "required": ["_id", "entries", "updatedAt"],
+    "additionalProperties": false,
+    "properties": {
+      "_id": { "bsonType": "objectId", "description": "The user (base.user _id)" },
+      "entries": {
+        "bsonType": "array",
+        "description": "The commands, newest first",
+        "maxItems": 50,
+        "items": {
+          "bsonType": "object",
+          "required": ["fn", "at"],
+          "additionalProperties": false,
+          "properties": {
+            "fn": { "bsonType": "string", "description": "The function (menu point id), e.g. base.device", "pattern": "^[a-z][a-z0-9]*(\\.[a-z][a-z0-9_-]*)+$", "maxLength": 64 },
+            "search": { "bsonType": "string", "description": "The search text it opens with", "minLength": 1, "maxLength": 200 },
+            "view": { "bsonType": "string", "description": "The saved view it opens with (-v; base.view name)", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$" },
+            "filter": { "bsonType": "string", "description": "The saved filter it opens with (-f; base.view name)", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$" },
+            "at": { "bsonType": "date", "description": "When it was run (last)" }
+          }
+        }
+      },
+      "updatedAt": { "bsonType": "date", "description": "When the history last changed" }
+    }
+  },
+  "indexes": []
+}

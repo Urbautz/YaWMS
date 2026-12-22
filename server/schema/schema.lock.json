@@ -24,12 +24,20 @@
     "validatorSha256": "0293fa6315faf257ca399de0d3351bbef3245f2f418b603f3bff96bd42ef75d8"
   },
   "base.user": {
-    "version": 9,
-    "validatorSha256": "bf2880ab02ee5bcf33b34ca6bc2924256fee4ddeb27674bf07b296944187be65"
+    "version": 10,
+    "validatorSha256": "4cfdf99cb1e7c1a0f39abfd776d1e74d101cea13952c8a4bd667195749b06b21"
+  },
+  "base.view": {
+    "version": 1,
+    "validatorSha256": "9347dccc5fa951fae2972df128333274e52ad105988292d0e0dbd0ae968f7cbf"
   },
   "base.warehouse": {
     "version": 2,
     "validatorSha256": "a184c1826b58513be30a8d7e05655651b9f4da8811d2655c0ec4555b2fa2d589"
+  },
+  "sys.commandhistory": {
+    "version": 2,
+    "validatorSha256": "e1e166797ef8eeee01b78c90e6917918cd86078918faa309efad7be1fd54b93e"
   },
   "sys.process": {
     "version": 1,

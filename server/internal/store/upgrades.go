@@ -35,6 +35,8 @@ var upgrades = map[string]UpgradeFunc{
 	CollRole:      upgradeRole,
 	CollCompany:   requireAddress(CollCompany, 2),
 	CollWarehouse: requireAddress(CollWarehouse, 2),
+	// commandhistory.go
+	CollCommandHistory: upgradeCommandHistory,
 }
 
 // requireAddress is the upgrade for the version in which address became

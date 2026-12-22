@@ -16,6 +16,8 @@
 <script type="application/json" id="favorites">{{.Favorites}}</script>
 <!-- The objects the user put aside (null: none), read by src/core/scratchpad.ts -->
 <script type="application/json" id="scratchpad">{{.Scratchpad}}</script>
+<!-- The commands the user ran in the command bar, newest first (null: none), read by src/core/history.ts -->
+<script type="application/json" id="commandhistory">{{.CommandHistory}}</script>
 <script type="module" src="/assets/home.js"></script>
 </head>
 <body class="app">

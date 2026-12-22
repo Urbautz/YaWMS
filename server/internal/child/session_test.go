@@ -40,6 +40,8 @@ type fakeBackend struct {
 	closed      bool
 	listSaves   []list.SaveRequest   // ListSave calls (lists_test.go)
 	listDeletes []list.DeleteRequest // ListDelete calls
+	views       []store.SavedView    // saved views and filters (views_test.go)
+	history     []store.CommandEntry // command bar history
 }
 
 func (f *fakeBackend) Session(_ context.Context, id string) (store.Session, error) {

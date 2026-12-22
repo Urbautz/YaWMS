@@ -50,6 +50,8 @@ func TestAllows(t *testing.T) {
 		{"base.role", History, true},
 		{"base.role", Read, true},
 		{"base.role", Write, false},
+		{"base.role", Views, false},
+		{"inbound.goodsReceipt", Views, false}, // views is not part of write
 		{"base.warehouse", Read, true},
 		{"base.warehouse", Write, false},
 		{"inbound.goodsReceipt", Write, true},

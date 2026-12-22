@@ -52,12 +52,15 @@ import (
 //	POST /api/scratchpad         {"op": "add", "list", "id", "code", "name", "remark"} → 200 {"entries"}: puts the
 //	                             object first (needs read on its list); {"op": "remove", "list", "id"} → 200 {"entries"}
 //	                             422 {"error": "invalidEntry", "field"} | {"error": "scratchpadFull", "max"}
+//	GET  /api/commandhistory     → {"entries": [command, …]}: the command bar history, newest first
+//	POST /api/commandhistory     {"add": command} | {"remove": command} → 200 {"entries"} (commandhistory.go)
 //
 //	/api/list/…                  the object lists (lists.go)
+//	/api/views/…                 their saved views and filters (views.go)
 //
-// Until the password is changed, the selection, menu, preferences, favorites, scratchpad and list
-// API answer 409 {"error": "passwordChangeRequired"}; the menu and the lists
-// also need a selection (409 {"error": "selectionRequired"}).
+// Until the password is changed, the selection, menu, preferences, favorites, scratchpad,
+// command history, list and views API answer 409 {"error": "passwordChangeRequired"}; the menu and the lists
+// and the views also need a selection (409 {"error": "selectionRequired"}).
 
 const (
 	apiTimeout        = 10 * time.Second
@@ -126,9 +129,15 @@ func (h *handler) serveSession(w http.ResponseWriter, r *http.Request) {
 		h.favorites(w, r)
 	case "/api/scratchpad":
 		h.scratchpad(w, r)
+	case "/api/commandhistory":
+		h.commandHistory(w, r)
 	default:
 		if rest, ok := strings.CutPrefix(r.URL.Path, "/api/list/"); ok {
 			h.serveList(w, r, rest)
+			return
+		}
+		if rest, ok := strings.CutPrefix(r.URL.Path, "/api/views/"); ok {
+			h.serveViews(w, r, rest)
 			return
 		}
 		http.NotFound(w, r)
@@ -153,6 +162,9 @@ type pageData struct {
 	// Scratchpad (home.html) are the objects the user put aside; nil: none,
 	// or not readable.
 	Scratchpad []scratchpadEntry
+	// CommandHistory (home.html) are the commands the user ran in the
+	// command bar, newest first; nil: none, or not readable.
+	CommandHistory []store.Command
 }
 
 // Name is how the user is greeted: the display name, else the username.
@@ -197,6 +209,11 @@ func (h *handler) page(w http.ResponseWriter, r *http.Request, want string) {
 			h.log.Warn("cannot read the preferences; the page uses the browser's", "user", st.username, "err", err)
 		} else {
 			data.Preferences, data.Favorites, data.Scratchpad = u.Preferences, u.Favorites, scratchpadEntries(u.Scratchpad)
+		}
+		if hist, err := db.CommandHistory(ctx, st.userID); err != nil {
+			h.log.Warn("cannot read the command history; the page starts without it", "user", st.username, "err", err)
+		} else {
+			data.CommandHistory = commandsOf(hist)
 		}
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")

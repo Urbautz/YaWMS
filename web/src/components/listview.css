@@ -97,6 +97,91 @@
   font-weight: 700;
 }
 
+/* Saved filters: the arrow right after the Filter button, as one split button (viewmenu.ts) */
+.lv-filter .fb-filterbutton {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.lv-filters {
+  gap: var(--sp-1);
+  margin-left: calc(-1 * var(--sp-3));
+  padding: 0 var(--sp-2) 0 var(--sp-3);
+  border-left-width: 0;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
+.lv-filters-name {
+  max-width: 12em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+
+  &[hidden] {
+    display: none;
+  }
+}
+
+/* Saved views: in the grid's group bar after Group by, styled like it (grid.css .g-groupbutton):
+   "Views", then the active view's name (.g-barvalue), the caret after it */
+.g-groupbar .lv-views {
+  gap: var(--sp-1);
+  max-width: 100%;
+  color: var(--c-text-muted);
+
+  &:hover {
+    color: var(--c-text);
+  }
+}
+
+.lv-caret {
+  order: 1;
+}
+
+.lv-views-caret {
+  margin-right: calc(-1 * var(--sp-2));
+}
+
+.lv-filters.lv-saved-on {
+  color: var(--c-accent);
+}
+
+/* changed since it was saved: a dot after the name (before the caret, which has order 1) */
+.lv-saved-changed::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  margin-left: var(--sp-1);
+  background: currentColor;
+  border-radius: 50%;
+}
+
+/* The save dialog of a view or filter (viewmenu.ts), on the scratchpad's dialog styles */
+.vm-dialog-text {
+  margin: 0;
+  color: var(--c-text-muted);
+  font-size: var(--fs-sm);
+}
+
+.vm-dialog-check {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+
+  & input {
+    width: auto;
+  }
+
+  &:has(input:disabled) {
+    color: var(--c-text-faint);
+  }
+}
+
+.vm-dialog-error[hidden] {
+  display: none;
+}
+
 /* the filter bar's search and Filter button, placed in the toolbar */
 .lv-filter {
   display: contents;

@@ -5,7 +5,7 @@
 // It opens from the list, by double-click or Enter on a row or the list's
 // View and Edit buttons when the user's setting "Always open records in a
 // sub-tab" is on, or with the pop-out button of the detail panel. The rows
-// selected at that time come along: "Details (2/5)", previous / next go
+// selected at that time come along: "2/5", previous / next go
 // through them, and "Save for all" changes them all. Edit opens it in edit
 // mode.
 //

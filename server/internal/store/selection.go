@@ -33,6 +33,7 @@ type User struct {
 	Preferences        *Preferences      `bson:"preferences,omitempty"`
 	Favorites          []string          `bson:"favorites,omitempty"`
 	Scratchpad         []ScratchpadEntry `bson:"scratchpad,omitempty"`
+	ListDefaults       []ListDefault     `bson:"listDefaults,omitempty"`
 	Active             bool              `bson:"active"`
 	Version            int64             `bson:"version"`
 }

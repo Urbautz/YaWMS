@@ -2,19 +2,24 @@
 // grid and the detail panel (src/grid/), on the session's list API
 // (GET /api/list/{id}/meta etc., server/internal/child/lists.go).
 //
-//   ┌ toolbar: Refresh▾ · search · Filter · View · Edit · New · Delete · Copy ┐
-//   │ filter chips (if any), the filter editor (when open)             │
-//   │ ┌ grid: Columns · grouping ─────────┐ ┃ ┌ detail panel ────────┐ │
-//   │ │                                   │ ┃ │ Details ↑ ↓ Edit ⧉ ✕ │ │
-//   └─┴───────────────────────────────────┴─┸─┴──────────────────────┴─┘
+//   ┌ toolbar: Refresh▾ · search · Filter▾ · View · Edit · New · Delete · Copy ┐
+//   │ filter chips (if any), the filter editor (when open)                │
+//   │ ┌ grid: Columns · grouping · Views ─┐ ┃ ┌ detail panel ───────────┐ │
+//   │ │                                   │ ┃ │ ↑↓ 2/5 KEY  [✎][⤴][⧉][✕] │ │
+//   └─┴───────────────────────────────────┴─┸─┴─────────────────────────┴─┘
 //
 // Single click selects a row (and shows it in the panel if that is open),
 // double-click or Enter opens it: in the panel, or in a sub-tab
 // (recordview.ts) if the user's setting "Always open records in a sub-tab"
 // is on; the panel's pop-out button moves the record there too. While
-// several rows are selected, the panel goes through them ("Details (2/5)")
+// several rows are selected, the panel goes through them ("2/5")
 // and offers "Save for all". The panel can be resized with the separator
 // (mouse or ArrowLeft/ArrowRight). On narrow screens it covers the grid.
+//
+// A right-click on a row (or the menu key) opens its menu: Copy cell, Copy
+// the selected rows (with the column titles, to paste into Excel), View,
+// Edit, New as copy (its values, but a new code), Delete the selected rows,
+// Get link, Add to scratchpad. The row is selected first, unless it is part of the selection.
 //
 // Saves and deletes are announced (announceChange), so other tabs of the
 // same list (and its sub-tabs) show them.
@@ -31,6 +36,14 @@
 // the view's state: the tab keeps it
 // (FunctionHost.saveState), so Back and Reload restore it.
 //
+// The layout can be saved as a named view and the filter as a named
+// filter, for the user or for everyone (viewmenu.ts: the Views button in
+// the grid's group bar and the arrow next to Filter). Loading a view builds
+// the list view anew with it. Saving a filter or a view, and loading a
+// filter, add the command that opens the list that way to the command bar's
+// history
+// ("base.device -v compact -f open"); not in a list limited to a record.
+//
 // Every load is reported in the status bar (rows, time); saves and deletes
 // as messages, green or red.
 //
@@ -41,6 +54,8 @@
 
 import { api, errorCode } from "../core/api.ts";
 import { recordLink } from "../core/deeplink.ts";
+import { recordCommand } from "../core/history.ts";
+import { applyPart, type ListState, refOf, type SavedKind, type SavedView } from "../core/viewstate.ts";
 import "../grid/filterbar.ts";
 import "../grid/grid.ts";
 import "../grid/record.ts";
@@ -48,12 +63,14 @@ import type { YawmsFilterBar } from "../grid/filterbar.ts";
 import type { YawmsGrid } from "../grid/grid.ts";
 import { formatCount, formatTime } from "../grid/format.ts";
 import { effectiveTimeZone, formatDecimal, preferences } from "../grid/prefs.ts";
-import { iconButton, openMenu } from "../grid/popup.ts";
+import { copyText } from "../grid/clipboard.ts";
+import { iconButton, type MenuEntry, openMenu, separator } from "../grid/popup.ts";
 import { recordName, type SelectionRef, type YawmsRecord } from "../grid/record.ts";
-import { DataError, type DataSource, type FilterGroup, type HistoryResult, type ListMeta, type Row, type Use, type ViewState } from "../grid/types.ts";
+import { DataError, type DataSource, type FilterGroup, type HistoryResult, type ListMeta, type Row, type Use } from "../grid/types.ts";
 import { messageBar } from "./messagebar.ts";
 import { type OpenRelated, relatedTabs, type Scope, scopedFields, scopedLimits, scopedSource, scopeTitle } from "./related.ts";
 import { putOnScratchpad, scratchpadObject } from "./scratchpad.ts";
+import { savedMenus } from "./viewmenu.ts";
 
 const strings = {
   view: "View",
@@ -99,6 +116,15 @@ const strings = {
   created: (name: string) => `${name} created.`,
   deactivated: (name: string) => `${name} deactivated.`,
   notFound: "The record is no longer there.",
+  rowMenu: "Row",
+  copyCell: "Copy cell",
+  copyRows: (n: number) => (n === 1 ? "Copy row" : `Copy ${formatCount(n)} selected rows`),
+  newAsCopy: "New as copy",
+  deleteRows: (n: number) => (n === 1 ? "Delete" : `Delete ${formatCount(n)} selected rows`),
+  getLink: "Get link",
+  addToScratchpad: "Add to scratchpad",
+  linkCopied: "Link copied (opens the record in its current version):",
+  linkManual: "The browser does not allow copying here. Copy the link (right-click it):",
 } as const;
 
 /** The error codes after which the session has to start over. */
@@ -189,8 +215,8 @@ export interface OpenRecord {
 
 export interface ListHost {
   /** The view's state as the tab remembers it. */
-  state: ViewState | undefined;
-  saveState(state: ViewState): void;
+  state: ListState | undefined;
+  saveState(state: ListState): void;
   /** Opens a record in a sub-tab of the list's tab, with the selected rows if it is one of them; edit: in edit mode. */
   openRecord?(record: OpenRecord): void;
   /** Opens a related list of a record in a sub-tab (the pop-out of a related list). */
@@ -228,11 +254,29 @@ export function reportListError(err: unknown): void {
  * scope (a related list). Returns a function that focuses it.
  */
 export function renderList(content: HTMLElement, meta: ListMeta, host: ListHost, scope?: Scope): { focus(): void } {
+  let current: { focus(): void } | undefined;
+  // A saved view loaded: the list view anew, with the new layout.
+  const build = (h: ListHost): void => {
+    current = buildList(content, meta, h, scope, (st) => {
+      h.saveState(st);
+      build({ ...h, state: st });
+      current?.focus();
+    });
+  };
+  build(host);
+  return { focus: () => current?.focus() };
+}
+
+function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: Scope | undefined, rebuild: (state: ListState) => void): { focus(): void } {
   const source = scope ? scopedSource(remoteSource(meta.id), () => scope) : remoteSource(meta.id);
   /** The list's name in messages: "Devices", or "Devices of FORKLIFT". */
   const listTitle = scope ? scopeTitle(meta.title, scope) : meta.title;
-  const state: ViewState = { ...(host.state ?? {}) };
-  const save = () => host.saveState({ ...state });
+  const state: ListState = { ...(host.state ?? {}) };
+  let menus: { update(): void } | undefined;
+  const save = () => {
+    host.saveState({ ...state });
+    menus?.update();
+  };
   const label = (row: Row) => String(row[meta.key] ?? row[meta.label] ?? meta.title);
   // Read when the view is built: saving the settings rebuilds every tab.
   const subTabs = host.openRecord !== undefined && preferences().openInSubTab === true;
@@ -263,7 +307,7 @@ export function renderList(content: HTMLElement, meta: ListMeta, host: ListHost,
   const filterSlot = document.createElement("div");
   filterSlot.className = "lv-filter";
   toolbar.append(filterSlot);
-  // View / Edit: the selected rows, the first one shown ("Details (1/5)").
+  // View / Edit: the selected rows, the first one shown ("1/5").
   const view = iconButton("visibility", strings.viewHint, "g-button lv-view", strings.view);
   view.disabled = true;
   view.addEventListener("click", () => openSelected(false));
@@ -278,11 +322,7 @@ export function renderList(content: HTMLElement, meta: ListMeta, host: ListHost,
   let add: HTMLButtonElement | undefined;
   if (meta.canWrite) {
     add = iconButton("add", strings.newHint, "g-button lv-new", strings.newRecord);
-    add.addEventListener("click", () => {
-      if (state.asOf || !record.confirmDiscard()) return;
-      openPanel();
-      record.create(scope ? { [scope.field]: scope.value } : {});
-    });
+    add.addEventListener("click", () => newRecord());
     toolbar.append(add);
   }
   let del: HTMLButtonElement | undefined;
@@ -294,6 +334,39 @@ export function renderList(content: HTMLElement, meta: ListMeta, host: ListHost,
   const copy = iconButton("content_copy", strings.copyHint, "g-button", strings.copy);
   copy.disabled = true;
   toolbar.append(copy);
+
+  // Saved views and filters (viewmenu.ts).
+  /** The command that opens the list as it is now, for the command bar's history. */
+  const remember = () => {
+    if (scope) return;
+    const { savedView, savedFilter } = state;
+    recordCommand({ fn: meta.id, ...(savedView ? { view: savedView.name } : {}), ...(savedFilter ? { filter: savedFilter.name } : {}) });
+  };
+  const saved = savedMenus({
+    meta,
+    state: () => state,
+    load: (kind: SavedKind, v: SavedView | undefined) => {
+      if (kind === "filter") {
+        if (v) state.savedFilter = refOf(v);
+        else delete state.savedFilter;
+        filterbar.setValue({ ...(v?.state.filter ? { filter: v.state.filter } : {}), search: v?.state.search ?? "" });
+        if (v) remember();
+        return;
+      }
+      if (!record.confirmDiscard()) return;
+      const next: ListState = applyPart("view", state, v?.state);
+      if (v) next.savedView = refOf(v);
+      else delete next.savedView;
+      rebuild(next);
+    },
+    saved: (kind: SavedKind, v: SavedView) => {
+      state[kind === "view" ? "savedView" : "savedFilter"] = refOf(v);
+      save();
+      remember();
+    },
+  });
+  menus = saved;
+  // The Views button goes into the grid's group bar, after Group by (below).
 
   // Filter bar, grid, panel
   const filterbar = document.createElement("yawms-filterbar") as YawmsFilterBar;
@@ -312,7 +385,7 @@ export function renderList(content: HTMLElement, meta: ListMeta, host: ListHost,
   content.replaceChildren(root);
 
   const searchTitles = meta.search.map((n) => meta.fields.find((f) => f.name === n)?.title ?? n);
-  const onFilterBarReady = () => filterSlot.append(filterbar.controls);
+  const onFilterBarReady = () => filterSlot.append(filterbar.controls, saved.filterButton);
   filterbar.configure({
     fields: meta.fields,
     source,
@@ -332,7 +405,9 @@ export function renderList(content: HTMLElement, meta: ListMeta, host: ListHost,
     defaultSort: meta.defaultSort,
     maxGroup: meta.limits.maxGroup,
     label: listTitle,
+    rowMenu: true,
   });
+  grid.addControl(saved.viewButton);
   record.configure({
     fields: meta.fields,
     source,
@@ -401,7 +476,7 @@ export function renderList(content: HTMLElement, meta: ListMeta, host: ListHost,
     save();
     if (focus) record.focusTitle();
   };
-  /** The selected rows, for the panel: "Details (2/5)", Save for all. */
+  /** The selected rows, for the panel: "2/5", Save for all. */
   const selectionRefs = (): SelectionRef[] =>
     grid.selectedRows.map((r) => ({ id: r.id, ...(r.version !== undefined ? { version: r.version } : {}), label: recordName(r, meta.key, meta.label) || label(r) }));
   /** Opens row in a sub-tab, with the selection if row is part of it; edit: in edit mode. */
@@ -416,21 +491,36 @@ export function renderList(content: HTMLElement, meta: ListMeta, host: ListHost,
   };
   /**
    * View / Edit: the first selected row, with the others to go through and
-   * (in edit mode) to save for all. In a sub-tab if the user's setting says
-   * so (not while the list shows a past state), else in the panel.
+   * (in edit mode) to save for all.
    */
   function openSelected(editing: boolean): void {
     const first = grid.selectedRows[0];
-    if (!first || (editing && state.asOf)) return;
+    if (first) openRow(first, editing);
+  }
+  /**
+   * Opens row (edit: in edit mode), with the selected rows to go through: in
+   * a sub-tab if the user's setting says so (not while the list shows a past
+   * state), else in the panel.
+   */
+  function openRow(row: Row, editing: boolean): void {
+    if (editing && state.asOf) return;
     if (subTabs && !state.asOf) {
-      openSubTab(first, editing);
+      openSubTab(row, editing);
       return;
     }
-    if (record.recordId !== first.id || record.hidden) {
+    if (record.recordId !== row.id || record.hidden) {
       if (!record.confirmDiscard()) return;
-      showRow(first, !editing);
+      showRow(row, !editing);
     }
     if (editing && !record.dirty) record.edit(); // changes being made stay
+  }
+  /** New (from: New as copy, with its values but a new code), in the panel; in a related list with the scope's field set. */
+  function newRecord(from?: Row): void {
+    if (state.asOf || !record.confirmDiscard()) return;
+    openPanel();
+    const preset = scope ? { [scope.field]: scope.value } : {};
+    if (from) record.createCopy(from, preset, [meta.key]);
+    else record.create(preset);
   }
 
   split.addEventListener("pointerdown", (ev) => {
@@ -593,11 +683,11 @@ export function renderList(content: HTMLElement, meta: ListMeta, host: ListHost,
   });
 
   // Delete the selected rows, one after the other; report what failed.
-  del?.addEventListener("click", async () => {
+  async function deleteSelected(): Promise<void> {
     const rows = grid.selectedRows;
-    if (rows.length === 0 || state.asOf) return;
+    if (!meta.canDelete || rows.length === 0 || state.asOf) return;
     if (!window.confirm(strings.deleteConfirm(rows.length, listTitle))) return;
-    del.disabled = true;
+    if (del) del.disabled = true;
     let done = 0;
     const failed: string[] = [];
     const deleted: string[] = [];
@@ -620,10 +710,52 @@ export function renderList(content: HTMLElement, meta: ListMeta, host: ListHost,
     if (deleted.length > 0) announceChange(meta.id, root, { deleted });
     if (failed.length === 0) messageBar.ok(rows.length === 1 ? strings.deleted(label(rows[0]!)) : strings.deletedN(done));
     else messageBar.error([...(done > 0 ? [strings.deletedN(done)] : []), ...failed].join(" "));
-  });
+  }
+  del?.addEventListener("click", () => void deleteSelected());
 
-  copy.addEventListener("click", () => {
-    grid.copySelection().catch(() => messageBar.error(strings.copyFailed));
+  const copyRows = () => grid.copySelection().catch(() => messageBar.error(strings.copyFailed));
+  copy.addEventListener("click", () => void copyRows());
+
+  /** Copies the link that opens row in its current version; shows it, to copy by hand where the browser refuses. */
+  const copyLink = async (row: Row) => {
+    const url = recordLink(meta.id, row.id);
+    if (await copyText(url)) messageBar.ok(strings.linkCopied, url);
+    else messageBar.info(strings.linkManual, undefined, url);
+  };
+
+  // The context menu of a row (right-click; the grid selects the row first,
+  // unless it is part of the selection). Read-only while the list shows a
+  // past state.
+  grid.addEventListener("rowmenu", (ev) => {
+    const { row, field, x, y } = (ev as CustomEvent<{ row: Row; field?: string; x: number; y: number }>).detail;
+    const n = grid.selectedRows.length;
+    const past = state.asOf !== undefined;
+    const entries: (MenuEntry | typeof separator)[] = [
+      {
+        label: strings.copyCell,
+        icon: "content_copy",
+        disabled: field === undefined,
+        run: () => {
+          if (field) grid.copyCell(row, field).catch(() => messageBar.error(strings.copyFailed));
+        },
+      },
+      { label: strings.copyRows(n), icon: "table_rows", run: () => void copyRows() },
+      separator,
+      { label: strings.view, icon: "visibility", run: () => openRow(row, false) },
+    ];
+    if (meta.canWrite) {
+      entries.push(
+        { label: strings.edit, icon: "edit", disabled: past, run: () => openRow(row, true) },
+        { label: strings.newAsCopy, icon: "file_copy", disabled: past, run: () => newRecord(row) },
+      );
+    }
+    if (meta.canDelete) entries.push({ label: strings.deleteRows(n), icon: "delete", disabled: past, run: () => void deleteSelected() });
+    entries.push(
+      separator,
+      { label: strings.getLink, icon: "link", run: () => void copyLink(row) },
+      { label: strings.addToScratchpad, icon: "push_pin", run: () => void putOnScratchpad(scratchpadObject(meta, row), meta.title, false) },
+    );
+    openMenu(grid.focusElement, entries, strings.rowMenu, { x, y });
   });
 
   // Refresh, by hand and automatically

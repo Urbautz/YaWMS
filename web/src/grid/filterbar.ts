@@ -221,6 +221,24 @@ export class YawmsFilterBar extends HTMLElement {
     return { filter: this.applied, search: this.search, ...(this.asOf ? { asOf: this.asOf } : {}) };
   }
 
+  /**
+   * Applies filter and search from outside (e.g. a saved filter), as if the
+   * user had applied them: an open editor closes, "change" is fired. The
+   * history time stays.
+   */
+  setValue(v: { filter?: FilterGroup; search?: string }): void {
+    clearTimeout(this.searchTimer);
+    this.applied = v.filter ? normalize(v.filter) : emptyFilter();
+    this.search = (v.search ?? "").trim();
+    this.searchInput.value = this.search;
+    if (!this.editor.hidden) {
+      this.editor.hidden = true;
+      this.filterButton.setAttribute("aria-expanded", "false");
+    }
+    this.renderChips();
+    this.emit();
+  }
+
   /** Opens the editor at the node the server refused, with its reason. */
   showServerError(path: readonly number[], reason: string): void {
     this.openEditor();

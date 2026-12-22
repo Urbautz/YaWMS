@@ -1,7 +1,8 @@
 // A small popup menu (WAI-ARIA menu pattern) for the grid's column menu,
-// the column chooser and the filter bar: opens below an anchor button,
-// ArrowUp/ArrowDown/Home/End move, Enter/Space choose, Escape or a click
-// elsewhere closes it and returns the focus to the anchor.
+// the column chooser and the filter bar: opens below an anchor button (or,
+// as a context menu, at a point), ArrowUp/ArrowDown/Home/End move,
+// Enter/Space choose, Escape or a click elsewhere closes it and returns the
+// focus to the anchor (unless the chosen entry moved it elsewhere).
 
 export interface MenuEntry {
   label: string;
@@ -24,8 +25,11 @@ export function closeMenu(): void {
   current?.close(false);
 }
 
-/** Opens a menu of entries below anchor. */
-export function openMenu(anchor: HTMLElement, entries: readonly (MenuEntry | typeof separator)[], label: string): void {
+/**
+ * Opens a menu of entries below anchor; with at, at that point (a context
+ * menu: anchor only gets the focus back).
+ */
+export function openMenu(anchor: HTMLElement, entries: readonly (MenuEntry | typeof separator)[], label: string, at?: { x: number; y: number }): void {
   closeMenu();
   const menu = document.createElement("div");
   menu.className = "g-menu";
@@ -114,29 +118,36 @@ export function openMenu(anchor: HTMLElement, entries: readonly (MenuEntry | typ
   });
 
   const onDown = (ev: PointerEvent) => {
-    if (!menu.contains(ev.target as Node) && !anchor.contains(ev.target as Node)) close(false);
+    // A context menu closes on any click outside it, also in its anchor (the grid).
+    if (!menu.contains(ev.target as Node) && (at !== undefined || !anchor.contains(ev.target as Node))) close(false);
   };
   const close = (focusAnchor: boolean) => {
     if (current?.el !== menu) return;
     current = undefined;
     document.removeEventListener("pointerdown", onDown, true);
     window.removeEventListener("resize", onResize);
+    // The focus goes back only if it is still in the menu: an entry that
+    // opened something (a panel, a dialog) keeps it there.
+    const stillHere = menu.contains(document.activeElement) || document.activeElement === document.body;
     menu.remove();
-    anchor.setAttribute("aria-expanded", "false");
-    if (focusAnchor) anchor.focus();
+    if (!at) anchor.setAttribute("aria-expanded", "false");
+    if (focusAnchor && stillHere) anchor.focus({ preventScroll: true });
   };
   const onResize = () => close(false);
 
   document.body.append(menu);
-  const r = anchor.getBoundingClientRect();
+  const r = at ? new DOMRect(at.x, at.y, 0, 0) : anchor.getBoundingClientRect();
   const w = menu.offsetWidth;
   const h = menu.offsetHeight;
+  const gap = at ? 0 : 4;
   const left = Math.max(4, Math.min(r.left, window.innerWidth - w - 4));
-  const top = r.bottom + h + 4 > window.innerHeight ? Math.max(4, r.top - h - 4) : r.bottom + 4;
+  const top = r.bottom + h + gap > window.innerHeight ? Math.max(4, r.top - h - gap) : r.bottom + gap;
   menu.style.left = `${left}px`;
   menu.style.top = `${top}px`;
-  anchor.setAttribute("aria-haspopup", "menu");
-  anchor.setAttribute("aria-expanded", "true");
+  if (!at) {
+    anchor.setAttribute("aria-haspopup", "menu");
+    anchor.setAttribute("aria-expanded", "true");
+  }
   document.addEventListener("pointerdown", onDown, true);
   window.addEventListener("resize", onResize);
   current = { el: menu, close };

@@ -18,7 +18,7 @@ import (
 // A save needs write, a delete delete, the history of a row and every
 // request "as of" a past time (asOf) history.
 //
-//	GET  /api/list/{id}/meta                → list.Meta + {"canWrite", "canDelete", "canHistory"};
+//	GET  /api/list/{id}/meta                → list.Meta + {"canWrite", "canDelete", "canHistory", "canShareViews"};
 //	                                          "related": only the lists the role may read
 //	POST /api/list/{id}/query               list.Query → list.Result: {"rows", "total", "totals"} or {"groups", "total"}
 //	POST /api/list/{id}/values              list.ValuesQuery → {"values": [{"value", "count"}]}
@@ -45,6 +45,9 @@ type metaResponse struct {
 	CanWrite   bool `json:"canWrite"`
 	CanDelete  bool `json:"canDelete"`
 	CanHistory bool `json:"canHistory"`
+	// CanShareViews: may share saved views and filters and set the defaults
+	// for everyone (views.go).
+	CanShareViews bool `json:"canShareViews"`
 }
 
 func (h *handler) serveList(w http.ResponseWriter, r *http.Request, rest string) {
@@ -110,10 +113,11 @@ func (h *handler) serveList(w http.ResponseWriter, r *http.Request, rest string)
 		// Related lists the role may not read are not offered.
 		meta.Related = slices.DeleteFunc(meta.Related, func(r list.Relation) bool { return !perms.Allows(r.List, auth.Read) })
 		writeJSON(w, http.StatusOK, metaResponse{
-			Meta:       meta,
-			CanWrite:   perms.Allows(l.ID, auth.Write),
-			CanDelete:  perms.Allows(l.ID, auth.Delete),
-			CanHistory: perms.Allows(l.ID, auth.History),
+			Meta:          meta,
+			CanWrite:      perms.Allows(l.ID, auth.Write),
+			CanDelete:     perms.Allows(l.ID, auth.Delete),
+			CanHistory:    perms.Allows(l.ID, auth.History),
+			CanShareViews: perms.Allows(l.ID, auth.Views),
 		})
 
 	case "query":

@@ -1,9 +1,10 @@
 // <yawms-record>: the detail panel of a list, next to the grid.
 //
 // It shows one record, built from the list's field definitions. The toolbar
-// stays at the top while the fields scroll: "Details" (with "(2/5)" while
-// several rows are selected and the shown one is among them: setSelection),
-// previous / next record (through the selected rows, if so), History (with
+// stays at the top while the fields scroll: previous / next record (through
+// the selected rows, if so), the counter ("2/5", while several rows are
+// selected and the shown one is among them: setSelection), the record's key
+// (code), then icon buttons: History (with
 // the history right: the record's changes, newest first), Edit (with write
 // access), Delete (with the delete right), Share (if configured: a menu
 // with Get link, which copies a link that opens the record in its current
@@ -50,6 +51,8 @@ export const strings = {
   newRecord: (list: string) => `New: ${list}`,
   heading: "Details",
   headingN: (n: number, m: number) => `Details (${n}/${m})`,
+  counter: (n: number, m: number) => `${n}/${m}`,
+  counterHint: (n: number, m: number) => `Record ${n} of the ${m} selected`,
   edit: "Edit",
   save: "Save",
   saveAll: "Save for all",
@@ -71,7 +74,7 @@ export const strings = {
   shareHint: "Share this record: copy a link to it, or put it on your scratchpad",
   getLink: "Get link",
   addToScratchpad: "Add to scratchpad",
-  addWithRemark: "Add to scratchpad with remark …",
+  addWithRemark: "Add to scratchpad with remark",
   linkCopied: "Link copied (opens the record in its current version):",
   linkManual: "The browser does not allow copying here. Copy the link (right-click it):",
   cancel: "Cancel",
@@ -308,6 +311,17 @@ export class YawmsRecord extends HTMLElement {
     this.focusFirst();
   }
 
+  /**
+   * Opens a new record in create mode with the values of row (New as copy),
+   * except the fields in clear (e.g. the code, which must be new); preset
+   * wins over both, like in create.
+   */
+  createCopy(row: Row, preset: Record<string, Scalar> = {}, clear: readonly string[] = []): void {
+    const values: Record<string, Scalar> = {};
+    for (const f of this.cfg.fields) if (!f.readOnly && !clear.includes(f.name)) values[f.name] = toScalar(row[f.name]);
+    this.create({ ...values, ...preset });
+  }
+
   /** Starts editing the shown record. */
   edit(): void {
     if (!this.row || !this.writable) return;
@@ -430,7 +444,7 @@ export class YawmsRecord extends HTMLElement {
     return this.mode === "create" ? strings.newRecord(this.cfg.listTitle) : recordName(this.row, keyField, labelField);
   }
 
-  /** What the bar shows: "Details", "Details (2/5)", or "New: list". */
+  /** The panel's accessible name: "Details", "Details (2/5)", or "New: list" (the bar shows no "Details"). */
   private barText(): string {
     if (this.mode === "create") return strings.newRecord(this.cfg.listTitle);
     const i = this.selectionIndex;
@@ -442,15 +456,14 @@ export class YawmsRecord extends HTMLElement {
     return this.selectionIndex >= 0 || this.cfg.navigation !== false;
   }
 
+  // The bar: [↑][↓] 2/5 KEY ……… [history][edit][delete][share][⧉][✕] in view
+  // mode (icon buttons, all but the arrows with a border); ✎ KEY (or "New:
+  // list") ……… Save, Save for all, Cancel, [✕] while editing.
   private renderBar(): void {
     const title = this.barText();
-    const ic = this.mode !== "view" ? "edit_note" : this.view === "history" ? "history" : "description";
-    this.titleEl.replaceChildren(icon(ic, "icon-sm"), document.createTextNode(title));
     const name = this.titleText();
     this.setAttribute("aria-label", name && name !== title ? `${title}: ${name}` : title);
-
-    const tools = document.createElement("div");
-    tools.className = "rec-tools";
+    const lead: HTMLElement[] = [];
     if (this.mode === "view") {
       if (this.navigable) {
         const prev = iconButton("keyboard_arrow_up", strings.previous);
@@ -462,37 +475,56 @@ export class YawmsRecord extends HTMLElement {
           prev.disabled = i === 0;
           next.disabled = i === this.selection.length - 1;
         }
-        tools.append(prev, next);
+        const nav = document.createElement("div");
+        nav.className = "rec-nav";
+        nav.append(prev, next);
+        lead.push(nav);
+        if (i >= 0) {
+          const counter = document.createElement("span");
+          counter.className = "rec-counter";
+          counter.textContent = strings.counter(i + 1, this.selection.length);
+          counter.title = strings.counterHint(i + 1, this.selection.length);
+          lead.push(counter);
+        }
       }
+    }
+    const keyValue = this.row?.[this.cfg.keyField];
+    const key = keyValue === undefined || keyValue === null ? "" : String(keyValue);
+    if (this.mode === "view") this.titleEl.replaceChildren(document.createTextNode(key));
+    else this.titleEl.replaceChildren(icon("edit_note", "icon-sm"), document.createTextNode(this.mode === "create" ? title : key));
+    this.titleEl.title = name;
+
+    const tools = document.createElement("div");
+    tools.className = "rec-tools";
+    if (this.mode === "view") {
       if (this.cfg.canHistory) {
         const inHistory = this.view === "history";
-        const hist = iconButton("history", inHistory ? strings.backToDetails : strings.history);
+        const hist = iconButton("history", inHistory ? strings.backToDetails : strings.history, "g-icon-button rec-boxed");
         hist.classList.add("rec-history-toggle");
         hist.setAttribute("aria-pressed", String(inHistory));
         hist.addEventListener("click", () => this.setView(inHistory ? "fields" : "history"));
         tools.append(hist);
       }
       if (this.writable) {
-        const edit = iconButton("edit", strings.edit, "g-button", strings.edit);
-        edit.classList.add("rec-edit");
+        const edit = iconButton("edit", strings.edit, "g-icon-button rec-boxed rec-edit");
         edit.addEventListener("click", () => this.edit());
         tools.append(edit);
       }
       if (this.cfg.canDelete && !this.asOf) {
-        const del = iconButton("delete", strings.delete, "g-icon-button rec-delete");
+        const del = iconButton("delete", strings.delete, "g-icon-button rec-boxed rec-delete");
         del.disabled = this.busy;
         del.addEventListener("click", () => void this.deleteRecord());
         tools.append(del);
       }
       if ((this.cfg.linkFor || this.cfg.scratchpad) && this.row) {
-        const share = iconButton("share", strings.shareHint, "g-button rec-share", strings.share);
+        const share = iconButton("share", strings.shareHint, "g-icon-button rec-boxed rec-share");
         share.setAttribute("aria-haspopup", "menu");
         const row = this.row;
         share.addEventListener("click", () => this.openShare(share, row));
         tools.append(share);
       }
       if (this.cfg.popOut && this.row && !this.asOf) {
-        const out = iconButton("open_in_new", strings.popOut, "g-icon-button rec-popout");
+        const out = iconButton("open_in_new", strings.popOut, "g-icon-button rec-boxed rec-popout");
         const row = this.row;
         out.addEventListener("click", () => this.dispatchEvent(new CustomEvent("popout", { detail: { row } })));
         tools.append(out);
@@ -521,10 +553,10 @@ export class YawmsRecord extends HTMLElement {
       cancel.addEventListener("click", () => this.cancelEdit());
       tools.append(cancel);
     }
-    const close = iconButton("close", strings.close);
+    const close = iconButton("close", strings.close, "g-icon-button rec-boxed");
     close.addEventListener("click", () => this.close());
     tools.append(close);
-    this.bar.replaceChildren(this.titleEl, tools);
+    this.bar.replaceChildren(...lead, this.titleEl, tools);
   }
 
   // --- related lists ---

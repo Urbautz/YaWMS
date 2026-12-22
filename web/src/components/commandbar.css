@@ -197,3 +197,11 @@
     display: none;
   }
 }
+
+/* a recent command: shown whole, cut at the end if too long */
+.cmd-command {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

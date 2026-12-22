@@ -20,7 +20,10 @@
 //   PageUp/PageDown, Home/End move; Shift extends the selection; Space
 //   selects; Enter opens the row (or a group); ArrowRight/ArrowLeft open and
 //   close groups; Ctrl+A selects all; Ctrl+C copies the selection as TSV
-//   (pastes into spreadsheets).
+//   with the column titles first (pastes into spreadsheets as a table).
+// - Context menu (config rowMenu): a right-click on a row (or the menu
+//   key, Shift+F10) selects it unless it is selected already, and asks the host for the
+//   menu ("rowmenu"); copyCell and copySelection are there for it.
 // - Columns: the Columns button in the group bar opens the column dialog
 //   (columns.ts): show, hide and reorder them (drag and drop), choose their
 //   aggregates and freeze up to 4 of the first columns (they stay in place
@@ -32,19 +35,20 @@
 // row changed), "selectionchange" {count}, "statechange" (sort, grouping or
 // columns changed: read .viewState), "dataerror" {error}, "notice" {message}
 // (something to tell the user, e.g. "4 rows copied."), "loaded" {count, ms}
-// (a load or reload answered: matching rows, time taken).
+// (a load or reload answered: matching rows, time taken), "rowmenu" {row,
+// field?, x, y} (the context menu of row: the column under the pointer, the
+// point to open it at).
 
 import { aggOf, aggRequest, aggText, clampFrozen, maxFrozen } from "./aggregate.ts";
 import { copyText } from "./clipboard.ts";
 import { type ColumnLayout, openColumnDialog } from "./columns.ts";
-import { fieldTitle, formatCount, formatKey, formatValue, isNumeric, numberText } from "./format.ts";
+import { fieldTitle, formatCount, formatKey, formatValue, isNumeric, numberInput } from "./format.ts";
 import { GridModel, type GroupNode, type Line, visibleRange } from "./model.ts";
 import { closeMenu, icon, iconButton, type MenuEntry, openMenu, separator } from "./popup.ts";
 import type { AggFn, Aggregates, DataSource, FieldDef, FilterGroup, Row, SortKey, ViewState } from "./types.ts";
 
 export const strings = {
   groupBy: "Group by",
-  noGrouping: "None",
   groupHint: (by: string) => `Group by: ${by}`,
   groupLevel: (f: string, level: number) => `${f} (${level})`,
   ungroup: "Remove grouping",
@@ -65,7 +69,7 @@ export const strings = {
   hideColumn: "Hide column",
   freezeHere: "Freeze up to this column",
   unfreeze: "Unfreeze columns",
-  columns: "Columns…",
+  columns: "Columns",
   columnMenu: (f: string) => `Menu of column ${f}`,
   chooseColumns: "Columns",
   chooseColumnsHint: "Columns: show, hide and order them, choose their totals, freeze the first ones",
@@ -74,6 +78,7 @@ export const strings = {
   collapse: "Close group",
   tooManyToSelect: (n: string) => `Only the first ${n} rows can be selected at once.`,
   copied: (n: string) => `${n} rows copied.`,
+  cellCopied: "Cell copied.",
 } as const;
 
 const defaultWidths: Record<FieldDef["type"], number> = {
@@ -98,9 +103,25 @@ export interface GridConfig {
   maxGroup?: number;
   /** Accessible name of the grid. */
   label: string;
+  /** The host shows a context menu for rows ("rowmenu"); else a right-click opens the browser's. */
+  rowMenu?: boolean;
 }
 
 let nextGridId = 0;
+
+/** A text for one cell of copied rows: without tabs and line breaks. */
+function cleanCell(s: string): string {
+  return s.replace(/[\t\r\n]+/g, " ");
+}
+
+/**
+ * The value v of field f as copied: numbers without thousands separators, in
+ * the preferred unit (named in the column title) and with the preferred
+ * decimal mark, so a spreadsheet reads them as numbers; the rest as shown.
+ */
+function cellText(f: FieldDef, v: unknown): string {
+  return cleanCell(isNumeric(f) ? numberInput(f, v) : formatValue(f, v));
+}
 
 export class YawmsGrid extends HTMLElement {
   private fields: FieldDef[] = [];
@@ -121,6 +142,8 @@ export class YawmsGrid extends HTMLElement {
 
   private groupBar!: HTMLElement;
   private groupButton!: HTMLButtonElement;
+  /** The grouping, after "Group by" in its button. */
+  private groupValue!: HTMLElement;
   private columnsButton!: HTMLButtonElement;
   private countText!: HTMLElement;
   private scroller!: HTMLElement;
@@ -139,6 +162,7 @@ export class YawmsGrid extends HTMLElement {
   private readonly selected = new Set<string>();
   private frame = 0;
   private configured = false;
+  private rowMenu = false;
 
   /** Sets the grid up; call once. */
   configure(cfg: GridConfig): void {
@@ -146,6 +170,7 @@ export class YawmsGrid extends HTMLElement {
     this.byName = new Map(cfg.fields.map((f) => [f.name, f]));
     this.defaultSort = cfg.defaultSort ?? [];
     this.maxGroup = cfg.maxGroup ?? 3;
+    this.rowMenu = cfg.rowMenu === true;
     const st = cfg.state ?? {};
     this.sort = (st.sort ?? []).filter((s) => this.byName.has(s.field));
     this.group = (st.group ?? []).filter((g) => this.byName.get(g)?.groupable).slice(0, this.maxGroup);
@@ -163,6 +188,11 @@ export class YawmsGrid extends HTMLElement {
     this.build(cfg.label);
     this.configured = true;
     new ResizeObserver(() => this.schedule()).observe(this.scroller);
+  }
+
+  /** Puts a host's control (e.g. saved views) in the group bar, after Group by; call after configure. */
+  addControl(el: HTMLElement): void {
+    this.groupBar.insertBefore(el, this.countText);
   }
 
   /** Shows the rows matching filter and search (from the filter bar), as of a time if asOf is set. */
@@ -298,12 +328,19 @@ export class YawmsGrid extends HTMLElement {
       if (l?.kind === "row" && l.row) rows = [l.row];
     }
     if (rows.length === 0) return 0;
-    const clean = (s: string) => s.replace(/[\t\r\n]+/g, " ");
-    const cell = (f: FieldDef, v: unknown) => (isNumeric(f) ? numberText(f, v) : formatValue(f, v));
-    const lines = [this.cols.map((c) => clean(isNumeric(c) ? fieldTitle(c) : c.title)).join("\t"), ...rows.map((r) => this.cols.map((c) => clean(cell(c, r[c.name]))).join("\t"))];
+    // Tab-separated with the column titles first: pastes into Excel as a table.
+    const lines = [this.cols.map((c) => cleanCell(isNumeric(c) ? fieldTitle(c) : c.title)).join("\t"), ...rows.map((r) => this.cols.map((c) => cellText(c, r[c.name])).join("\t"))];
     if (!(await copyText(`${lines.join("\r\n")}\r\n`))) throw new Error("copy refused");
     this.dispatchEvent(new CustomEvent("notice", { detail: { message: strings.copied(formatCount(rows.length)) } }));
     return rows.length;
+  }
+
+  /** Copies the value of field in row, as copySelection writes it. Rejects if the browser refuses. */
+  async copyCell(row: Row, field: string): Promise<void> {
+    const f = this.byName.get(field);
+    if (!f) return;
+    if (!(await copyText(cellText(f, row[f.name])))) throw new Error("copy refused");
+    this.dispatchEvent(new CustomEvent("notice", { detail: { message: strings.cellCopied } }));
   }
 
   /** Opens the column dialog; the focus goes back to returnFocus (default: the Columns button). */
@@ -348,14 +385,17 @@ export class YawmsGrid extends HTMLElement {
 
   private build(label: string): void {
     this.classList.add("g");
-    // Group bar: Columns, Group by (showing the grouping), the row count.
+    // Group bar: Columns, Group by (showing the grouping), the host's controls (addControl), the row count.
     this.groupBar = document.createElement("div");
     this.groupBar.className = "g-groupbar";
     this.columnsButton = iconButton("view_column", strings.chooseColumnsHint, "g-button g-small g-columnsbutton", strings.chooseColumns);
     this.columnsButton.setAttribute("aria-haspopup", "dialog");
     this.columnsButton.addEventListener("click", () => this.openColumnChooser(this.columnsButton));
-    this.groupButton = iconButton("segment", strings.groupBy, "g-button g-small g-groupbutton", strings.noGrouping);
-    this.groupButton.append(icon("arrow_drop_down", "icon-sm g-groupcaret"));
+    // "Group by", then the grouping itself ("Active › Created"; none without one), the caret.
+    this.groupButton = iconButton("segment", strings.groupBy, "g-button g-small g-groupbutton", strings.groupBy);
+    this.groupValue = document.createElement("span");
+    this.groupValue.className = "g-barvalue";
+    this.groupButton.append(this.groupValue, icon("arrow_drop_down", "icon-sm g-groupcaret"));
     this.groupButton.hidden = !this.fields.some((f) => f.groupable);
     this.groupButton.addEventListener("click", () => this.openGroupMenu());
     this.countText = document.createElement("span");
@@ -391,6 +431,8 @@ export class YawmsGrid extends HTMLElement {
     this.scroller.addEventListener("keydown", (ev) => this.onKey(ev));
     this.body.addEventListener("click", (ev) => this.onClick(ev));
     this.body.addEventListener("dblclick", (ev) => this.onDblClick(ev));
+    // On the scroller, so the keyboard's menu key (and Shift+F10) on the focused grid counts too.
+    this.scroller.addEventListener("contextmenu", (ev) => this.onContextMenu(ev));
     this.overlay.addEventListener("click", (ev) => {
       if ((ev.target as Element).closest(".g-retry")) this.reload(true);
     });
@@ -626,13 +668,15 @@ export class YawmsGrid extends HTMLElement {
     this.dispatchEvent(new CustomEvent("statechange"));
   }
 
-  /** The Group by button shows the grouping: "Active › Created", or None. */
+  /** The Group by button shows the grouping after its label ("Active › Created"); nothing while there is none. */
   private renderGroupBar(): void {
-    const by = this.group.length > 0 ? this.group.map((n) => this.byName.get(n)?.title ?? n).join(" › ") : strings.noGrouping;
-    const text = this.groupButton.querySelector(".btn-text");
-    if (text) text.textContent = by;
-    this.groupButton.title = strings.groupHint(by);
-    this.groupButton.setAttribute("aria-label", strings.groupHint(by));
+    const grouped = this.group.length > 0;
+    const by = this.group.map((n) => this.byName.get(n)?.title ?? n).join(" › ");
+    this.groupValue.textContent = by;
+    this.groupValue.hidden = !grouped;
+    const hint = grouped ? strings.groupHint(by) : strings.groupBy;
+    this.groupButton.title = hint;
+    this.groupButton.setAttribute("aria-label", hint);
     this.groupButton.classList.toggle("g-grouped", this.group.length > 0);
   }
 
@@ -943,6 +987,46 @@ export class YawmsGrid extends HTMLElement {
     }
     this.setActiveLine(i, false);
     if (!inCheck && !ev.shiftKey && !ev.ctrlKey && !ev.metaKey) this.scroller.focus({ preventScroll: true });
+  }
+
+  /**
+   * Right-click on a row (or the menu key on the grid: the active row): the
+   * row is selected unless it already is (then the selection stays), it
+   * becomes the active one, and "rowmenu" asks the host for its menu, with
+   * the column under the pointer. Elsewhere (titles, group lines) the
+   * browser's own menu opens.
+   */
+  private onContextMenu(ev: MouseEvent): void {
+    if (!this.rowMenu) return;
+    const fromKey = ev.target === this.scroller;
+    const i = fromKey ? this.active : this.lineIndex(ev);
+    const line = i >= 0 ? this.model.line(i) : undefined;
+    if (line?.kind !== "row" || !line.row) return;
+    ev.preventDefault();
+    const row = line.row;
+    if (!this.selected.has(row.id)) {
+      this.selected.clear();
+      this.selected.add(row.id);
+      this.anchor = i;
+      this.selectionChanged();
+    }
+    this.setActiveLine(i, fromKey);
+    const cell = fromKey ? null : (ev.target as Element).closest<HTMLElement>(".g-cell[aria-colindex]");
+    const field = cell ? this.cols[Number(cell.getAttribute("aria-colindex")) - 2]?.name : undefined;
+    let { clientX: x, clientY: y } = ev;
+    if (fromKey) {
+      const el = this.pool.find((p) => !p.hidden && p.dataset.line === String(i));
+      const r = (el ?? this.scroller).getBoundingClientRect();
+      x = r.left + 24;
+      y = el ? r.bottom : r.top;
+    }
+    this.scroller.focus({ preventScroll: true });
+    this.dispatchEvent(new CustomEvent("rowmenu", { detail: { row, field, x, y } }));
+  }
+
+  /** The element that has the focus in the grid, e.g. to return it to after a menu. */
+  get focusElement(): HTMLElement {
+    return this.scroller;
   }
 
   private onDblClick(ev: MouseEvent): void {

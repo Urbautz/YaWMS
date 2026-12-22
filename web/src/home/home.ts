@@ -7,6 +7,7 @@ import { initMessageBar } from "../components/messagebar.ts";
 import { goBack, initTabs, openFunction, openObject, reloadTabs } from "../components/tabs.ts";
 import { takeRecordLink } from "../core/deeplink.ts";
 import { initFavorites } from "../core/favorites.ts";
+import { initCommandHistory } from "../core/history.ts";
 import { initPreferences } from "../core/preferences.ts";
 import { initScratchpad } from "../core/scratchpad.ts";
 
@@ -14,14 +15,18 @@ import { initScratchpad } from "../core/scratchpad.ts";
 initPreferences();
 initFavorites();
 initScratchpad();
+initCommandHistory();
 initMessageBar();
 initMainMenu();
 // Opened by a link to a record (core/deeplink.ts): open it.
 initTabs(takeRecordLink());
 initBackNavigation({ back: () => goBack(), reload: reloadTabs });
-// Ctrl+E: open a function, with its list's simple search prefilled.
+// Ctrl+E: open a function, with its list's simple search prefilled and the
+// saved view and filter named (-v, -f), else the list's defaults
+// (funcview.ts).
 initCommandBar({
-  openFunction: (item, search) => openFunction(item, search ? { search } : undefined),
+  openFunction: (item, { search, view, filter }) =>
+    openFunction(item, { ...(search ? { search } : {}), request: { ...(view ? { view } : {}), ...(filter ? { filter } : {}) } }),
   openObject,
 });
 // Changed settings (settings.ts): show every tab anew in the new format.

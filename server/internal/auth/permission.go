@@ -13,6 +13,9 @@
 //	history     see the change history
 //	write       create, change and deactivate
 //	delete      remove for good (the history keeps the last state)
+//	views       share saved views and filters of the list with all users,
+//	            and set the default ones for everyone (saving one's own
+//	            views and filters needs only read)
 //	<right>.<detail>   a detailed part of a right, e.g. write.password
 //	*           every right
 //
@@ -36,6 +39,7 @@ const (
 	History = "history"
 	Write   = "write"
 	Delete  = "delete"
+	Views   = "views"
 )
 
 // PermissionPattern is the format of one permission. The schema of

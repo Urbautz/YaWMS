@@ -11,8 +11,11 @@ const (
 	CollDevice     = "base.device"
 	CollCompany    = "base.company"
 	CollWarehouse  = "base.warehouse"
+	CollView       = "base.view"   // saved views and filters of the lists (views.go)
 	CollProcess    = "sys.process" // runtime state of Dad and Mum (internal/proc)
 	CollSession    = "sys.session" // logged-in browser sessions (sessions.go)
+	// CollCommandHistory is the command bar history of each user (commandhistory.go).
+	CollCommandHistory = "sys.commandhistory"
 )
 
 // AccessAll in a user's warehouses or companies list grants access to all of
