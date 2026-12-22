@@ -139,12 +139,16 @@ func LoadDefinitions(fsys fs.FS) ([]Collection, error) {
 		}
 		slices.Sort(c.Types)
 		c.Upgrade = upgrades[f.Name]
+		c.FormerName = formerNames[f.Name]
 		defs = append(defs, c)
 
 		if f.History {
 			h := tmpl.collection()
 			h.Name = f.Name + historySuffix
 			h.HistoryOf = f.Name
+			if c.FormerName != "" {
+				h.FormerName = c.FormerName + historySuffix
+			}
 			h.Upgrade = backfillHistory(f.Name, f.HistoryExclude)
 			defs = append(defs, h)
 		}

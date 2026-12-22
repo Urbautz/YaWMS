@@ -39,6 +39,17 @@ var upgrades = map[string]UpgradeFunc{
 	CollCommandHistory: upgradeCommandHistory,
 }
 
+// formerNames maps collections to the name they had before. Dad renames them
+// (renameCollection), together with their history, before anything else: the
+// documents, their history and the indexes stay as they are.
+var formerNames = map[string]string{
+	CollView:               "base.view",
+	CollComment:            "base.comment",
+	CollDocument:           "base.document",
+	fileBucket + ".files":  "base.file.files",
+	fileBucket + ".chunks": "base.file.chunks",
+}
+
 // requireAddress is the upgrade for the version in which address became
 // required: documents without one get the placeholder address (Dad warns
 // until a real one is entered).

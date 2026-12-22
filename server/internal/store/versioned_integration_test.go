@@ -511,3 +511,67 @@ func toD(m bson.M) bson.D {
 	}
 	return d
 }
+
+// TestRenamedCollections: Dad renames a collection with a former name,
+// together with its history and its record in base.schema, also when it was
+// stopped halfway; nothing is lost and nothing changes.
+func TestRenamedCollections(t *testing.T) {
+	ctx, db := testDB(t)
+	now := loadDefs(t)
+	// The definitions as they were before: every renamed collection by its former name.
+	before := slices.Clone(now)
+	for i, d := range before {
+		if d.FormerName != "" {
+			before[i].Name, before[i].FormerName = d.FormerName, ""
+			before[i].Upgrade = nil
+			if d.HistoryOf != "" {
+				before[i].HistoryOf = strings.TrimSuffix(d.FormerName, historySuffix)
+			}
+		}
+	}
+	ensure(t, ctx, db, before)
+	old := New(db, before)
+	rec := bson.NewObjectID()
+	id, err := old.InsertVersioned(ctx, "base.comment", bson.D{
+		e("list", "base.device"), e("record", rec), e("text", "kept"), e("author", "anna")}, "user:anna")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep, err := CheckSchema(ctx, db, now)
+	if err != nil || rep.UpToDate() || len(rep.TooNew()) > 0 {
+		t.Fatalf("CheckSchema before: %v, %+v", err, rep)
+	}
+	// Stopped halfway: the views are renamed, their record is not.
+	if err := db.Client().Database("admin").RunCommand(ctx, bson.D{
+		e("renameCollection", db.Name()+".base.view"), e("to", db.Name()+"."+CollView)}).Err(); err != nil {
+		t.Fatal(err)
+	}
+
+	for range 2 { // the second run finds nothing to do
+		ensure(t, ctx, db, now)
+		rep, err = CheckSchema(ctx, db, now)
+		if err != nil || !rep.UpToDate() || len(rep.Warnings) > 0 {
+			t.Fatalf("CheckSchema after: %v, %+v", err, rep)
+		}
+	}
+	cs, _, err := New(db, now).Comments(ctx, RecordRef{List: "base.device", Collection: CollDevice, ID: rec})
+	if err != nil || len(cs) != 1 || cs[0].ID != id || cs[0].Text != "kept" {
+		t.Errorf("comments after the rename: %v, %+v", err, cs)
+	}
+	if h := historyOf(t, ctx, db, CollComment, id); len(h) != 1 || h[0]["op"] != "create" {
+		t.Errorf("history after the rename: %v", h)
+	}
+	versions, err := schemaVersions(ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names, err := db.ListCollectionNames(ctx, bson.D{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, former := range formerNames {
+		if versions[former] != 0 || versions[name] == 0 || slices.Contains(names, former) || !slices.Contains(names, name) {
+			t.Errorf("%s → %s: records %d → %d, collections %v", former, name, versions[former], versions[name], names)
+		}
+	}
+}

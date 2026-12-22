@@ -14,7 +14,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
-// Saved views and filters of the object lists (base.view): a view is a
+// Saved views and filters of the object lists (sys.view): a view is a
 // list's layout (columns, widths, sort, grouping, aggregates …), a filter
 // its filter and quick search. Personal ones belong to their owner; shared
 // ones have no owner and are seen by every user who may read the list. One
@@ -52,7 +52,7 @@ var (
 	ErrTooManyDefaults = errors.New("too many list defaults")
 )
 
-// SavedView is a base.view document.
+// SavedView is a sys.view document.
 type SavedView struct {
 	ID        bson.ObjectID `bson:"_id"`
 	List      string        `bson:"list"`

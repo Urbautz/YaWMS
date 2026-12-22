@@ -8,7 +8,7 @@ import (
 	"slices"
 )
 
-// Saved views and filters (store base.view): the part of the web list
+// Saved views and filters (store sys.view): the part of the web list
 // view's state that a user can save under a name. A view is the layout:
 // visible columns in order, widths, sort, grouping, aggregates, frozen
 // columns, the detail panel's width and the auto-refresh interval. A filter

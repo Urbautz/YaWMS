@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -45,6 +46,15 @@ func TestSchemaFiles(t *testing.T) {
 		}
 	}
 
+	for name, former := range formerNames {
+		if _, ok := byName[name]; !ok {
+			t.Errorf("former name registered for unknown collection %q", name)
+		}
+		if _, ok := byName[former]; ok {
+			t.Errorf("%q is the former name of %q, but still defined", former, name)
+		}
+	}
+
 	for _, d := range defs {
 		t.Run(d.Name, func(t *testing.T) {
 			if d.HistoryOf == "" {
@@ -72,10 +82,11 @@ func TestSchemaFiles(t *testing.T) {
 				if d.History {
 					t.Errorf("GridFS collections must not be versioned")
 				}
-			case strings.HasPrefix(d.Name, "sys."):
-				// runtime state (heartbeats, leases): changes every few seconds, not master data
-				if d.History {
-					t.Errorf("runtime state in sys.* must not be versioned")
+			case strings.HasPrefix(d.Name, "sys.") && !d.History:
+				// runtime state (heartbeats, leases): changes every few seconds. What
+				// users write (comments, documents, views) is versioned like master data.
+				if slices.Contains([]string{CollComment, CollDocument, CollView}, d.Name) {
+					t.Errorf("must be versioned: users write it")
 				}
 			case !d.History:
 				t.Errorf(`master data must be versioned: set "history": true`)

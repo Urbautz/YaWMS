@@ -15,7 +15,7 @@ import (
 	"github.com/Urbautz/YaWMS/server/internal/store"
 )
 
-// Saved views and filters of the object lists (store base.view, package
+// Saved views and filters of the object lists (store sys.view, package
 // list ValidateSaved). {list} is the list's menu point; every request needs
 // read on it. Personal views and filters belong to the user, who may save
 // and delete them; shared ones are seen by everyone who may read the list,

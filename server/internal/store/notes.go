@@ -15,12 +15,12 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
-// Comments (base.comment) and documents (base.document: attached files) on
+// Comments (sys.comment) and documents (sys.document: attached files) on
 // the records of any list. They are added and deleted, never changed. Both
 // collections are versioned, so the history of a record can show what was
 // added and deleted, by whom and when.
 //
-// The content of a document is in GridFS (bucket base.file). It is written
+// The content of a document is in GridFS (bucket sys.file). It is written
 // once and stays when the document is deleted: the history can still open
 // it. A file without a document can only be left over from a crash in the
 // middle of an upload.
@@ -28,9 +28,9 @@ import (
 const (
 	// fileBucket is the GridFS bucket; its collections are fileBucket.files
 	// and fileBucket.chunks.
-	fileBucket = "base.file"
+	fileBucket = "sys.file"
 	// MaxComment is the longest comment, in characters; kept equal to the
-	// maxLength of text in schema/collections/base.comment.json (a test checks it).
+	// maxLength of text in schema/collections/sys.comment.json (a test checks it).
 	MaxComment = 4000
 	// MaxNotes bounds how many comments, documents or changes a request returns.
 	MaxNotes = 500
@@ -52,7 +52,7 @@ func (r RecordRef) filter(prefix string) bson.D {
 	return bson.D{e(prefix+"list", r.List), e(prefix+"record", r.ID)}
 }
 
-// Comment is a base.comment document.
+// Comment is a sys.comment document.
 type Comment struct {
 	ID        bson.ObjectID `bson:"_id"`
 	Text      string        `bson:"text"`
@@ -60,7 +60,7 @@ type Comment struct {
 	CreatedAt time.Time     `bson:"createdAt"`
 }
 
-// Document is a base.document document, without its content.
+// Document is a sys.document document, without its content.
 type Document struct {
 	ID        bson.ObjectID `bson:"_id"`
 	Name      string        `bson:"name"`

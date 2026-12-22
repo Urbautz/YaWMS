@@ -23,7 +23,7 @@ import (
 
 const (
 	// MaxSize is the largest file, in bytes (25 MB); kept equal to the
-	// maximum of size in schema/collections/base.document.json (a test checks it).
+	// maximum of size in schema/collections/sys.document.json (a test checks it).
 	MaxSize = 25 << 20
 	// MaxImageSize is the largest image, in bytes (5 MB).
 	MaxImageSize = 5 << 20
@@ -44,7 +44,7 @@ var (
 
 // Type is a file type users may attach.
 type Type struct {
-	// Name is the type as stored (base.document type): the extension, "jpg" for .jpeg.
+	// Name is the type as stored (sys.document type): the extension, "jpg" for .jpeg.
 	Name string
 	// ContentType is what the file is served as, whatever the upload claimed.
 	ContentType string

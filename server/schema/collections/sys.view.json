@@ -1,8 +1,8 @@
 {
-  "name": "base.view",
+  "name": "sys.view",
   "version": 1,
   "changelog": [
-    "v1: initial: saved views (layouts) and filters of the object lists, personal or shared with all users"
+    "v1: initial: saved views (layouts) and filters of the object lists, personal or shared with all users; named base.view at first"
   ],
   "history": true,
   "jsonSchema": {

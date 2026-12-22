@@ -2,9 +2,9 @@
 
 > Status: **Draft v0.5** · Last updated: 2026-12-22
 >
-> v0.5: comments and documents on records (`base.comment`, `base.document`, the file store `base.file`) and the `comment` right.
+> v0.5: comments and documents on records (`sys.comment`, `sys.document`, the file store `sys.file`) and the `comment` right. `base.view` is now `sys.view`: `base.` is only for the configuration.
 >
-> v0.4: saved views and filters (`base.view`), the user's own defaults (`base.user listDefaults`), the command bar history (`sys.commandhistory`) and the `views` right.
+> v0.4: saved views and filters (`sys.view`), the user's own defaults (`base.user listDefaults`), the command bar history (`sys.commandhistory`) and the `views` right.
 > Source of truth: the JSON schema files in [server/schema/](../server/schema/). This document gives an overview.
 
 ---
@@ -12,7 +12,8 @@
 ## 1. Conventions
 
 - **Collection names:** lowercase `<area>.<entity>` in the singular, e.g. `base.user`. Names must never differ only in case (Dad warns about such collections).
-- **Area `sys.`:** runtime state (heartbeats, leases, logged-in sessions), not master data. It changes often, so it is **not versioned** and has no history.
+- **Area `base.`:** the configuration (master data): users, roles, devices, companies, … Always versioned.
+- **Area `sys.`:** everything else that YaWMS keeps for itself. What users produce while they work (comments, documents, saved views and filters) is versioned like master data. Runtime state (heartbeats, leases, logged-in sessions) changes often, so it is **not versioned** and has no history.
 - **Strict validation:** every collection except the `.history` collections (§2) has a `$jsonSchema` validator with `validationLevel: strict`, `validationAction: error` and `additionalProperties: false`. The database rejects unknown fields and wrong types.
 - **Standard fields on master data:** `_id` (ObjectId), `createdAt`, `updatedAt`, `version`. The store sets these; callers never do.
 - **Business keys:** a unique `code`, uppercase (`^[A-Z0-9][A-Z0-9_.-]{0,31}$`), e.g. `FORKLIFT`, `FL-01`, `ADMIN`. References between collections use these codes.
@@ -115,15 +116,15 @@ All writes to versioned collections go through the store (`server/internal/store
 | Version *n* | `base.device.history.findOne({ docId, version: n })` |
 | State at time *t* | `base.device.history.find({ docId, changedAt: { $lte: t } }).sort({ version: -1 }).limit(1)` |
 | Everything a user changed | `….history.find({ changedBy: "user:admin" }).sort({ changedAt: -1 })` |
-| Comments ever added to or deleted from a record | `base.comment.history.find({ "data.record": id, "data.list": "base.device" })`; documents likewise |
+| Comments ever added to or deleted from a record | `sys.comment.history.find({ "data.record": id, "data.list": "base.device" })`; documents likewise |
 
 History indexes: `docId_version_unique`, `changedAt`, `changedBy_changedAt`, and `data_record` (sparse: only entries that have a `data.record`).
 
 ### 3.3 What is not versioned this way
 
 - `base.schema` is managed by Dad itself.
-- `sys.*` collections hold runtime state that changes often (§1).
-- `base.file.files` and `base.file.chunks` hold the content of files. It is written once and never changed or deleted; what the files belong to is versioned in `base.document`.
+- `sys.*` collections with runtime state, which changes often (§1).
+- `sys.file.files` and `sys.file.chunks` hold the content of files. It is written once and never changed or deleted; what the files belong to is versioned in `sys.document`.
 - Stock and other transactional data will use an **immutable ledger** of movements instead (TECH_STACK §8), so there the history *is* the data.
 
 ---
@@ -134,19 +135,19 @@ History indexes: `docId_version_unique`, `changedAt`, `changedBy_changedAt`, and
 |------------|-----------|----------------|
 | `base.schema` | no (managed by Dad) | 2 |
 | `base.company` | yes | 2 |
-| `base.comment` | yes | 1 |
 | `base.config` | yes | 3 |
 | `base.devicetype` | yes | 3 |
 | `base.device` | yes | 2 |
-| `base.document` | yes | 1 |
-| `base.file.files`, `base.file.chunks` | no (file content, written once) | 1 |
 | `base.role` | yes | 3 |
-| `base.user` | yes, `passwordHash` excluded | 10 |
-| `base.view` | yes | 1 |
+| `base.user` | yes, `passwordHash` excluded | 11 |
 | `base.warehouse` | yes | 2 |
-| `sys.commandhistory` | no (runtime state) | 2 |
+| `sys.commandhistory` | no (runtime state) | 3 |
+| `sys.comment` | yes | 1 |
+| `sys.document` | yes | 1 |
+| `sys.file.files`, `sys.file.chunks` | no (file content, written once) | 1 |
 | `sys.process` | no (runtime state) | 1 |
 | `sys.session` | no (runtime state) | 1 |
+| `sys.view` | yes | 1 |
 | `<each versioned>.history` | (template `history.json`, no validator) | 3 |
 
 ### 4.1 Type `address`
@@ -226,7 +227,7 @@ A warehouse run by the operator. Any company can have stock in any warehouse, so
 | `preferences` | object | optional; the user's settings (gear in the main menu): how values are shown and typed. Missing until first saved; until then the browser's conventions apply. Written by the user, only when changed. See below |
 | `favorites` | string[] | optional; ids of the menu points the user starred (e.g. `base.user`), in the order they were starred, at most 50, no duplicates. Shown at the top of the menu, as far as the role may read them. Only menu points of the menu can be starred; any id can be taken away. Written by the user, only when changed |
 | `scratchpad` | object[] | optional; the objects the user put aside (record panel, Share › Add to scratchpad), newest first, at most 100, one entry per object: `list` (menu point id of its list), `id` (record id), `code` and `name` (optional) as they were then, `remark` (optional, up to 500 characters), `at` (date). Adding an object again moves it to the top (keeping its remark unless a new one is given). An entry stays when its object is deleted. Written by the user |
-| `listDefaults` | object[] | optional; the user's own defaults: what a list opens with, at most 200, one per list and kind: `list` (menu point id), `kind` (`view` or `filter`), `view` (the `base.view` _id; missing: the standard layout, or no filter, even if there is a default for everyone). A list and kind without an entry opens with the default for everyone. An entry whose view was deleted falls back the same way. Written by the user |
+| `listDefaults` | object[] | optional; the user's own defaults: what a list opens with, at most 200, one per list and kind: `list` (menu point id), `kind` (`view` or `filter`), `view` (the `sys.view` _id; missing: the standard layout, or no filter, even if there is a default for everyone). A list and kind without an entry opens with the default for everyone. An entry whose view was deleted falls back the same way. Written by the user |
 
 **`preferences`** (all fields but `openInSubTab` required once the object exists; the browser formats with them, `web/src/grid/prefs.ts`):
 
@@ -296,7 +297,7 @@ What counts is the role chosen for the session (`sys.session`), not every role o
 | `serialNumber` | string | optional |
 | `active` | bool | |
 
-### `base.comment`
+### `sys.comment`
 A comment on a record of any list. It is added and deleted, never changed. Read and written through the notes API (`server/internal/child/notes.go`, `server/internal/store/notes.go`).
 
 | Field | Type | Notes |
@@ -308,27 +309,27 @@ A comment on a record of any list. It is added and deleted, never changed. Read 
 
 Index: `list_record_createdAt`.
 
-### `base.document`
+### `sys.document`
 A file attached to a record of any list. Also added and deleted, never changed.
 
 | Field | Type | Notes |
 |-------|------|-------|
-| `list`, `record`, `author` | | As in `base.comment` |
+| `list`, `record`, `author` | | As in `sys.comment` |
 | `name` | string | File name with its extension, up to 200 characters |
 | `type` | string | `doc`, `docx`, `xls`, `xlsx`, `ppt`, `pptx`, `odt`, `ods`, `odp`, `pdf`, `zpl`, `jpg`, `png`, `gif`, `webp` or `bmp` |
 | `size` | int / long | Bytes: at most 25 MB, images 5 MB (1 MB = 1024 × 1024 bytes) |
-| `file` | objectId | The content: `_id` in `base.file.files` |
+| `file` | objectId | The content: `_id` in `sys.file.files` |
 
 Index: `list_record_createdAt`. The server checks that the content matches the file type, and refuses Office files with macros and password-protected `docx`, `xlsx` and `pptx` files, which it cannot check (`server/internal/document`).
 
 **Who may do what** (rights on the record's list): `read` sees comments and documents, `comment` adds them, `write` deletes them, whoever added them, and `history` sees added and deleted ones in the record's history. Deleting a record deletes its comments and documents.
 
-**Deleted documents can still be opened** from the record's history, with the `history` right: their content stays in `base.file`. Deleting a document therefore frees no storage.
+**Deleted documents can still be opened** from the record's history, with the `history` right: their content stays in `sys.file`. Deleting a document therefore frees no storage.
 
-### `base.file.files`, `base.file.chunks`
-The content of the documents: the [GridFS](https://www.mongodb.com/docs/manual/core/gridfs/) bucket `base.file`, in the format of the MongoDB driver. Dad creates the collections with the indexes the driver expects, so the driver creates none itself.
+### `sys.file.files`, `sys.file.chunks`
+The content of the documents: the [GridFS](https://www.mongodb.com/docs/manual/core/gridfs/) bucket `sys.file`, in the format of the MongoDB driver. Dad creates the collections with the indexes the driver expects, so the driver creates none itself.
 
-### `base.view`
+### `sys.view`
 A saved **view** (the layout of an object list: visible columns in order, widths, sort, grouping, aggregates, frozen columns, the detail panel's width, the auto-refresh interval) or **filter** (its filter conditions and quick search) of an object list. The open record and the history time are never saved. Personal ones belong to their owner; shared ones have no owner and are seen by everyone whose role may read the list. Written through the views API (`server/internal/child/views.go`).
 
 | Field | Type | Notes |
@@ -344,7 +345,7 @@ A saved **view** (the layout of an object list: visible columns in order, widths
 A list opens (from the menu, or from the command bar) with the view and filter the command names, else the user's own default (`base.user listDefaults`), else the default for everyone, else the standard layout and no filter. Indexes: `list_kind_owner_key_unique`, `list_owner`.
 
 ### `sys.commandhistory`
-The command bar history of one user (`_id`: the user's `base.user` _id): `entries`, the latest 50 commands, newest first, each once, and `updatedAt`. A command is kept in its parts, not as the text typed: `{fn, search?, view?, filter?, at}` (`fn` the function, a menu point id; `search` up to 200 characters; `view` and `filter` the names of saved views and filters, `base.view`; e.g. `{fn: "base.device", search: "scanner", view: "compact", filter: "open"}`, which the command bar shows as `base.device scanner -v compact -f open`). Two entries are the same command when all four parts are; one run again moves to the top. Runtime data, not versioned: it changes with every command, and a new `base.user` version with a history snapshot each time would bury the real changes. Written by the session's Child (`/api/commandhistory`) when the command bar opens a function, and when the user saves a view or saves or loads a filter of a list. v2 replaced v1's `{text, at}` entries; the upgrade splits the texts into their parts and drops those that are not a valid command.
+The command bar history of one user (`_id`: the user's `base.user` _id): `entries`, the latest 50 commands, newest first, each once, and `updatedAt`. A command is kept in its parts, not as the text typed: `{fn, search?, view?, filter?, at}` (`fn` the function, a menu point id; `search` up to 200 characters; `view` and `filter` the names of saved views and filters, `sys.view`; e.g. `{fn: "base.device", search: "scanner", view: "compact", filter: "open"}`, which the command bar shows as `base.device scanner -v compact -f open`). Two entries are the same command when all four parts are; one run again moves to the top. Runtime data, not versioned: it changes with every command, and a new `base.user` version with a history snapshot each time would bury the real changes. Written by the session's Child (`/api/commandhistory`) when the command bar opens a function, and when the user saves a view or saves or loads a filter of a list. v2 replaced v1's `{text, at}` entries; the upgrade splits the texts into their parts and drops those that are not a valid command.
 
 ### `sys.process`
 One document per Dad (`_id: "dad"`) and per Mum (`_id: "mum@<host>"`). It is the process's heartbeat, its lease and its stop switch ([PROCESS_MODEL.md §6](PROCESS_MODEL.md#6-mutual-supervision-mum--dad)). Written by Dad, Mum and `yawms stop` only.
@@ -417,7 +418,7 @@ Dad runs these steps in order (`server/internal/dad`):
 3. **Check the schema** (`store.CheckSchema`): does each collection exist, does its validator match the definition byte for byte, and which version is recorded in `base.schema`?
    - If any collection is **newer** than the binary, Dad **refuses to start** and changes nothing. An old binary can never downgrade a database.
 4. **Update the schema** (`store.EnsureSchema`) in two passes:
-   1. **Structure**, for every collection (`base.schema` first, then by name): create it if missing, or update its validator (`collMod`; history collections: remove any validator); create its indexes.
+   1. **Structure**, for every collection (`base.schema` first, then by name): rename it if it still has a former name (§7), create it if missing, or update its validator (`collMod`; history collections: remove any validator); create its indexes.
    2. **Data**, for every collection whose version increased: run its `UpgradeFunc` (§7) and record the new version. History collections go first, so a new history collection gets its baseline entries before an upgrade of the main collection adds `update` entries.
    - A validator that differs at the *same* version (edited by hand, or a file edited without raising its version) is replaced, with a warning.
 5. **Initial data** (§5).
@@ -442,5 +443,7 @@ Only Dad changes the schema. Other commands, such as `yawms config`, and Mum che
 3. Record the new validators: `go test ./internal/store -run TestSchemaLock -update-lock`.
 4. Run `go test ./...` (and the integration tests, see DEV_SETUP.md).
 5. Start Dad, or run `yawms dad -check` first to see what will change.
+
+**Renaming a collection:** rename its file, change its `name`, and enter the former name in `formerNames` (`upgrades.go`). Dad then renames the collection, its history and its record in `base.schema` at the next start; documents, history and indexes stay as they are.
 
 A **new collection** is a new file, normally with `"history": true`. A **new history format** is a change to `history.json`, which applies to all history collections.

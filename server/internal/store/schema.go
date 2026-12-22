@@ -35,6 +35,8 @@ type Collection struct {
 	Indexes []mongo.IndexModel
 	Upgrade UpgradeFunc // optional, see upgrades.go
 
+	FormerName string // optional: the collection's name before it was renamed (formerNames)
+
 	Types []string // shared types (server/schema/types) used in Schema, already expanded
 
 	History        bool     // changes are recorded in <Name>.history (versioned.go)
@@ -60,23 +62,28 @@ type CollectionStatus struct {
 	DBVersion        int  // recorded in base.schema; 0 = none
 	Exists           bool // the collection exists
 	ValidatorCurrent bool // validator, validationLevel and validationAction match the definition
+	// RenameFrom is set while the collection, or its record in base.schema,
+	// still has this former name; the other fields then describe that one.
+	RenameFrom string
 }
 
 // UpToDate reports whether nothing needs to be done.
 func (s CollectionStatus) UpToDate() bool {
-	return s.Exists && s.ValidatorCurrent && s.DBVersion == s.Version
+	return s.Exists && s.ValidatorCurrent && s.DBVersion == s.Version && s.RenameFrom == ""
 }
 
 // Drift reports a validator that differs although the recorded version
 // matches, i.e. it was changed outside YaWMS.
 func (s CollectionStatus) Drift() bool {
-	return s.Exists && !s.ValidatorCurrent && s.DBVersion == s.Version
+	return s.Exists && !s.ValidatorCurrent && s.DBVersion == s.Version && s.RenameFrom == ""
 }
 
 func (s CollectionStatus) String() string {
 	switch {
 	case s.DBVersion > s.Version:
 		return fmt.Sprintf("database has v%d, binary only knows v%d", s.DBVersion, s.Version)
+	case s.RenameFrom != "":
+		return "will be renamed from " + s.RenameFrom
 	case !s.Exists:
 		return "missing, will be created"
 	case s.Drift():
@@ -136,7 +143,22 @@ func CheckSchema(ctx context.Context, db *mongo.Database, defs []Collection) (Sc
 	for _, d := range defs {
 		managed[d.Name] = true
 		st := CollectionStatus{Name: d.Name, Version: d.Version, DBVersion: versions[d.Name]}
-		if opts, ok := existing[d.Name]; ok {
+		opts, ok := existing[d.Name]
+		if d.FormerName != "" {
+			oldOpts, oldExists := existing[d.FormerName]
+			oldVersion := versions[d.FormerName]
+			switch {
+			case oldExists && ok:
+				rep.Warnings = append(rep.Warnings, fmt.Sprintf(
+					"collection %q exists besides %q, which replaced it; it is not used by YaWMS", d.FormerName, d.Name))
+			case oldExists:
+				st.RenameFrom, st.DBVersion = d.FormerName, oldVersion
+				opts, ok = oldOpts, true
+			case oldVersion > 0: // Dad stopped after renaming the collection, before its record
+				st.RenameFrom, st.DBVersion = d.FormerName, max(oldVersion, st.DBVersion)
+			}
+		}
+		if ok {
 			st.Exists = true
 			if st.ValidatorCurrent, err = validatorMatches(opts, d.validator()); err != nil {
 				return rep, fmt.Errorf("%s: %w", d.Name, err)
@@ -161,8 +183,8 @@ func CheckSchema(ctx context.Context, db *mongo.Database, defs []Collection) (Sc
 	return rep, nil
 }
 
-// EnsureSchema brings the database in line with the definitions: it creates
-// missing collections, updates validators and indexes, runs upgrades and
+// EnsureSchema brings the database in line with the definitions: it renames
+// collections that have a new name, creates missing ones, updates validators and indexes, runs upgrades and
 // records versions. It changes nothing if any collection is newer than the
 // binary. Initial documents are created separately (Bootstrap).
 func EnsureSchema(ctx context.Context, db *mongo.Database, defs []Collection, appliedBy string, log *slog.Logger) error {
@@ -184,6 +206,11 @@ func EnsureSchema(ctx context.Context, db *mongo.Database, defs []Collection, ap
 	// Pass 1: structure (collections, validators, indexes) of all collections,
 	// so that every collection exists before any data upgrade writes to it.
 	for i, d := range defs {
+		if rep.Collections[i].RenameFrom != "" {
+			if err := renameCollection(ctx, db, d, rep.Collections[i], appliedBy, log.With("collection", d.Name)); err != nil {
+				return fmt.Errorf("%s: %w", d.Name, err)
+			}
+		}
 		if err := ensureStructure(ctx, db, d, rep.Collections[i], log.With("collection", d.Name)); err != nil {
 			return fmt.Errorf("%s: %w", d.Name, err)
 		}
@@ -202,6 +229,33 @@ func EnsureSchema(ctx context.Context, db *mongo.Database, defs []Collection, ap
 				return fmt.Errorf("%s: %w", d.Name, err)
 			}
 		}
+	}
+	return nil
+}
+
+// renameCollection gives the collection and its record in base.schema their
+// new name. It can run again if Dad stopped halfway.
+func renameCollection(ctx context.Context, db *mongo.Database, d Collection, st CollectionStatus, appliedBy string, log *slog.Logger) error {
+	names, err := db.ListCollectionNames(ctx, bson.D{e("name", st.RenameFrom)})
+	if err != nil {
+		return fmt.Errorf("listCollections: %w", err)
+	}
+	if len(names) > 0 {
+		// Fails if the new name exists: nothing is ever overwritten.
+		if err := db.Client().Database("admin").RunCommand(ctx, bson.D{
+			e("renameCollection", db.Name()+"."+st.RenameFrom), e("to", db.Name()+"."+d.Name),
+		}).Err(); err != nil {
+			return fmt.Errorf("rename %s: %w", st.RenameFrom, err)
+		}
+		log.Info("collection renamed", "from", st.RenameFrom)
+	}
+	if st.DBVersion > 0 {
+		if err := recordVersion(ctx, db, d.Name, st.DBVersion, appliedBy); err != nil {
+			return err
+		}
+	}
+	if _, err := db.Collection(CollSchema).DeleteOne(ctx, bson.D{e("_id", st.RenameFrom)}); err != nil {
+		return fmt.Errorf("remove the record of %s: %w", st.RenameFrom, err)
 	}
 	return nil
 }

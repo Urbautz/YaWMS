@@ -1,8 +1,4 @@
 {
-  "base.comment": {
-    "version": 1,
-    "validatorSha256": "3cfdc85da899cbabff0039e41dc96f4632a9b30a75989d4dea8ab0043acc8c31"
-  },
   "base.company": {
     "version": 2,
     "validatorSha256": "605cd60be7f48c8dc0e2d08f3a3919225f1d815410a65c3f426e223124145a3f"
@@ -19,18 +15,6 @@
     "version": 3,
     "validatorSha256": "658a81821c6ae6d991c3bb322647edcc6d82a6c55a846eadab103e1b6fdb0855"
   },
-  "base.document": {
-    "version": 1,
-    "validatorSha256": "06855407bab0f6606440612b0f265c82b6cf30e682cc89563195d7170313c6b1"
-  },
-  "base.file.chunks": {
-    "version": 1,
-    "validatorSha256": "1bfd51d52b727d00eb2b076918e6012bdb1f353cd8c9b66de37c99a931a7dd36"
-  },
-  "base.file.files": {
-    "version": 1,
-    "validatorSha256": "adb5f72ef1940005420878a5507b35d283be7f253ae196323df2f879758bafba"
-  },
   "base.role": {
     "version": 3,
     "validatorSha256": "bb5034ee31f03478f98c684960065b14a63a8a0720bdad4a6731fb72836215ff"
@@ -40,20 +24,32 @@
     "validatorSha256": "0293fa6315faf257ca399de0d3351bbef3245f2f418b603f3bff96bd42ef75d8"
   },
   "base.user": {
-    "version": 10,
-    "validatorSha256": "4cfdf99cb1e7c1a0f39abfd776d1e74d101cea13952c8a4bd667195749b06b21"
-  },
-  "base.view": {
-    "version": 1,
-    "validatorSha256": "9347dccc5fa951fae2972df128333274e52ad105988292d0e0dbd0ae968f7cbf"
+    "version": 11,
+    "validatorSha256": "31e64195c725fae0e9f3db785c79e3eaa9f9b94dfd880c2d4785f6ccca2305b4"
   },
   "base.warehouse": {
     "version": 2,
     "validatorSha256": "a184c1826b58513be30a8d7e05655651b9f4da8811d2655c0ec4555b2fa2d589"
   },
   "sys.commandhistory": {
-    "version": 2,
-    "validatorSha256": "e1e166797ef8eeee01b78c90e6917918cd86078918faa309efad7be1fd54b93e"
+    "version": 3,
+    "validatorSha256": "4a2a7e6ce34cb67ebbde12918906d9755cd906a17b622ca615ceb711dcc8f8eb"
+  },
+  "sys.comment": {
+    "version": 1,
+    "validatorSha256": "3cfdc85da899cbabff0039e41dc96f4632a9b30a75989d4dea8ab0043acc8c31"
+  },
+  "sys.document": {
+    "version": 1,
+    "validatorSha256": "e1a456ddbdbd8bdc50871b7be40f4e983c3f0c44e893892dc8d668f6fc8a4b3e"
+  },
+  "sys.file.chunks": {
+    "version": 1,
+    "validatorSha256": "e3b88d484699717a1d16804579f73f483da6e5eda75efa5ae419206a477ddaf2"
+  },
+  "sys.file.files": {
+    "version": 1,
+    "validatorSha256": "6ec6e203cc73902af7238e2dec9e5b69d383980c9eb18b34a71dd60c2313fe3c"
   },
   "sys.process": {
     "version": 1,
@@ -62,5 +58,9 @@
   "sys.session": {
     "version": 1,
     "validatorSha256": "f7a1a4a500823a884d88995df7790e7d62473ff75f7ccad4a90ab5f7881070b6"
+  },
+  "sys.view": {
+    "version": 1,
+    "validatorSha256": "9347dccc5fa951fae2972df128333274e52ad105988292d0e0dbd0ae968f7cbf"
   }
 }

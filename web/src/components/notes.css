@@ -37,10 +37,6 @@
   justify-content: flex-end;
   gap: var(--sp-4);
 
-  & .no-note {
-    margin-right: auto;
-  }
-
   & .primary:disabled {
     opacity: 0.5;
   }
@@ -55,10 +51,6 @@
   padding: var(--sp-4);
   border: 1px dashed var(--c-border-strong);
   border-radius: var(--radius);
-
-  & .no-note {
-    flex-basis: 100%;
-  }
 
   &.no-over {
     background: var(--c-accent-soft);
@@ -104,7 +96,8 @@
   }
 }
 
-.no-refused .no-icon {
+.no-refused .no-icon,
+.no-failed .no-icon {
   color: var(--c-danger);
 }
 

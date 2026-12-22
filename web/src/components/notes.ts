@@ -8,11 +8,11 @@
 // and deleted shows in the record's history (noteEvents), where a deleted
 // document can still be opened.
 //
-// Files are chosen or dropped into a list first, and sent with Upload, one
-// after the other. The browser checks type and size, and scales images over
+// Files chosen or dropped are uploaded at once, one after the other; one that
+// failed stays listed with the reason. The browser checks type and size, and scales images over
 // 5 MB down (core/imagescale.ts); the server checks everything again.
 //
-// A text not sent and files not uploaded yet are kept per record while the
+// A text not sent and files not uploaded are kept per record while the
 // page is open, so going to another record and back loses nothing. A change
 // is announced to all views of the record (yawms:notechange).
 
@@ -38,7 +38,6 @@ const strings = {
   noDocuments: "No documents yet.",
   comment: "New comment",
   commentHint: "Write a comment …",
-  commentNote: "Cannot be changed later.",
   add: "Add",
   addHint: "Add the comment (Ctrl+Enter)",
   commentAdded: (record: string) => `Comment added to ${record}.`,
@@ -47,16 +46,14 @@ const strings = {
   commentDeleted: "Comment deleted.",
   choose: "Choose files",
   drop: "or drop them here",
-  allowed: "Office, OpenDocument, PDF, ZPL and images, up to 25 MB. Images over 5 MB are scaled down.",
-  pending: "Files to upload",
-  upload: (n: number) => (n === 1 ? "Upload 1 file" : `Upload ${n} files`),
-  uploadNone: "Upload",
+  pending: "Files being uploaded",
+  waiting: "Waiting …",
   leaveOut: (name: string) => `Leave out ${name}`,
   scaling: "Scaling down …",
   scaled: (before: string, after: string) => `scaled down: ${before} → ${after}`,
   scaledFrame: "first frame only",
   uploading: (percent: number) => `${percent} %`,
-  uploaded: (name: string, record: string) => `${name} added to ${record}.`,
+  uploaded: (name: string, record: string, note: string) => `${name} added to ${record}${note ? ` (${note})` : ""}.`,
   uploadedN: (n: number, record: string) => `${n} documents added to ${record}.`,
   notUploaded: (name: string, why: string) => `${name} not uploaded: ${why}`,
   open: (name: string) => `Open ${name} in a new browser tab`,
@@ -211,8 +208,9 @@ interface PendingFile {
   name: string;
   /** What is sent: the file, or the image scaled down. */
   blob: Blob;
-  state: "scaling" | "ready" | "uploading" | "refused";
-  /** Said under the name: how it was scaled, or why it is refused. */
+  /** ready: waits for its turn; failed: can be tried again; refused: cannot be uploaded. */
+  state: "scaling" | "ready" | "uploading" | "failed" | "refused";
+  /** How it was scaled, or why it failed or is refused. */
   note: string;
   /** Sent so far, 0 to 1. */
   progress: number;
@@ -416,7 +414,7 @@ function commentsPanel(meta: ListMeta): Panel {
     add.type = "submit";
     add.title = strings.addHint;
     add.append(icon("send", "icon-sm"), document.createTextNode(strings.add));
-    foot.append(el("span", "no-note", strings.commentNote), add);
+    foot.append(add);
     form.append(input, foot);
     root.append(form);
 
@@ -525,7 +523,7 @@ function documentsPanel(meta: ListMeta): Panel {
     input.hidden = true;
     const choose = iconButton("upload_file", strings.choose, "g-button", strings.choose);
     choose.addEventListener("click", () => input.click());
-    zone.append(input, choose, el("span", "no-drophint", strings.drop), el("p", "no-note", strings.allowed));
+    zone.append(input, choose, el("span", "no-drophint", strings.drop));
     const queue = el("div", "no-queue");
     root.append(zone, queue);
 
@@ -535,7 +533,7 @@ function documentsPanel(meta: ListMeta): Panel {
     };
 
     const take = (s: Shown, files: Iterable<File>): void => {
-      for (const file of files) void prepare(s, file);
+      for (const file of files) void prepare(s, file).then(() => send(s));
       redraw(s);
     };
     async function prepare(s: Shown, file: File): Promise<void> {
@@ -572,10 +570,10 @@ function documentsPanel(meta: ListMeta): Panel {
       const d = s.draft;
       if (d.uploading) return;
       d.uploading = true;
-      const done: string[] = [];
+      const done: PendingFile[] = [];
       for (;;) {
         const p = d.files.find((x) => x.state === "ready");
-        if (!p) break;
+        if (!p) break; // send is called again when an image being scaled is ready
         p.state = "uploading";
         p.progress = 0;
         redraw(s);
@@ -591,13 +589,17 @@ function documentsPanel(meta: ListMeta): Panel {
         }
         if (!code) {
           d.files.splice(d.files.indexOf(p), 1);
-          done.push(p.name);
+          done.push(p);
           announce(meta.id, s.id);
           continue;
         }
         if (sessionCodes.has(code) || code === "network" || code === "other" || code === "unavailable") {
-          // Not the file's fault: it stays ready, and the others wait too.
-          p.state = "ready";
+          // Not the file's fault: it can be tried again, and so can the ones after it.
+          for (const x of d.files) {
+            if (x !== p && x.state !== "ready") continue;
+            x.state = "failed";
+            x.note = why(code);
+          }
           if (sessionCodes.has(code)) reportListError(new DataError(code));
           else messageBar.error(strings.notUploaded(p.name, why(code)));
           break;
@@ -607,7 +609,7 @@ function documentsPanel(meta: ListMeta): Panel {
         messageBar.error(strings.notUploaded(p.name, p.note));
       }
       d.uploading = false;
-      if (done.length === 1) messageBar.ok(strings.uploaded(done[0]!, s.name));
+      if (done.length === 1) messageBar.ok(strings.uploaded(done[0]!.name, s.name, done[0]!.note));
       else if (done.length > 1) messageBar.ok(strings.uploadedN(done.length, s.name));
       redraw(s);
     }
@@ -625,14 +627,15 @@ function documentsPanel(meta: ListMeta): Panel {
       bars.clear();
       queue.replaceChildren();
       if (!s || s.draft.files.length === 0) return;
-      const { files, uploading } = s.draft;
+      const { files } = s.draft;
       const ul = el("ul", "no-list no-pending");
       ul.setAttribute("aria-label", strings.pending);
       for (const p of files) {
         const li = el("li", `no-entry no-${p.state}`);
         const body = el("div", "no-body");
         body.append(el("span", "no-file", p.name));
-        const sub = el("p", p.state === "refused" ? "no-by no-error" : "no-by");
+        const bad = p.state === "refused" || p.state === "failed";
+        const sub = el("p", bad ? "no-by no-error" : "no-by");
         if (p.state === "uploading") {
           const bar = el("progress", "no-progress");
           bar.max = 1;
@@ -644,10 +647,20 @@ function documentsPanel(meta: ListMeta): Panel {
         } else if (p.state === "scaling") {
           sub.textContent = strings.scaling;
         } else {
-          sub.textContent = p.note || formatSize(p.blob.size);
+          sub.textContent = bad ? p.note : strings.waiting;
+          if (p.state === "failed") {
+            const again = el("button", "link-button", strings.retry);
+            again.type = "button";
+            again.addEventListener("click", () => {
+              // What stopped one stopped them all.
+              for (const x of files) if (x.state === "failed") [x.state, x.note] = ["ready", ""];
+              void send(s);
+            });
+            sub.append(again);
+          }
         }
         body.append(sub);
-        li.append(icon(p.state === "refused" ? "error_outline" : (fileTypes[extension(p.name)]?.icon ?? "attach_file"), "no-icon"), body);
+        li.append(icon(bad ? "error_outline" : (fileTypes[extension(p.name)]?.icon ?? "attach_file"), "no-icon"), body);
         if (p.state !== "uploading") {
           const out = iconButton("close", strings.leaveOut(p.name));
           out.addEventListener("click", () => {
@@ -661,16 +674,6 @@ function documentsPanel(meta: ListMeta): Panel {
         ul.append(li);
       }
       queue.append(ul);
-      if (files.every((p) => p.state === "refused")) return; // nothing to upload
-      const ready = files.filter((p) => p.state === "ready").length;
-      const foot = el("div", "no-foot");
-      const go = el("button", "primary");
-      go.type = "button";
-      go.append(icon("upload", "icon-sm"), document.createTextNode(ready ? strings.upload(ready) : strings.uploadNone));
-      go.disabled = uploading || ready === 0 || files.some((p) => p.state === "scaling");
-      go.addEventListener("click", () => void send(s));
-      foot.append(go);
-      queue.append(foot);
     }
 
     input.addEventListener("change", () => {

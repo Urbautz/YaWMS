@@ -1,18 +1,18 @@
 {
-  "name": "base.file.chunks",
+  "name": "sys.file.chunks",
   "version": 1,
   "changelog": [
-    "v1: initial: GridFS bucket base.file, the content"
+    "v1: initial: GridFS bucket sys.file, the content"
   ],
   "history": false,
   "jsonSchema": {
     "bsonType": "object",
-    "description": "GridFS bucket base.file: the content of the files, in chunks. Written once by the MongoDB driver, in its format.",
+    "description": "GridFS bucket sys.file: the content of the files, in chunks. Written once by the MongoDB driver, in its format.",
     "required": ["_id", "files_id", "n", "data"],
     "additionalProperties": false,
     "properties": {
       "_id": { "bsonType": "objectId", "description": "Primary key" },
-      "files_id": { "bsonType": "objectId", "description": "The file (base.file.files)" },
+      "files_id": { "bsonType": "objectId", "description": "The file (sys.file.files)" },
       "n": { "bsonType": ["int", "long"], "description": "Number of the chunk, from 0" },
       "data": { "bsonType": "binData", "description": "The bytes" }
     }

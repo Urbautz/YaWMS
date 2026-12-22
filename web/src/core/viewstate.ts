@@ -1,4 +1,4 @@
-// Saved views and filters of the lists (server: base.view, the views API in
+// Saved views and filters of the lists (server: sys.view, the views API in
 // server/internal/child/views.go), without the DOM: which part of a list
 // view's state each kind saves, how a saved one is put into a state, how a
 // name is found, and which one a list opens with.

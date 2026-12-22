@@ -126,9 +126,9 @@ func TestCheckName(t *testing.T) {
 	}
 }
 
-// TestSchema: base.document allows exactly these types and sizes.
+// TestSchema: sys.document allows exactly these types and sizes.
 func TestSchema(t *testing.T) {
-	b, err := os.ReadFile("../../schema/collections/base.document.json")
+	b, err := os.ReadFile("../../schema/collections/sys.document.json")
 	if err != nil {
 		t.Fatal(err)
 	}

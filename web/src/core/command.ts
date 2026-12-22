@@ -8,7 +8,7 @@
 //   -v <view>    open the list with this saved view (its layout)
 //   -f <filter>  … and with this saved filter
 // The rest is the search text, which prefills the list's simple search.
-// Names of views and filters have no spaces (base.view in the server).
+// Names of views and filters have no spaces (sys.view in the server).
 
 import { fold } from "./text.ts";
 

@@ -2,6 +2,9 @@ package store
 
 // Names of the collections that Go code refers to. The definitions themselves
 // (validators, indexes, versions) are JSON files in server/schema/collections.
+//
+// base.* holds the configuration (master data), sys.* what users produce
+// while they work, and runtime state.
 const (
 	CollSchema     = "base.schema"
 	CollConfig     = "base.config"
@@ -11,11 +14,11 @@ const (
 	CollDevice     = "base.device"
 	CollCompany    = "base.company"
 	CollWarehouse  = "base.warehouse"
-	CollView       = "base.view"     // saved views and filters of the lists (views.go)
-	CollComment    = "base.comment"  // comments on records (notes.go)
-	CollDocument   = "base.document" // files attached to records (notes.go)
-	CollProcess    = "sys.process"   // runtime state of Dad and Mum (internal/proc)
-	CollSession    = "sys.session"   // logged-in browser sessions (sessions.go)
+	CollView       = "sys.view"     // saved views and filters of the lists (views.go)
+	CollComment    = "sys.comment"  // comments on records (notes.go)
+	CollDocument   = "sys.document" // files attached to records (notes.go)
+	CollProcess    = "sys.process"  // runtime state of Dad and Mum (internal/proc)
+	CollSession    = "sys.session"  // logged-in browser sessions (sessions.go)
 	// CollCommandHistory is the command bar history of each user (commandhistory.go).
 	CollCommandHistory = "sys.commandhistory"
 )

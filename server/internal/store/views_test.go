@@ -172,10 +172,10 @@ func TestSavedViewSchema(t *testing.T) {
 			} `json:"properties"`
 		} `json:"jsonSchema"`
 	}
-	read("base.view.json", &view)
+	read("sys.view.json", &view)
 	if p := view.JSONSchema.Properties; p.Name.Pattern != viewNamePattern.String() || p.State.MaxLength != MaxViewState ||
 		!slices.Equal(p.Kind.Enum, []string{KindView, KindFilter}) {
-		t.Errorf("base.view schema %+v does not match the Go limits", p)
+		t.Errorf("sys.view schema %+v does not match the Go limits", p)
 	}
 	var user struct {
 		JSONSchema struct {
