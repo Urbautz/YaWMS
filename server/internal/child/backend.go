@@ -61,6 +61,22 @@ type backend interface {
 	ListSave(ctx context.Context, l *list.List, req list.SaveRequest, actor string) (list.Row, error)
 	ListDelete(ctx context.Context, l *list.List, req list.DeleteRequest, actor string) error
 	ListHistory(ctx context.Context, l *list.List, id string) (list.HistoryResult, error)
+
+	// Comments and documents on records (notes.go, store notes.go). They
+	// return store.ErrNotFound if there is no such record, comment or
+	// document, AddComment store.ErrInvalidComment.
+	CountNotes(ctx context.Context, r store.RecordRef) (comments, documents int64, err error)
+	Comments(ctx context.Context, r store.RecordRef) (cs []store.Comment, more bool, err error)
+	Documents(ctx context.Context, r store.RecordRef) (ds []store.Document, more bool, err error)
+	AddComment(ctx context.Context, r store.RecordRef, text, author, actor string) (store.Comment, error)
+	// AddDocument stores a file that passed document.Check.
+	AddDocument(ctx context.Context, r store.RecordRef, name, typ string, data []byte, author, actor string) (store.Document, error)
+	// FindDocument also finds a deleted document, from the history.
+	FindDocument(ctx context.Context, r store.RecordRef, id bson.ObjectID) (d store.Document, deleted bool, err error)
+	DocumentContent(ctx context.Context, d store.Document) ([]byte, error)
+	// DeleteNote deletes from coll: store.CollComment or store.CollDocument.
+	DeleteNote(ctx context.Context, coll string, r store.RecordRef, id bson.ObjectID, actor string) error
+	NoteHistory(ctx context.Context, r store.RecordRef) (cs []store.NoteChange, more bool, err error)
 	Close()
 }
 
@@ -198,6 +214,42 @@ func (b *dbBackend) ListHistory(ctx context.Context, l *list.List, id string) (l
 
 func (b *dbBackend) ListSave(ctx context.Context, l *list.List, req list.SaveRequest, actor string) (list.Row, error) {
 	return b.lists.Save(ctx, l, req, actor)
+}
+
+func (b *dbBackend) CountNotes(ctx context.Context, r store.RecordRef) (comments, documents int64, err error) {
+	return b.s.CountNotes(ctx, r)
+}
+
+func (b *dbBackend) Comments(ctx context.Context, r store.RecordRef) ([]store.Comment, bool, error) {
+	return b.s.Comments(ctx, r)
+}
+
+func (b *dbBackend) Documents(ctx context.Context, r store.RecordRef) ([]store.Document, bool, error) {
+	return b.s.Documents(ctx, r)
+}
+
+func (b *dbBackend) AddComment(ctx context.Context, r store.RecordRef, text, author, actor string) (store.Comment, error) {
+	return b.s.AddComment(ctx, r, text, author, actor)
+}
+
+func (b *dbBackend) AddDocument(ctx context.Context, r store.RecordRef, name, typ string, data []byte, author, actor string) (store.Document, error) {
+	return b.s.AddDocument(ctx, r, name, typ, data, author, actor)
+}
+
+func (b *dbBackend) FindDocument(ctx context.Context, r store.RecordRef, id bson.ObjectID) (store.Document, bool, error) {
+	return b.s.FindDocument(ctx, r, id)
+}
+
+func (b *dbBackend) DocumentContent(ctx context.Context, d store.Document) ([]byte, error) {
+	return b.s.DocumentContent(ctx, d)
+}
+
+func (b *dbBackend) DeleteNote(ctx context.Context, coll string, r store.RecordRef, id bson.ObjectID, actor string) error {
+	return b.s.DeleteNote(ctx, coll, r, id, actor)
+}
+
+func (b *dbBackend) NoteHistory(ctx context.Context, r store.RecordRef) ([]store.NoteChange, bool, error) {
+	return b.s.NoteHistory(ctx, r)
 }
 
 func (b *dbBackend) Close() {

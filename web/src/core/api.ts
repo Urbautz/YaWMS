@@ -37,6 +37,35 @@ export async function api<T>(method: "GET" | "POST", url: string, body?: unknown
   return { status: res.status, ok: res.ok, body: parsed };
 }
 
+/**
+ * Sends a file as the body of a POST. progress is called with the part sent
+ * so far (0 to 1). Throws only if the server cannot be reached.
+ * XMLHttpRequest, because fetch does not report the progress of an upload.
+ */
+export function upload<T>(url: string, file: Blob, progress: (part: number) => void): Promise<ApiResult<T>> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", url);
+    xhr.setRequestHeader("Accept", "application/json");
+    xhr.setRequestHeader("Content-Type", "application/octet-stream");
+    xhr.upload.addEventListener("progress", (ev) => {
+      if (ev.lengthComputable && ev.total > 0) progress(ev.loaded / ev.total);
+    });
+    xhr.addEventListener("error", () => reject(new Error("network")));
+    xhr.addEventListener("abort", () => reject(new Error("network")));
+    xhr.addEventListener("load", () => {
+      let body: T | undefined;
+      try {
+        if (xhr.getResponseHeader("Content-Type")?.startsWith("application/json")) body = JSON.parse(xhr.responseText) as T;
+      } catch {
+        // not JSON after all: no body
+      }
+      resolve({ status: xhr.status, ok: xhr.status >= 200 && xhr.status < 300, body });
+    });
+    xhr.send(file);
+  });
+}
+
 /** The error code of a failed answer, "" if it has none. */
 export function errorCode(res: ApiResult<unknown>): string {
   const b = res.body as Partial<ApiError> | undefined;

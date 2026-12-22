@@ -20,7 +20,8 @@
 // state behind the History button, if the role may see the history; else
 // it says so, also in the message bar.
 //
-// Under the fields are the record's related lists (related.ts), closed
+// Under the fields are the record's comments and documents (notes.ts) and
+// its related lists (related.ts), closed
 // until the user opens one. A record of a related list can open in a
 // sub-tab of the list it was opened from (e.g. a device under the device
 // types' tab); the breadcrumb then leads back to that list.
@@ -35,6 +36,7 @@ import { announceChange, forwardMessages, loadListMeta, onRecordChange, remoteSo
 import { loadMenu } from "./menuload.ts";
 import { messageBar } from "./messagebar.ts";
 import type { View } from "./newtab.ts";
+import { followNotes, noteEvents, noteTabs } from "./notes.ts";
 import { type OpenRelated, relatedTabs } from "./related.ts";
 import { putOnScratchpad, scratchpadObject } from "./scratchpad.ts";
 import type { OpenRecord } from "./listview.ts";
@@ -185,12 +187,17 @@ export function renderRecordTab(panel: HTMLElement, template: HTMLTemplateElemen
       ...(deletedAt
         ? {}
         : {
-            related: relatedTabs(meta, {
-              ...(host.openRecord ? { openRecord: host.openRecord } : {}),
-              ...(host.openRelated ? { openList: host.openRelated } : {}),
-            }),
+            related: [
+              ...noteTabs(meta),
+              ...relatedTabs(meta, {
+                ...(host.openRecord ? { openRecord: host.openRecord } : {}),
+                ...(host.openRelated ? { openList: host.openRelated } : {}),
+              }),
+            ],
           }),
+      events: noteEvents(meta.id),
     });
+    followNotes(rec, meta.id);
     const state = (host.state ?? {}) as RecordState;
     rec.setSelection(Array.isArray(state.selection) ? state.selection.slice(0, maxSelection) : []);
     header.hidden = true;

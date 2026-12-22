@@ -26,7 +26,7 @@
 //
 // Under the fields, the detail panel has a tab per related list (e.g. the
 // devices of a device type, related.ts), closed and not loaded until the
-// user opens one. A list can itself be such a related list in a sub-tab:
+// user opens one; before them, the record's comments and documents (notes.ts). A list can itself be such a related list in a sub-tab:
 // renderList with a scope shows only the records of one record (e.g.
 // deviceType = FORKLIFT), on top of the user's filter; New starts with the
 // scope's field set.
@@ -68,6 +68,7 @@ import { iconButton, type MenuEntry, openMenu, separator } from "../grid/popup.t
 import { recordName, type SelectionRef, type YawmsRecord } from "../grid/record.ts";
 import { DataError, type DataSource, type FilterGroup, type HistoryResult, type ListMeta, type Row, type Use } from "../grid/types.ts";
 import { messageBar } from "./messagebar.ts";
+import { followNotes, noteEvents, noteTabs } from "./notes.ts";
 import { type OpenRelated, relatedTabs, type Scope, scopedFields, scopedLimits, scopedSource, scopeTitle } from "./related.ts";
 import { putOnScratchpad, scratchpadObject } from "./scratchpad.ts";
 import { savedMenus } from "./viewmenu.ts";
@@ -96,7 +97,7 @@ const strings = {
   problem: (name: string, message: string) => `${name}: ${message}`,
   delete: "Delete",
   deleteHint: "Delete the selected rows",
-  deleteConfirm: (n: number, list: string) => `Delete ${n} selected ${n === 1 ? "record" : "records"} of ${list}? This cannot be undone; the history keeps their last state.`,
+  deleteConfirm: (n: number, list: string) => `Delete ${n} selected ${n === 1 ? "record" : "records"} of ${list}? Their comments and documents go with them. This cannot be undone; the history keeps their last state.`,
   deleted: (name: string) => `${name} deleted.`,
   deletedN: (n: number) => `${n} deleted.`,
   notDeleted: (name: string, why: string) => `${name} not deleted: ${why}`,
@@ -165,7 +166,7 @@ export function loadListMeta(id: string): Promise<ListMeta | undefined> {
 }
 
 /** A request to the list API; a 404 "unknownList" resolves to undefined. */
-async function call<T>(method: "GET" | "POST", url: string, body?: unknown, signal?: AbortSignal): Promise<T | undefined> {
+export async function call<T>(method: "GET" | "POST", url: string, body?: unknown, signal?: AbortSignal): Promise<T | undefined> {
   let res;
   try {
     res = await api<T>(method, url, body, signal);
@@ -420,11 +421,16 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
     popOut: host.openRecord !== undefined && !subTabs,
     linkFor: (id) => recordLink(meta.id, id),
     scratchpad: (row, withRemark) => void putOnScratchpad(scratchpadObject(meta, row), meta.title, withRemark),
-    related: relatedTabs(meta, {
-      ...(host.openRecord ? { openRecord: host.openRecord } : {}),
-      ...(host.openRelated ? { openList: host.openRelated } : {}),
-    }),
+    related: [
+      ...noteTabs(meta),
+      ...relatedTabs(meta, {
+        ...(host.openRecord ? { openRecord: host.openRecord } : {}),
+        ...(host.openRelated ? { openList: host.openRelated } : {}),
+      }),
+    ],
+    events: noteEvents(meta.id),
   });
+  followNotes(record, meta.id);
   record.setAsOf(state.asOf);
 
   // Panel open/close and width

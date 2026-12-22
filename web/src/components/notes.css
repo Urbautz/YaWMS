@@ -1,0 +1,168 @@
+/*
+ * The comments and documents of a record (notes.ts): two tabs of the detail
+ * panel, each with what adds an entry on top and the entries under it.
+ */
+
+.no {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+
+.no-note {
+  margin: 0;
+  color: var(--c-text-muted);
+  font-size: var(--fs-xs);
+}
+
+.no-error {
+  color: var(--c-danger);
+}
+
+.no-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.no-input {
+  width: 100%;
+  min-height: 48px;
+  resize: vertical;
+}
+
+.no-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--sp-4);
+
+  & .no-note {
+    margin-right: auto;
+  }
+
+  & .primary:disabled {
+    opacity: 0.5;
+  }
+}
+
+/* the drop area for files */
+.no-drop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-4);
+  padding: var(--sp-4);
+  border: 1px dashed var(--c-border-strong);
+  border-radius: var(--radius);
+
+  & .no-note {
+    flex-basis: 100%;
+  }
+
+  &.no-over {
+    background: var(--c-accent-soft);
+    border-color: var(--c-accent);
+  }
+}
+
+.no-drophint {
+  color: var(--c-text-muted);
+  font-size: var(--fs-sm);
+}
+
+/* nothing to drop with on touch screens */
+@media (pointer: coarse) {
+  .no-drophint {
+    display: none;
+  }
+}
+
+.no-queue:empty {
+  display: none;
+}
+
+.no-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.no-pending {
+  margin-bottom: var(--sp-3);
+}
+
+.no-entry {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-4);
+  padding: var(--sp-3) 0;
+  border-top: 1px solid var(--c-border);
+
+  &:first-child {
+    border-top: 0;
+  }
+}
+
+.no-refused .no-icon {
+  color: var(--c-danger);
+}
+
+.no-icon {
+  margin-top: 1px;
+  color: var(--c-text-muted);
+}
+
+.no-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.no-by {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--sp-3);
+  margin: 0;
+  color: var(--c-text-muted);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+
+  &.no-error {
+    color: var(--c-danger);
+  }
+}
+
+.no-author {
+  font-weight: 600;
+}
+
+.no-text {
+  margin: var(--sp-1) 0 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.no-file {
+  overflow-wrap: anywhere;
+
+  &:any-link {
+    color: var(--c-accent);
+    text-decoration: none;
+
+    &:hover {
+      text-decoration: underline;
+    }
+  }
+}
+
+.no-progress {
+  width: min(180px, 60%);
+  height: 6px;
+  accent-color: var(--c-accent);
+}
+
+.no-delete:hover:not(:disabled) {
+  background: var(--c-danger-soft);
+  color: var(--c-danger);
+}

@@ -81,6 +81,8 @@ export interface ListMeta {
   canDelete: boolean;
   /** May see the history of records and the list as of a past time. */
   canHistory: boolean;
+  /** May add comments and documents to records. */
+  canComment: boolean;
   /** Lists whose records refer to this list's records (only those the role may read). */
   related?: Relation[];
 }

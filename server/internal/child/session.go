@@ -57,10 +57,11 @@ import (
 //
 //	/api/list/…                  the object lists (lists.go)
 //	/api/views/…                 their saved views and filters (views.go)
+//	/api/notes/…                 comments and documents on their records (notes.go)
 //
 // Until the password is changed, the selection, menu, preferences, favorites, scratchpad,
-// command history, list and views API answer 409 {"error": "passwordChangeRequired"}; the menu and the lists
-// and the views also need a selection (409 {"error": "selectionRequired"}).
+// command history, list, views and notes API answer 409 {"error": "passwordChangeRequired"}; the menu, the lists,
+// the views and the notes also need a selection (409 {"error": "selectionRequired"}).
 
 const (
 	apiTimeout        = 10 * time.Second
@@ -138,6 +139,10 @@ func (h *handler) serveSession(w http.ResponseWriter, r *http.Request) {
 		}
 		if rest, ok := strings.CutPrefix(r.URL.Path, "/api/views/"); ok {
 			h.serveViews(w, r, rest)
+			return
+		}
+		if rest, ok := strings.CutPrefix(r.URL.Path, "/api/notes/"); ok {
+			h.serveNotes(w, r, rest)
 			return
 		}
 		http.NotFound(w, r)

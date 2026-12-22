@@ -152,21 +152,26 @@ func (s *Store) DeleteVersioned(ctx context.Context, coll string, id any, expect
 	}
 	now := nowMillis()
 	err = s.inTransaction(ctx, func(ctx context.Context) error {
-		c := s.db.Collection(coll)
-		var before bson.D
-		err := c.FindOneAndDelete(ctx, bson.D{e("_id", id), e("version", expectedVersion)}).Decode(&before)
-		if errors.Is(err, mongo.ErrNoDocuments) {
-			return notFoundOrConflict(ctx, c, id)
-		}
-		if err != nil {
-			return err
-		}
-		return s.insertHistory(ctx, d, id, versionOf(before)+1, "delete", now, actor, before, nil)
+		return s.deleteOne(ctx, d, id, expectedVersion, now, actor)
 	})
 	if err != nil {
 		return fmt.Errorf("delete %s %v: %w", coll, id, err)
 	}
 	return nil
+}
+
+// deleteOne is the body of DeleteVersioned, inside a transaction.
+func (s *Store) deleteOne(ctx context.Context, d Collection, id any, expectedVersion int64, now time.Time, actor string) error {
+	c := s.db.Collection(d.Name)
+	var before bson.D
+	err := c.FindOneAndDelete(ctx, bson.D{e("_id", id), e("version", expectedVersion)}).Decode(&before)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return notFoundOrConflict(ctx, c, id)
+	}
+	if err != nil {
+		return err
+	}
+	return s.insertHistory(ctx, d, id, versionOf(before)+1, "delete", now, actor, before, nil)
 }
 
 func (s *Store) versioned(coll, actor string) (Collection, error) {

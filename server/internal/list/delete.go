@@ -42,7 +42,8 @@ func (e *InUseError) Error() string {
 	return "still in use by " + strings.Join(parts, ", ")
 }
 
-// Delete removes a document for good; its history keeps the last state.
+// Delete removes a document for good, with its comments and attached files;
+// the history keeps the last state of all of them.
 // A document that other documents still refer to is not deleted.
 //
 // Errors: *InUseError, store.ErrVersionConflict, store.ErrNotFound.
@@ -84,5 +85,5 @@ func (en *Engine) Delete(ctx context.Context, l *List, req DeleteRequest, actor 
 			return &InUseError{Uses: uses}
 		}
 	}
-	return en.s.DeleteVersioned(ctx, l.Collection, oid, req.Version, actor)
+	return en.s.DeleteRecord(ctx, store.RecordRef{List: l.ID, Collection: l.Collection, ID: oid}, req.Version, actor)
 }

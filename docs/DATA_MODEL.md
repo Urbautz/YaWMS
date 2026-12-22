@@ -1,6 +1,8 @@
 # YaWMS – Data Model
 
-> Status: **Draft v0.4** · Last updated: 2026-12-22
+> Status: **Draft v0.5** · Last updated: 2026-12-22
+>
+> v0.5: comments and documents on records (`base.comment`, `base.document`, the file store `base.file`) and the `comment` right.
 >
 > v0.4: saved views and filters (`base.view`), the user's own defaults (`base.user listDefaults`), the command bar history (`sys.commandhistory`) and the `views` right.
 > Source of truth: the JSON schema files in [server/schema/](../server/schema/). This document gives an overview.
@@ -81,6 +83,7 @@ All writes to versioned collections go through the store (`server/internal/store
 | `UpdateVersioned(coll, id, expectedVersion, set, actor)` | `$set` + `version+1` + `updatedAt`, only if the version still matches; history entry `op: "update"` |
 | `UpdateVersionedUnset(coll, id, expectedVersion, set, unset, actor)` | Like `UpdateVersioned`, and also removes the fields in `unset` (e.g. an optional field the user cleared); they count as changed fields |
 | `DeleteVersioned(coll, id, expectedVersion, actor)` | Removes the document; history entry `op: "delete"` with its last state |
+| `DeleteRecord(record, expectedVersion, actor)` | For records of the lists: `DeleteVersioned`, and the same for every comment and document of the record, all in one transaction with the same time (`notes.go`) |
 
 - **One transaction:** the change and its history entry are written together. Either both happen or neither does; this is covered by an integration test. Transactions are why MongoDB must run as a replica set.
 - **`actor`** says who made the change: `user:<name>`, `apikey:<code>`, `system:dad`, `cli:<os user>`. It always comes from the authenticated session, never from client input.
@@ -112,13 +115,15 @@ All writes to versioned collections go through the store (`server/internal/store
 | Version *n* | `base.device.history.findOne({ docId, version: n })` |
 | State at time *t* | `base.device.history.find({ docId, changedAt: { $lte: t } }).sort({ version: -1 }).limit(1)` |
 | Everything a user changed | `….history.find({ changedBy: "user:admin" }).sort({ changedAt: -1 })` |
+| Comments ever added to or deleted from a record | `base.comment.history.find({ "data.record": id, "data.list": "base.device" })`; documents likewise |
 
-History indexes: `docId_version_unique`, `changedAt`, `changedBy_changedAt`.
+History indexes: `docId_version_unique`, `changedAt`, `changedBy_changedAt`, and `data_record` (sparse: only entries that have a `data.record`).
 
 ### 3.3 What is not versioned this way
 
 - `base.schema` is managed by Dad itself.
 - `sys.*` collections hold runtime state that changes often (§1).
+- `base.file.files` and `base.file.chunks` hold the content of files. It is written once and never changed or deleted; what the files belong to is versioned in `base.document`.
 - Stock and other transactional data will use an **immutable ledger** of movements instead (TECH_STACK §8), so there the history *is* the data.
 
 ---
@@ -129,9 +134,12 @@ History indexes: `docId_version_unique`, `changedAt`, `changedBy_changedAt`.
 |------------|-----------|----------------|
 | `base.schema` | no (managed by Dad) | 2 |
 | `base.company` | yes | 2 |
+| `base.comment` | yes | 1 |
 | `base.config` | yes | 3 |
 | `base.devicetype` | yes | 3 |
 | `base.device` | yes | 2 |
+| `base.document` | yes | 1 |
+| `base.file.files`, `base.file.chunks` | no (file content, written once) | 1 |
 | `base.role` | yes | 3 |
 | `base.user` | yes, `passwordHash` excluded | 10 |
 | `base.view` | yes | 1 |
@@ -139,7 +147,7 @@ History indexes: `docId_version_unique`, `changedAt`, `changedBy_changedAt`.
 | `sys.commandhistory` | no (runtime state) | 2 |
 | `sys.process` | no (runtime state) | 1 |
 | `sys.session` | no (runtime state) | 1 |
-| `<each versioned>.history` | (template `history.json`, no validator) | 2 |
+| `<each versioned>.history` | (template `history.json`, no validator) | 3 |
 
 ### 4.1 Type `address`
 
@@ -261,7 +269,7 @@ Access is granted per **menu point** of the main menu. The menu is defined in co
 | `<area>.*:<right>` | the right on all menu points of an area, e.g. `base.*:read` |
 | `*:<right>` | the right on all menu points, e.g. `*:history` |
 
-The rights are `read` (see the list and the details), `history` (see the change history, and lists as they were at a past time), `write` (create, change, deactivate), `delete` (remove for good; refused while other documents still refer to the document, and the history keeps its last state) and `views` (share saved views and filters of the list with all users, change and delete shared ones, and set the defaults for everyone; saving one's own views and filters needs only `read`), plus **detailed rights** that a menu point may define under them, such as `write.password` on `base.user`. `*` as the right means all rights. Rules:
+The rights are `read` (see the list and the details), `history` (see the change history, and lists as they were at a past time), `write` (create, change, deactivate; also delete comments and documents), `delete` (remove for good, with its comments and documents; refused while other documents still refer to the document, and the history keeps its last state), `comment` (add comments and documents to records; it does not allow deleting them, not even one's own) and `views` (share saved views and filters of the list with all users, change and delete shared ones, and set the defaults for everyone; saving one's own views and filters needs only `read`), plus **detailed rights** that a menu point may define under them, such as `write.password` on `base.user`. `*` as the right means all rights. Rules:
 
 - A right includes its detailed rights: `write` includes `write.password`.
 - **Any** right on a menu point includes `read`: nobody can work with what they cannot see. So `base.user:write.password` alone shows the user list and allows setting passwords, nothing more.
@@ -287,6 +295,38 @@ What counts is the role chosen for the session (`sys.session`), not every role o
 | `deviceType` | string | Device type code |
 | `serialNumber` | string | optional |
 | `active` | bool | |
+
+### `base.comment`
+A comment on a record of any list. It is added and deleted, never changed. Read and written through the notes API (`server/internal/child/notes.go`, `server/internal/store/notes.go`).
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `list` | string | The record's list (menu point id), e.g. `base.device` |
+| `record` | objectId | The record's `_id` |
+| `text` | string | 1–4,000 characters, plain text |
+| `author` | string | Username of who added it |
+
+Index: `list_record_createdAt`.
+
+### `base.document`
+A file attached to a record of any list. Also added and deleted, never changed.
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `list`, `record`, `author` | | As in `base.comment` |
+| `name` | string | File name with its extension, up to 200 characters |
+| `type` | string | `doc`, `docx`, `xls`, `xlsx`, `ppt`, `pptx`, `odt`, `ods`, `odp`, `pdf`, `zpl`, `jpg`, `png`, `gif`, `webp` or `bmp` |
+| `size` | int / long | Bytes: at most 25 MB, images 5 MB (1 MB = 1024 × 1024 bytes) |
+| `file` | objectId | The content: `_id` in `base.file.files` |
+
+Index: `list_record_createdAt`. The server checks that the content matches the file type, and refuses Office files with macros and password-protected `docx`, `xlsx` and `pptx` files, which it cannot check (`server/internal/document`).
+
+**Who may do what** (rights on the record's list): `read` sees comments and documents, `comment` adds them, `write` deletes them, whoever added them, and `history` sees added and deleted ones in the record's history. Deleting a record deletes its comments and documents.
+
+**Deleted documents can still be opened** from the record's history, with the `history` right: their content stays in `base.file`. Deleting a document therefore frees no storage.
+
+### `base.file.files`, `base.file.chunks`
+The content of the documents: the [GridFS](https://www.mongodb.com/docs/manual/core/gridfs/) bucket `base.file`, in the format of the MongoDB driver. Dad creates the collections with the indexes the driver expects, so the driver creates none itself.
 
 ### `base.view`
 A saved **view** (the layout of an object list: visible columns in order, widths, sort, grouping, aggregates, frozen columns, the detail panel's width, the auto-refresh interval) or **filter** (its filter conditions and quick search) of an object list. The open record and the history time are never saved. Personal ones belong to their owner; shared ones have no owner and are seen by everyone whose role may read the list. Written through the views API (`server/internal/child/views.go`).

@@ -1,13 +1,15 @@
 {
-  "version": 2,
+  "version": 3,
   "changelog": [
     "v1: initial",
-    "v2: no validator: entries keep the shape they were written with, later schema changes never apply to old entries"
+    "v2: no validator: entries keep the shape they were written with, later schema changes never apply to old entries",
+    "v3: sparse index data_record: the comments and documents of a record"
   ],
   "description": "Template for every <name>.history collection. Deliberately without jsonSchema: a history entry is a snapshot of its time. Entry format: docs/DATA_MODEL.md §3.1.",
   "indexes": [
     { "name": "docId_version_unique", "keys": { "docId": 1, "version": 1 }, "unique": true },
     { "name": "changedAt", "keys": { "changedAt": -1 } },
-    { "name": "changedBy_changedAt", "keys": { "changedBy": 1, "changedAt": -1 } }
+    { "name": "changedBy_changedAt", "keys": { "changedBy": 1, "changedAt": -1 } },
+    { "name": "data_record", "keys": { "data.record": 1 }, "sparse": true }
   ]
 }

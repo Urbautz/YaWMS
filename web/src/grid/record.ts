@@ -19,7 +19,12 @@
 // related, e.g. the devices of a device type). All tabs start closed:
 // nothing is loaded until the user opens one, and a click on the open tab
 // closes it again. An open tab stays open for the next record shown, and
-// shows its related records. The host fills the tab (RelatedTab.show).
+// shows its related records. The host fills the tab (RelatedTab.show). A tab
+// can have a count (RelatedTab.count), e.g. of the record's comments, which
+// is loaded shortly after the record is shown.
+//
+// The history can include events of things that belong to the record, e.g.
+// comments added and deleted (config events), in the order of time.
 //
 // Problems are shown in the panel (and reported, "problem"); success is not:
 // the host reports it in its message bar ("saved", "savedall", "message").
@@ -115,7 +120,7 @@ export const strings = {
   tooLongN: (n: number) => `At most ${n} characters.`,
   codeHint: "Uppercase letters, digits and _ . -",
   delete: "Delete",
-  deleteConfirm: (name: string) => `Delete ${name}? This cannot be undone; the history keeps its last state.`,
+  deleteConfirm: (name: string) => `Delete ${name}, with its comments and documents? This cannot be undone; they can still be seen in the history.`,
   inUse: (uses: string) => `Not deleted: still used by ${uses}.`,
   deactivate: "Deactivate instead",
   deleteConflict: "Someone else changed this record after you opened it. Reload it and check it before deleting.",
@@ -136,6 +141,7 @@ export const strings = {
   related: "Related records",
   relatedOpen: (title: string) => `Show ${title}`,
   relatedClose: (title: string) => `Hide ${title}`,
+  relatedCount: (title: string, n: number) => `${title}: ${n}`,
 } as const;
 
 export interface RecordConfig {
@@ -159,6 +165,22 @@ export interface RecordConfig {
   scratchpad?(row: Row, withRemark: boolean): void;
   /** Lists related to the record: a tab each under the fields, closed until the user opens it. */
   related?: RelatedTab[];
+  /** Events of things that belong to record id, for its history, e.g. comments added and deleted. */
+  events?(id: string): Promise<{ events: RecordEvent[]; more: boolean }>;
+}
+
+/** Something that belongs to the record was added or deleted. */
+export interface RecordEvent {
+  op: "create" | "delete";
+  /** RFC 3339. Deleted at the same time as the record: not shown, the record's own entry says it. */
+  at: string;
+  /** Who: user:<name> … */
+  by: string;
+  /** What happened, e.g. "Comment added". */
+  title: string;
+  text: string;
+  /** Where the text leads, if it is a link. */
+  href?: string;
 }
 
 /** A list of records related to the shown one (e.g. the devices of a device type). */
@@ -171,7 +193,16 @@ export interface RelatedTab {
    * is called before the tab is first opened.
    */
   show(container: HTMLElement, row: Row): void;
+  /** Material icon of the tab (default: a table). */
+  icon?: string;
+  /** How many entries the tab has for row, shown in the tab; undefined: not known. */
+  count?(row: Row): Promise<number | undefined>;
+  /** The user asked to load the shown record again: so does the open tab. */
+  refresh?(): void;
 }
+
+/** How long a record is shown before its counts are loaded: not while going quickly through many. */
+const countDelay = 250;
 
 /** A selected record, as the list knows it. */
 export interface SelectionRef {
@@ -199,7 +230,7 @@ export class YawmsRecord extends HTMLElement {
   private busy = false;
   private view: View = "fields";
   /** The history of the shown record, once loaded. */
-  private history: { id: string; result?: HistoryResult; failed?: boolean } | undefined;
+  private history: { id: string; result?: HistoryResult; events?: RecordEvent[]; failed?: boolean } | undefined;
   /** RFC 3339: the record is shown as it was then (read-only). */
   private asOf: string | undefined;
   /** The record was deleted (showDeleted): asOf is when, row its last state. */
@@ -219,6 +250,10 @@ export class YawmsRecord extends HTMLElement {
   private relatedOpen = -1;
   /** The record each related panel shows (its id), so it is filled again only for another one. */
   private relatedShown: string[] = [];
+  private relatedCounts: HTMLElement[] = [];
+  /** The record the counts are for, and the timer that loads them. */
+  private countsOf = "";
+  private countTimer = 0;
 
   configure(cfg: RecordConfig): void {
     this.cfg = cfg;
@@ -268,12 +303,14 @@ export class YawmsRecord extends HTMLElement {
   /** Shows row in view mode (the history, if that is what is shown). */
   show(row: Row): void {
     if (this.history?.id !== row.id || row.version !== this.row?.version) this.history = undefined;
+    const again = this.row?.id === row.id;
     this.row = row;
     if (!this.asOf) this.noteVersion(row);
     this.mode = "view";
     this.errors = {};
     this.say("", "");
     this.render();
+    if (again) this.loadCounts(row);
     if (this.view === "history") void this.loadHistory();
   }
 
@@ -580,7 +617,11 @@ export class YawmsRecord extends HTMLElement {
       tab.setAttribute("aria-controls", `rec-rel-${uid}-${i}`);
       const label = document.createElement("span");
       label.textContent = rel.title;
-      tab.append(icon("table_rows", "icon-sm"), label, icon("expand_more", "icon-sm rec-relcaret"));
+      const count = document.createElement("span");
+      count.className = "rec-relcount";
+      count.hidden = true;
+      this.relatedCounts.push(count);
+      tab.append(icon(rel.icon ?? "table_rows", "icon-sm"), label, count, icon("expand_more", "icon-sm rec-relcaret"));
       tab.addEventListener("click", () => this.toggleRelated(i));
       const panel = document.createElement("div");
       panel.className = "rec-relpanel";
@@ -625,10 +666,44 @@ export class YawmsRecord extends HTMLElement {
       if (caret) caret.textContent = open ? "expand_less" : "expand_more";
       this.relatedPanels[i]!.hidden = !open;
     });
+    if (visible && this.countsOf !== row.id) {
+      for (const el of this.relatedCounts) el.hidden = true;
+      this.loadCounts(row);
+    }
     const i = this.relatedOpen;
     if (!visible || i < 0 || this.relatedShown[i] === row.id) return;
     this.relatedShown[i] = row.id;
     related[i]?.show(this.relatedPanels[i]!, row);
+  }
+
+  /** Loads the counts of the related tabs for row, after countDelay. */
+  private loadCounts(row: Row, delay = countDelay): void {
+    const related = this.cfg.related ?? [];
+    if (!related.some((r) => r.count) || this.asOf !== undefined) return;
+    this.countsOf = row.id;
+    clearTimeout(this.countTimer);
+    this.countTimer = window.setTimeout(() => {
+      related.forEach((rel, i) => {
+        rel.count?.(row).then(
+          (n) => {
+            const el = this.relatedCounts[i]!;
+            if (this.countsOf !== row.id) return; // another record meanwhile
+            el.hidden = !n;
+            el.textContent = n ? String(n) : "";
+            el.title = n ? strings.relatedCount(rel.title, n) : "";
+          },
+          () => undefined, // the tab says so when it is opened
+        );
+      });
+    }, delay);
+  }
+
+  /** What belongs to the shown record (its comments …) changed: loads the counts and, if shown, the history again. */
+  refreshRelated(): void {
+    if (!this.row || this.mode === "create") return;
+    this.loadCounts(this.row, 0);
+    this.history = undefined;
+    if (this.mode === "view" && this.view === "history") void this.loadHistory();
   }
 
   private fieldEl(f: FieldDef): HTMLElement {
@@ -1014,7 +1089,8 @@ export class YawmsRecord extends HTMLElement {
     if (this.view === "history") this.renderHistory();
     let next: NonNullable<typeof this.history>;
     try {
-      next = { id, result: await this.cfg.source.history(id) };
+      const [result, extra] = await Promise.all([this.cfg.source.history(id), this.cfg.events?.(id)]);
+      next = { id, result: extra?.more ? { ...result, more: true } : result, events: extra?.events ?? [] };
     } catch {
       next = { id, failed: true };
     }
@@ -1046,7 +1122,17 @@ export class YawmsRecord extends HTMLElement {
     }
     const list = document.createElement("ol");
     list.className = "rec-history";
-    entries.forEach((e, i) => list.append(this.historyItem(e, entries[i + 1])));
+    // The record's changes and the events, newest first. What was deleted
+    // with the record is not listed one by one.
+    const deletedAt = entries[0]?.op === "delete" ? Date.parse(entries[0].changedAt) : NaN;
+    const events = (h.events ?? []).filter((ev) => !(ev.op === "delete" && Date.parse(ev.at) === deletedAt));
+    let next = 0;
+    entries.forEach((e, i) => {
+      const at = Date.parse(e.changedAt);
+      while (next < events.length && Date.parse(events[next]!.at) > at) list.append(eventItem(events[next++]!));
+      list.append(this.historyItem(e, entries[i + 1]));
+    });
+    for (const ev of events.slice(next)) list.append(eventItem(ev));
     this.body.replaceChildren(list);
     if (h.result.more) this.body.append(note(strings.historyMore));
   }
@@ -1110,6 +1196,7 @@ export class YawmsRecord extends HTMLElement {
     try {
       const row = await this.cfg.source.row(this.row.id, this.asOf);
       this.show(row);
+      this.cfg.related?.[this.relatedOpen]?.refresh?.();
       this.dispatchEvent(new CustomEvent("reloaded", { detail: { row } }));
     } catch (err) {
       this.say(err instanceof DataError && err.code === "notFound" ? strings.notFound : strings.loadFailed, "error");
@@ -1227,6 +1314,39 @@ function actorName(actor: string): string {
   if (actor.startsWith("user:")) return actor.slice(5);
   if (actor.startsWith("system:")) return strings.system;
   return actor;
+}
+
+/** An event of the history: something that belongs to the record was added or deleted. */
+function eventItem(ev: RecordEvent): HTMLElement {
+  const li = document.createElement("li");
+  li.className = `rec-hist rec-hist-${ev.op} rec-hist-event`;
+  const head = document.createElement("div");
+  head.className = "rec-hist-head";
+  const op = document.createElement("span");
+  op.className = "rec-hist-op";
+  op.textContent = ev.title;
+  const when = document.createElement("time");
+  when.dateTime = ev.at;
+  when.textContent = formatTime(ev.at);
+  const who = document.createElement("span");
+  who.className = "rec-hist-who";
+  who.textContent = actorName(ev.by);
+  who.title = ev.by;
+  head.append(op, when, who);
+  const body = document.createElement("p");
+  body.className = "rec-hist-text";
+  if (ev.href) {
+    const a = document.createElement("a");
+    a.href = ev.href;
+    a.target = "_blank";
+    a.rel = "noopener";
+    a.textContent = ev.text;
+    body.append(a);
+  } else {
+    body.textContent = ev.text;
+  }
+  li.append(head, body);
+  return li;
 }
 
 /** Adds "title: before → now" (or "title: now") to a change list. */

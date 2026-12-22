@@ -1,4 +1,8 @@
 {
+  "base.comment": {
+    "version": 1,
+    "validatorSha256": "3cfdc85da899cbabff0039e41dc96f4632a9b30a75989d4dea8ab0043acc8c31"
+  },
   "base.company": {
     "version": 2,
     "validatorSha256": "605cd60be7f48c8dc0e2d08f3a3919225f1d815410a65c3f426e223124145a3f"
@@ -14,6 +18,18 @@
   "base.devicetype": {
     "version": 3,
     "validatorSha256": "658a81821c6ae6d991c3bb322647edcc6d82a6c55a846eadab103e1b6fdb0855"
+  },
+  "base.document": {
+    "version": 1,
+    "validatorSha256": "06855407bab0f6606440612b0f265c82b6cf30e682cc89563195d7170313c6b1"
+  },
+  "base.file.chunks": {
+    "version": 1,
+    "validatorSha256": "1bfd51d52b727d00eb2b076918e6012bdb1f353cd8c9b66de37c99a931a7dd36"
+  },
+  "base.file.files": {
+    "version": 1,
+    "validatorSha256": "adb5f72ef1940005420878a5507b35d283be7f253ae196323df2f879758bafba"
   },
   "base.role": {
     "version": 3,

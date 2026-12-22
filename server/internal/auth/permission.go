@@ -13,6 +13,8 @@
 //	history     see the change history
 //	write       create, change and deactivate
 //	delete      remove for good (the history keeps the last state)
+//	comment     add comments and documents to records (deleting them, also
+//	            one's own, needs write)
 //	views       share saved views and filters of the list with all users,
 //	            and set the default ones for everyone (saving one's own
 //	            views and filters needs only read)
@@ -40,6 +42,7 @@ const (
 	Write   = "write"
 	Delete  = "delete"
 	Views   = "views"
+	Comment = "comment"
 )
 
 // PermissionPattern is the format of one permission. The schema of

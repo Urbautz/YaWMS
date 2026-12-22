@@ -42,6 +42,7 @@ type fakeBackend struct {
 	listDeletes []list.DeleteRequest // ListDelete calls
 	views       []store.SavedView    // saved views and filters (views_test.go)
 	history     []store.CommandEntry // command bar history
+	notes       []fakeNote           // comments and documents (notes_test.go)
 }
 
 func (f *fakeBackend) Session(_ context.Context, id string) (store.Session, error) {

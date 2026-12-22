@@ -3,8 +3,8 @@ package auth
 // The main menu: areas, each with its menu points. Every menu point is a
 // resource for permissions (permission.go): "base.user:write" etc.
 //
-// Menu points have the standard rights read, history, write, delete and
-// views, plus detailed rights where part of a right needs to be granted on
+// Menu points have the standard rights read, history, write, delete, views
+// and comment, plus detailed rights where part of a right needs to be granted on
 // its own.
 // Detailed rights are always below a standard right (write.password is part
 // of write), so granting write grants them too.
@@ -42,6 +42,7 @@ var StandardRights = []Right{
 	{Write, "Write"},
 	{Delete, "Delete"},
 	{Views, "Share views and filters"},
+	{Comment, "Add comments and documents"},
 }
 
 // Menu is the whole main menu. Areas without items are planned; their menu

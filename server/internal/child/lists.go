@@ -18,7 +18,7 @@ import (
 // A save needs write, a delete delete, the history of a row and every
 // request "as of" a past time (asOf) history.
 //
-//	GET  /api/list/{id}/meta                → list.Meta + {"canWrite", "canDelete", "canHistory", "canShareViews"};
+//	GET  /api/list/{id}/meta                → list.Meta + {"canWrite", "canDelete", "canHistory", "canShareViews", "canComment"};
 //	                                          "related": only the lists the role may read
 //	POST /api/list/{id}/query               list.Query → list.Result: {"rows", "total", "totals"} or {"groups", "total"}
 //	POST /api/list/{id}/values              list.ValuesQuery → {"values": [{"value", "count"}]}
@@ -48,6 +48,8 @@ type metaResponse struct {
 	// CanShareViews: may share saved views and filters and set the defaults
 	// for everyone (views.go).
 	CanShareViews bool `json:"canShareViews"`
+	// CanComment: may add comments and documents to records (notes.go).
+	CanComment bool `json:"canComment"`
 }
 
 func (h *handler) serveList(w http.ResponseWriter, r *http.Request, rest string) {
@@ -118,6 +120,7 @@ func (h *handler) serveList(w http.ResponseWriter, r *http.Request, rest string)
 			CanDelete:     perms.Allows(l.ID, auth.Delete),
 			CanHistory:    perms.Allows(l.ID, auth.History),
 			CanShareViews: perms.Allows(l.ID, auth.Views),
+			CanComment:    perms.Allows(l.ID, auth.Comment),
 		})
 
 	case "query":

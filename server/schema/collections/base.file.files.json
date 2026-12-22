@@ -1,0 +1,24 @@
+{
+  "name": "base.file.files",
+  "version": 1,
+  "changelog": [
+    "v1: initial: GridFS bucket base.file, the file entries"
+  ],
+  "history": false,
+  "jsonSchema": {
+    "bsonType": "object",
+    "description": "GridFS bucket base.file: one entry per stored file. Written once by the MongoDB driver, in its format; what the file belongs to is in base.document.",
+    "required": ["_id", "length", "chunkSize", "uploadDate", "filename"],
+    "additionalProperties": false,
+    "properties": {
+      "_id": { "bsonType": "objectId", "description": "Primary key (base.document file)" },
+      "length": { "bsonType": ["int", "long"], "description": "Size in bytes" },
+      "chunkSize": { "bsonType": ["int", "long"], "description": "Size of a chunk in bytes" },
+      "uploadDate": { "bsonType": "date", "description": "When the file was stored" },
+      "filename": { "bsonType": "string", "description": "File name" }
+    }
+  },
+  "indexes": [
+    { "name": "filename_1_uploadDate_1", "keys": { "filename": 1, "uploadDate": 1 } }
+  ]
+}

@@ -67,6 +67,11 @@ func TestSchemaFiles(t *testing.T) {
 				}
 			case d.Name == CollSchema:
 				// managed by Dad itself, not versioned
+			case d.Name == fileBucket+".files" || d.Name == fileBucket+".chunks":
+				// GridFS: written once by the driver, never changed (notes.go)
+				if d.History {
+					t.Errorf("GridFS collections must not be versioned")
+				}
 			case strings.HasPrefix(d.Name, "sys."):
 				// runtime state (heartbeats, leases): changes every few seconds, not master data
 				if d.History {
