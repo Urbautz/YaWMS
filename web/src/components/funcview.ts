@@ -1,7 +1,7 @@
 // A tab with a function of the main menu (<template id="tab-function"> in
 // home.html). A menu point with an object list on the server shows it
-// (listview.ts); the others are not built yet, and the tab says so. When
-// the role changes and the new role may not read it, the tab says so too.
+// (listview.ts), "Collections" with a panel of its own (collections.ts); the
+// others are not built yet, and the tab says so. When the role changes and the new role may not read it, the tab says so too.
 //
 // A list opened anew (from the menu, or by the command bar with -v and -f)
 // starts with the saved view and filter named, else with the user's own
@@ -10,7 +10,8 @@
 import { findItem, type Menu } from "../core/menu.ts";
 import { query } from "../core/dom.ts";
 import type { ListState } from "../core/viewstate.ts";
-import { loadListMeta, type OpenRecord, renderList, reportListError } from "./listview.ts";
+import { type ListHost, loadListMeta, type OpenRecord, renderList, reportListError } from "./listview.ts";
+import { collectionsItem, loadCollections, renderCollections } from "./collections.ts";
 import { loadMenu } from "./menuload.ts";
 import type { View } from "./newtab.ts";
 import { text } from "./newtab.ts";
@@ -43,6 +44,24 @@ export interface FunctionHost {
   openRecord(record: OpenRecord): void;
   /** Opens a related list of a record in a sub-tab of this tab (related.ts). */
   openRelated(rel: OpenRelated): void;
+  /** Opens a part of what the view shows in a sub-tab of this tab, e.g. a property of a collection. */
+  openPart(part: OpenPart): void;
+  /** The part sub-tabs of this tab: whether one has unsaved changes; closes them all, without asking. */
+  parts: Parts;
+}
+
+/** A part to open in a sub-tab: the sub-tab with its key is shown if it is open already. */
+export interface OpenPart {
+  key: string;
+  title: string;
+  icon: string;
+  /** What the part's view starts with (collections.ts PartState). */
+  state: unknown;
+}
+
+export interface Parts {
+  dirty(): boolean;
+  close(): void;
 }
 
 /** Fills panel with the function itemId from template. */
@@ -96,8 +115,8 @@ export function renderFunction(panel: HTMLElement, template: HTMLTemplateElement
     noHead();
     host.setTitle(item.title, item.icon);
     const n = loads;
-    loadListMeta(item.id).then(
-      (meta) => {
+    Promise.all([loadListMeta(item.id), item.id === collectionsItem ? loadCollections() : undefined]).then(
+      ([meta, collections]) => {
         if (n !== loads) return;
         const isList = meta !== undefined;
         panel.classList.toggle("fn-list", isList);
@@ -107,7 +126,7 @@ export function renderFunction(panel: HTMLElement, template: HTMLTemplateElement
           return;
         }
         const render = (state: ListState | undefined): void => {
-          list = renderList(content, meta, {
+          const listHost: ListHost = {
             state,
             saveState: (st) => {
               host.state = st;
@@ -115,7 +134,10 @@ export function renderFunction(panel: HTMLElement, template: HTMLTemplateElement
             },
             openRecord: (r) => host.openRecord(r),
             openRelated: (rel) => host.openRelated(rel),
-          });
+          };
+          list = collections
+            ? renderCollections(content, meta, collections, { ...listHost, openPart: (p) => host.openPart(p), parts: host.parts })
+            : renderList(content, meta, listHost);
         };
         const st = host.state as ListState | undefined;
         if (st !== undefined && st.request === undefined) return render(st);

@@ -57,6 +57,8 @@ export interface ColumnDialogOptions {
   defaults: ColumnLayout;
   /** Gets the focus back when the dialog closes. */
   returnFocus?: HTMLElement;
+  /** The columns have no totals to choose. */
+  noTotals?: boolean;
   apply(layout: ColumnLayout): void;
 }
 
@@ -219,7 +221,7 @@ export function openColumnDialog(opts: ColumnDialogOptions): void {
       c.agg = agg.value as AggFn;
     });
 
-    li.append(handle, check, pin, agg);
+    li.append(handle, check, pin, ...(opts.noTotals ? [] : [agg]));
     return li;
   };
 

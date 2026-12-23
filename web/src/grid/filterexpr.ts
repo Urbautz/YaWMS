@@ -36,6 +36,7 @@ export const strings = {
   badNumber: (t: string) => `“${t}” is not a number.`,
   badInteger: (t: string) => `“${t}” is not a whole number.`,
   badBool: (t: string) => `“${t}” is not true or false.`,
+  badChoice: (t: string, field: string) => `“${t}” is not a value of ${field}.`,
   badDate: (t: string) => `“${t}” is not a date (YYYY-MM-DD).`,
   unclosedString: "A text in quotes is not closed.",
   unclosedBracket: "A [field] is not closed.",
@@ -276,6 +277,14 @@ export function parse(src: string, fields: readonly FieldDef[]): FilterGroup {
         if (w === "false" || w === "no") return false;
         return fail(strings.badBool(s), t);
       }
+      case "choice": {
+        const w = s.toLowerCase();
+        const o = f.options?.find((x) => x.value.toLowerCase() === w) ?? f.options?.find((x) => x.title.toLowerCase() === w);
+        return o ? o.value : fail(strings.badChoice(s, f.title), t);
+      }
+      case "date":
+        if (/^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s))) return s;
+        return fail(strings.badDate(s), t);
       case "datetime":
         if (/^\d{4}-\d{2}-\d{2}$/.test(s) || !Number.isNaN(Date.parse(s))) return s;
         return fail(strings.badDate(s), t);
@@ -454,6 +463,7 @@ function printValue(f: FieldDef | undefined, v: Scalar, pattern: boolean): strin
       return /^-?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/.test(String(v)) ? String(v) : quote(String(v));
     case "bool":
       return v ? "true" : "false";
+    case "date":
     case "datetime":
       return typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : quote(String(v));
     default:

@@ -51,7 +51,7 @@ func testEngine(t *testing.T) (context.Context, *Engine, *store.Store) {
 	if _, err := store.Bootstrap(ctx, s, store.BootstrapOptions{AdminPassword: "wms"}); err != nil {
 		t.Fatal(err)
 	}
-	return ctx, NewEngine(s), s
+	return ctx, NewEngine(s, NewCatalog(defs, nil)), s
 }
 
 func codes(rows []Row) []string {
@@ -235,7 +235,7 @@ func TestEngineSave(t *testing.T) {
 	}
 
 	// A device must name an existing device type (RefersTo).
-	devices, _ := Get("base.device")
+	devices, _ := testCatalog(t).Get("base.device")
 	if _, err := en.Save(ctx, devices, SaveRequest{Values: vals(`{"code":"FL-9","name":"Forklift 9","deviceType":"NOPE"}`)}, "user:test"); !errors.As(err, &ve) || ve.Fields["deviceType"] != ReasonNoReference {
 		t.Errorf("device of an unknown type: %v", err)
 	}

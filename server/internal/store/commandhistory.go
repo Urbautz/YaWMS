@@ -38,7 +38,7 @@ const maxCommandFn = 64
 
 // commandFnPattern is the schema's pattern of fn: a menu point id (a test
 // checks it).
-var commandFnPattern = regexp.MustCompile(`^[a-z][a-z0-9]*(\.[a-z][a-z0-9_-]*)+$`)
+var commandFnPattern = regexp.MustCompile(`^[a-z][a-z0-9]*(\.[a-zA-Z][a-zA-Z0-9_-]*)+$`)
 
 // ErrInvalidCommand: the function is not a menu point id, the view or filter
 // not a saved name, or the search text too long or with control characters.

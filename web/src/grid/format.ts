@@ -2,10 +2,11 @@
 // values, by the user's preferences (prefs.ts): separators, date and time
 // format, time zone, and weights and lengths in the preferred units.
 
-import type { FieldDef, Scalar } from "./types.ts";
+import type { Choice, FieldDef, Scalar } from "./types.ts";
 import {
   decimalInput,
   displayUnit,
+  formatCurrency,
   formatDate,
   formatDateTime,
   formatDecimal,
@@ -13,6 +14,7 @@ import {
   fromZonedInput,
   measureInput,
   parseMeasure,
+  roundDecimal,
   todayISO,
   toZonedInput,
 } from "./prefs.ts";
@@ -60,10 +62,20 @@ export function fieldUnit(f: FieldDef): string {
   return displayUnit(f.unit);
 }
 
-/** A field's title with its (preferred) unit: "Max. load (lb)". */
+/** A field's title with its (preferred) unit or its currency: "Max. load (lb)", "Price (EUR)". */
 export function fieldTitle(f: FieldDef): string {
-  const u = fieldUnit(f);
+  const u = f.currency ?? fieldUnit(f);
   return u ? `${f.title} (${u})` : f.title;
+}
+
+/** The option of a choice field with this value. */
+export function choiceOf(f: FieldDef, v: unknown): Choice | undefined {
+  return f.options?.find((o) => o.value === v);
+}
+
+/** A web address that can be shown as a link: http and https only. */
+export function linkHref(f: FieldDef, v: unknown): string | undefined {
+  return f.link && typeof v === "string" && /^https?:\/\/\S+$/i.test(v) ? v : undefined;
 }
 
 /** A value of field f as text, for cells, tooltips and the clipboard. */
@@ -74,7 +86,11 @@ export function formatValue(f: FieldDef, v: unknown): string {
       return v ? strings.yes : strings.no;
     case "number":
     case "int":
-      return formatNumber(v, f.unit);
+      return f.currency ? formatCurrency(v, f.currency) : formatNumber(v, f.unit);
+    case "choice":
+      return choiceOf(f, v)?.title ?? String(v);
+    case "date":
+      return formatDay(String(v));
     case "datetime": {
       if (typeof v !== "string") return String(v);
       if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return formatDay(v);
@@ -109,7 +125,9 @@ export function numberInput(f: FieldDef, v: unknown): string {
  * decimals); undefined if it is no number.
  */
 export function parseNumberInput(f: FieldDef, text: string): number | string | undefined {
-  const s = parseMeasure(text, f.unit);
+  let s = parseMeasure(text, f.unit);
+  // Converted from another unit: within the decimals the field allows.
+  if (s !== undefined && f.decimals !== undefined && fieldUnit(f) !== (f.unit ?? "")) s = roundDecimal(s, f.decimals);
   if (s === undefined) return undefined;
   const n = Number(s);
   return Number.isFinite(n) && String(n) === s ? n : s;

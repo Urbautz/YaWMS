@@ -86,7 +86,7 @@ export function newCondition(f: FieldDef): FilterCondition {
 
 /** c with operator op, keeping what values still fit. */
 export function withOp(c: FilterCondition, op: Op, f: FieldDef): FilterCondition {
-  const first = c.value ?? c.values?.[0] ?? (f.type === "bool" ? true : null);
+  const first = c.value ?? c.values?.[0] ?? (f.type === "bool" ? true : f.type === "choice" ? (f.options?.[0]?.value ?? null) : null);
   switch (arity(op)) {
     case "none":
       return { field: c.field, op };
@@ -245,7 +245,7 @@ export function describe(n: FilterNode, fields: Map<string, FieldDef>, nested = 
   }
   const f = fields.get(n.field);
   const title = f?.title ?? n.field;
-  const op = f?.type === "datetime" ? (dateOpNames[n.op] ?? opLabels[n.op]) : opLabels[n.op];
+  const op = f?.type === "datetime" || f?.type === "date" ? (dateOpNames[n.op] ?? opLabels[n.op]) : opLabels[n.op];
   switch (arity(n.op)) {
     case "none":
       return `${title} ${op}`;

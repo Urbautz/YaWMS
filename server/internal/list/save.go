@@ -2,9 +2,13 @@ package list
 
 import (
 	"encoding/json"
+	"fmt"
+	"math/big"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -51,6 +55,17 @@ const (
 	ReasonDuplicate   = "duplicate"
 	// ReasonNoReference: a RefersTo field names no existing document.
 	ReasonNoReference = "noReference"
+	// ReasonTransition: a status field may not change to this value from the
+	// one the document has; ReasonInitial: a new document may not start
+	// with it.
+	ReasonTransition = "transition"
+	ReasonInitial    = "initial"
+	// ReasonFiltered: the document exists, but the field's filter excludes it.
+	ReasonFiltered = "filtered"
+	ReasonDecimals = "decimals"
+	ReasonTooSmall = "tooSmall"
+	ReasonTooLarge = "tooLarge"
+	ReasonLink     = "link"
 	// ReasonRejected: the database refused the document (its validator),
 	// although the list's own checks passed.
 	ReasonRejected = "rejected"
@@ -102,6 +117,8 @@ func (l *List) Validate(values map[string]json.RawMessage, create bool) (Changes
 			errs[f.Name] = reason
 		case empty && f.Required:
 			errs[f.Name] = ReasonRequired
+		case create && f.IsStatus() && !slices.Contains(f.Initial, v.(string)):
+			errs[f.Name] = ReasonInitial
 		case empty && !create:
 			ch.Unset = append(ch.Unset, f.Name)
 		case empty:
@@ -116,27 +133,14 @@ func (l *List) Validate(values map[string]json.RawMessage, create bool) (Changes
 	return ch, nil
 }
 
-var patterns = map[string]*regexp.Regexp{}
+var patterns sync.Map // string → *regexp.Regexp
 
 func compiledPattern(p string) *regexp.Regexp {
-	re, ok := patterns[p]
-	if !ok {
-		re = regexp.MustCompile(p)
-		patterns[p] = re
+	if re, ok := patterns.Load(p); ok {
+		return re.(*regexp.Regexp)
 	}
-	return re
-}
-
-func init() {
-	// Compile every pattern once at start: a broken one fails at once, and
-	// the map is only read afterwards (no locking needed).
-	for _, l := range lists {
-		for _, f := range l.Fields {
-			if f.Pattern != "" {
-				compiledPattern(f.Pattern)
-			}
-		}
-	}
+	re, _ := patterns.LoadOrStore(p, regexp.MustCompile(p))
+	return re.(*regexp.Regexp)
 }
 
 // parseInput decodes and checks one value of a save. empty reports "no
@@ -165,6 +169,8 @@ func (f *Field) parseInput(raw json.RawMessage) (v any, empty bool, reason strin
 			return nil, false, ReasonTooLongText
 		case f.Pattern != "" && !compiledPattern(f.Pattern).MatchString(s):
 			return nil, false, ReasonPattern
+		case f.Link && !linkRE.MatchString(s):
+			return nil, false, ReasonLink
 		}
 		return s, false, ""
 
@@ -179,6 +185,9 @@ func (f *Field) parseInput(raw json.RawMessage) (v any, empty bool, reason strin
 		if f.Positive && !positive(v) {
 			return nil, false, ReasonNotPositive
 		}
+		if reason := f.checkNumber(v); reason != "" {
+			return nil, false, reason
+		}
 		return v, false, ""
 
 	case TypeBool:
@@ -187,6 +196,37 @@ func (f *Field) parseInput(raw json.RawMessage) (v any, empty bool, reason strin
 			return nil, false, ReasonInvalid
 		}
 		return b, false, ""
+
+	case TypeChoice:
+		var s string
+		if err := json.Unmarshal(raw, &s); err != nil {
+			return nil, false, ReasonInvalid
+		}
+		if s == "" {
+			return nil, true, ""
+		}
+		if o, ok := f.option(s); !ok || o.Inactive {
+			return nil, false, ReasonInvalid
+		}
+		return s, false, ""
+
+	case TypeDate:
+		var s string
+		if err := json.Unmarshal(raw, &s); err != nil {
+			return nil, false, ReasonInvalid
+		}
+		if s = strings.TrimSpace(s); s == "" {
+			return nil, true, ""
+		}
+		switch {
+		case !validDay(s):
+			return nil, false, ReasonInvalid
+		case f.Min != "" && s < f.Min:
+			return nil, false, ReasonTooSmall
+		case f.Max != "" && s > f.Max:
+			return nil, false, ReasonTooLarge
+		}
+		return s, false, ""
 
 	case TypeDateTime:
 		var s string
@@ -203,6 +243,40 @@ func (f *Field) parseInput(raw json.RawMessage) (v any, empty bool, reason strin
 		return t.UTC().Truncate(time.Millisecond), false, ""
 	}
 	return nil, false, ReasonInvalid
+}
+
+// linkRE is what a link field takes: a web address, never another scheme
+// (javascript: …), because the client shows it as a link.
+var linkRE = regexp.MustCompile(`^(?i:https?)://[^\s]+$`)
+
+// checkNumber checks a number against the field's limits.
+func (f *Field) checkNumber(v any) string {
+	if f.Min == "" && f.Max == "" && f.Decimals == nil {
+		return ""
+	}
+	r, ok := parseRat(fmt.Sprint(EncodeValue(v)))
+	if !ok {
+		return ReasonInvalid
+	}
+	if f.Decimals != nil {
+		scale := new(big.Rat).SetInt(new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(*f.Decimals)), nil))
+		if !new(big.Rat).Mul(r, scale).IsInt() {
+			return ReasonDecimals
+		}
+	}
+	if lo, ok := parseRat(f.Min); ok && r.Cmp(lo) < 0 {
+		return ReasonTooSmall
+	}
+	if hi, ok := parseRat(f.Max); ok && r.Cmp(hi) > 0 {
+		return ReasonTooLarge
+	}
+	return ""
+}
+
+// validDay reports whether s is a calendar day "YYYY-MM-DD".
+func validDay(s string) bool {
+	_, err := time.Parse(time.DateOnly, s)
+	return err == nil
 }
 
 func positive(v any) bool {

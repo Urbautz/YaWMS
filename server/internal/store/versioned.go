@@ -34,7 +34,9 @@ func HistoryOf(coll string) string { return coll + historySuffix }
 var (
 	ErrNotFound        = errors.New("document not found")
 	ErrVersionConflict = errors.New("document was changed by someone else in the meantime (version conflict)")
-	ErrNotVersioned    = errors.New("collection is not versioned")
+	// ErrInvalidRight: no such right on a collection (SetCollectionRights).
+	ErrInvalidRight = errors.New("invalid right")
+	ErrNotVersioned = errors.New("collection is not versioned")
 )
 
 // managedFields are set by the store and must not be written by callers.
@@ -62,6 +64,9 @@ func (s *Store) InsertVersioned(ctx context.Context, coll string, doc bson.D, ac
 			fields = append(fields, f)
 		}
 	}
+	if err := d.checkStatus(nil, fields, nil, actor); err != nil {
+		return nil, err
+	}
 	now := nowMillis()
 	full := append(append(bson.D{e("_id", id)}, fields...),
 		e("createdAt", now), e("updatedAt", now), e("version", int64(1)))
@@ -84,7 +89,8 @@ func (s *Store) InsertVersioned(ctx context.Context, coll string, doc bson.D, ac
 // version.
 //
 // Errors: ErrVersionConflict if someone else changed the document since the
-// caller read it (reload and retry), ErrNotFound if it does not exist.
+// caller read it (reload and retry), ErrNotFound if it does not exist, a
+// *StatusError if a status field may not change that way.
 func (s *Store) UpdateVersioned(ctx context.Context, coll string, id any, expectedVersion int64, set bson.D, actor string) (int64, error) {
 	return s.UpdateVersionedUnset(ctx, coll, id, expectedVersion, set, nil, actor)
 }
@@ -96,6 +102,21 @@ func (s *Store) UpdateVersionedUnset(ctx context.Context, coll string, id any, e
 	if err != nil {
 		return 0, err
 	}
+	var newVersion int64
+	now := nowMillis()
+	err = s.inTransaction(ctx, func(ctx context.Context) error {
+		newVersion, err = s.updateOne(ctx, d, id, expectedVersion, set, unset, now, actor)
+		return err
+	})
+	if err != nil {
+		return 0, fmt.Errorf("update %s %v: %w", coll, id, err)
+	}
+	return newVersion, nil
+}
+
+// updateOne is the body of UpdateVersionedUnset, inside a transaction.
+func (s *Store) updateOne(ctx context.Context, d Collection, id any, expectedVersion int64, set bson.D, unset []string, now time.Time, actor string) (int64, error) {
+	coll := d.Name
 	if len(set) == 0 && len(unset) == 0 {
 		return 0, fmt.Errorf("%s: nothing to update", coll)
 	}
@@ -109,7 +130,6 @@ func (s *Store) UpdateVersionedUnset(ctx context.Context, coll string, id any, e
 			return 0, fmt.Errorf("%s: field %q cannot be updated", coll, f.Key)
 		}
 	}
-	now := nowMillis()
 	update := bson.D{
 		e("$set", append(append(bson.D{}, set...), e("updatedAt", now))),
 		e("$inc", bson.D{e("version", 1)}),
@@ -118,28 +138,34 @@ func (s *Store) UpdateVersionedUnset(ctx context.Context, coll string, id any, e
 		update = append(update, e("$unset", unsetDoc))
 	}
 
-	var newVersion int64
-	err = s.inTransaction(ctx, func(ctx context.Context) error {
-		c := s.db.Collection(coll)
-		var after bson.D
-		err := c.FindOneAndUpdate(ctx,
-			bson.D{e("_id", id), e("version", expectedVersion)},
-			update,
-			options.FindOneAndUpdate().SetReturnDocument(options.After),
-		).Decode(&after)
+	c := s.db.Collection(coll)
+	match := bson.D{e("_id", id), e("version", expectedVersion)}
+	if d.touchesStatus(set, unset) {
+		// The version in match makes sure that this is the state the change
+		// applies to.
+		var before bson.D
+		err := c.FindOne(ctx, match).Decode(&before)
 		if errors.Is(err, mongo.ErrNoDocuments) {
-			return notFoundOrConflict(ctx, c, id)
+			return 0, notFoundOrConflict(ctx, c, id)
 		}
 		if err != nil {
-			return err
+			return 0, err
 		}
-		newVersion = versionOf(after)
-		return s.insertHistory(ctx, d, id, newVersion, "update", now, actor, after, append(topLevelKeys(set), unset...))
-	})
-	if err != nil {
-		return 0, fmt.Errorf("update %s %v: %w", coll, id, err)
+		if err := d.checkStatus(before, set, unset, actor); err != nil {
+			return 0, err
+		}
 	}
-	return newVersion, nil
+	var after bson.D
+	err := c.FindOneAndUpdate(ctx, match, update,
+		options.FindOneAndUpdate().SetReturnDocument(options.After)).Decode(&after)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return 0, notFoundOrConflict(ctx, c, id)
+	}
+	if err != nil {
+		return 0, err
+	}
+	newVersion := versionOf(after)
+	return newVersion, s.insertHistory(ctx, d, id, newVersion, "update", now, actor, after, append(topLevelKeys(set), unset...))
 }
 
 // DeleteVersioned removes the document if its version is still
@@ -176,7 +202,7 @@ func (s *Store) deleteOne(ctx context.Context, d Collection, id any, expectedVer
 
 func (s *Store) versioned(coll, actor string) (Collection, error) {
 	d, ok := s.defs[coll]
-	if !ok || !d.History {
+	if !ok || (!d.History && !d.Versioned) {
 		return d, fmt.Errorf("%w: %s", ErrNotVersioned, coll)
 	}
 	if actor == "" {
@@ -211,6 +237,9 @@ func notFoundOrConflict(ctx context.Context, c *mongo.Collection, id any) error 
 }
 
 func (s *Store) insertHistory(ctx context.Context, d Collection, id any, version int64, op string, at time.Time, actor string, state bson.D, changed []string) error {
+	if !d.History {
+		return nil
+	}
 	entry := historyEntry(id, version, op, at, actor, state, d.HistoryExclude, changed)
 	if _, err := s.db.Collection(d.Name+historySuffix).InsertOne(ctx, entry); err != nil {
 		return fmt.Errorf("write history: %w", err)

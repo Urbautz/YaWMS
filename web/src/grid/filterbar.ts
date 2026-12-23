@@ -668,6 +668,12 @@ export class YawmsFilterBar extends HTMLElement {
     }
   }
 
+  /** Applies an open editor; false if it has a mistake (the editor then shows it). */
+  applyOpen(): boolean {
+    if (!this.editor.hidden) this.apply();
+    return this.editor.hidden === true;
+  }
+
   private apply(): void {
     let tree: FilterGroup;
     if (this.mode === "text") {
@@ -869,12 +875,12 @@ export class YawmsFilterBar extends HTMLElement {
       const nf = this.byName.get(fieldSel.value)!;
       // Keep the operator where the new field allows it.
       const op: Op = nf.ops.includes(c.op) ? c.op : (nf.ops[0] ?? "eq");
-      const keepValues = nf.type === f.type;
+      const keepValues = nf.type === f.type && f.type !== "choice";
       const base: FilterCondition = keepValues ? { ...c, field: nf.name } : { field: nf.name, op };
       this.change(path, withOp(base, op, nf), `${k}:field`);
     });
 
-    const opNamesFor = (op: Op) => (f.type === "datetime" ? (dateOpNames[op] ?? opNames[op]) : opNames[op]);
+    const opNamesFor = (op: Op) => (isDay(f) ? (dateOpNames[op] ?? opNames[op]) : opNames[op]);
     const opSel = select(
       f.ops.map((op) => [op, opNamesFor(op)]),
       c.op,
@@ -906,7 +912,7 @@ export class YawmsFilterBar extends HTMLElement {
       case "one": {
         const el = this.scalarInput(f, c.value ?? null, (v) => set({ ...c, value: v }), `${k}:v0`, c.op);
         box.append(el);
-        if (f.type === "datetime") box.append(this.presetButton(path, f));
+        if (isDay(f)) box.append(this.presetButton(path, f));
         return;
       }
       case "two": {
@@ -917,7 +923,7 @@ export class YawmsFilterBar extends HTMLElement {
         and.textContent = "–";
         const b = this.scalarInput(f, vals[1] ?? null, (v) => set({ ...c, values: [(c.values ?? [])[0] ?? null, v] }), `${k}:v1`, c.op, strings.to);
         box.append(a, and, b);
-        if (f.type === "datetime") box.append(this.presetButton(path, f));
+        if (isDay(f)) box.append(this.presetButton(path, f));
         return;
       }
       case "list":
@@ -941,11 +947,18 @@ export class YawmsFilterBar extends HTMLElement {
       s.addEventListener("change", () => onChange(s.value === "true"));
       return s;
     }
+    if (f.type === "choice") {
+      const options = f.options ?? [];
+      const s = select(options.map((o) => [o.value, o.title]), typeof v === "string" ? v : "", label);
+      s.dataset.focus = focus;
+      s.addEventListener("change", () => onChange(s.value));
+      return s;
+    }
     const input = document.createElement("input");
     input.dataset.focus = focus;
     input.setAttribute("aria-label", label);
     input.className = "fb-input";
-    if (f.type === "datetime") {
+    if (isDay(f)) {
       input.type = "date";
       input.value = typeof v === "string" ? v.slice(0, 10) : "";
       input.addEventListener("input", () => onChange(input.value || null));
@@ -959,7 +972,7 @@ export class YawmsFilterBar extends HTMLElement {
     input.value = v === null ? "" : numeric ? numberInput(f, v) : String(v);
     if (numeric) {
       input.inputMode = "decimal";
-      const u = fieldUnit(f);
+      const u = f.currency ?? fieldUnit(f);
       if (u) input.setAttribute("aria-label", `${label} (${u})`);
     }
     const upper = f.type === "code" && op !== "like" && op !== "notLike";
@@ -1127,7 +1140,12 @@ export class YawmsFilterBar extends HTMLElement {
         .values(f.name, filter.items.length > 0 ? filter : undefined, "", prefix, signal, this.draftAsOf() || this.asOf)
         .then((vals) => {
           if (signal.aborted) return;
-          suggestions = local ? vals.filter((s) => numberInput(f, s.value).startsWith(local)) : vals;
+          if (f.type === "choice") {
+            // Every value can be chosen, also those no record has now.
+            const words = typed.toLowerCase();
+            const all = (f.options ?? []).map((o) => vals.find((s) => s.value === o.value) ?? { value: o.value, count: 0 });
+            suggestions = [...all, ...vals.filter((s) => s.value === null)].filter((s) => formatKey(f, s.value).toLowerCase().includes(words));
+          } else suggestions = local ? vals.filter((s) => numberInput(f, s.value).startsWith(local)) : vals;
           highlighted = -1;
           if (document.activeElement === input) open();
         })
@@ -1224,10 +1242,17 @@ export class YawmsFilterBar extends HTMLElement {
         return parseNumberInput(f, t) ?? t;
       case "code":
         return t.toUpperCase();
+      case "choice":
+        return f.options?.find((o) => o.title.toLowerCase() === t.toLowerCase())?.value ?? t;
       default:
         return t;
     }
   }
+}
+
+/** Whether conditions on f take days. */
+function isDay(f: FieldDef): boolean {
+  return f.type === "datetime" || f.type === "date";
 }
 
 function key(path: readonly number[]): string {

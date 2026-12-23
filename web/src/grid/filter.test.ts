@@ -183,3 +183,21 @@ test("highlight: every piece by its role, also in broken text", () => {
   assert.deepEqual(kinds("nope = 2026-01-31 ~"), ["unknownField:nope", "op:=", "date:2026-01-31", "value:~"]);
   assert.deepEqual(kinds("[Weight"), ["unknownField:[Weight"]);
 });
+
+test("choices, days and amounts", () => {
+  const ops: Op[] = ["eq", "ne", "in", "notIn", "gt", "lt", "between", "empty", "notEmpty"];
+  const own: FieldDef[] = [
+    { name: "state", title: "State", type: "choice", ops, groupable: true, options: [{ value: "in_use", title: "In use" }, { value: "new", title: "New" }] },
+    { name: "expiry", title: "Expiry", type: "date", ops, groupable: true },
+    { name: "price", title: "Price", type: "number", currency: "EUR", ops: num, groupable: true },
+  ];
+  const map = fieldMap(own);
+  const state: FilterGroup = { op: "and", items: [{ field: "state", op: "eq", value: "in_use" }] };
+  assert.equal(describe(state, map), "State = In use"); // the title, not the key
+  const day: FilterGroup = { op: "and", items: [{ field: "expiry", op: "between", values: ["2026-12-01", "2026-12-31"] }] };
+  assert.match(describe(day, map), /01\.12\.2026 – 31\.12\.2026/);
+  const all: FilterGroup = { op: "and", items: [...state.items, ...day.items, { field: "price", op: "gt", value: 12.5 }] };
+  assert.deepEqual(parse(print(all, own), own), all);
+  // A saved filter with a field that is gone: still described, so it can be removed.
+  assert.equal(describe({ field: "gone", op: "eq", value: "x" }, map), "gone = x");
+});

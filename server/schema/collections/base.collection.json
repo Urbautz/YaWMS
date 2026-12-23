@@ -1,0 +1,80 @@
+{
+  "name": "base.collection",
+  "version": 3,
+  "changelog": [
+    "v1: initial",
+    "v2: the name of an individual collection is a property (name), required in those from before",
+    "v3: optional index and unique of a property"
+  ],
+  "history": true,
+  "jsonSchema": {
+    "bsonType": "object",
+    "description": "What admins add: a collection of their own (ind.<name>), or properties and status values of a collection of YaWMS. One document per collection. Written by the store only (custom.go), which also applies it to the database",
+    "required": ["_id", "collection", "title", "description", "icon", "active", "history", "properties", "statuses", "createdAt", "updatedAt", "version"],
+    "additionalProperties": false,
+    "properties": {
+      "_id": { "bsonType": "objectId", "description": "Primary key" },
+      "collection": { "bsonType": "string", "description": "The collection, e.g. ind.pallet or base.device; new individual ones in lower case", "pattern": "^(ind\\.[a-zA-Z][a-zA-Z0-9_-]{0,39}|base\\.[a-z][a-z0-9]*)$" },
+      "title": { "bsonType": "string", "description": "Display name, also in the menu; empty for a collection of YaWMS", "maxLength": 60 },
+      "description": { "bsonType": "string", "description": "What the collection is for", "maxLength": 500 },
+      "icon": { "bsonType": "string", "description": "Material icon in the menu; empty for a collection of YaWMS", "pattern": "^[a-z0-9_]{0,50}$" },
+      "active": { "bsonType": "bool", "description": "false: the collection is disabled; it keeps its records, but nobody can reach them" },
+      "history": { "bsonType": "bool", "description": "Whether changes of its records are kept" },
+      "properties": {
+        "bsonType": "array",
+        "description": "Own properties, in display order. In a collection of YaWMS they are stored as ind_<name>",
+        "maxItems": 50,
+        "items": {
+          "bsonType": "object",
+          "required": ["name", "title", "type", "active", "required", "hidden"],
+          "additionalProperties": false,
+          "properties": {
+            "name": { "bsonType": "string", "description": "Name of the field; never changes", "pattern": "^[a-z][a-zA-Z0-9]{0,39}$" },
+            "title": { "bsonType": "string", "description": "Display name", "minLength": 1, "maxLength": 60 },
+            "description": { "bsonType": "string", "description": "Help text in the form", "maxLength": 500 },
+            "type": { "enum": ["text", "longtext", "int", "number", "currency", "date", "datetime", "bool", "choice", "status", "reference", "link"], "description": "Data type; never changes" },
+            "active": { "bsonType": "bool", "description": "false: lists and forms do not show it; its values are kept" },
+            "required": { "bsonType": "bool", "description": "Checked when a record is saved; records from before stay as they are" },
+            "hidden": { "bsonType": "bool", "description": "Not a column until the user adds it" },
+            "index": { "bsonType": "bool", "description": "The values get an index; a reference always has one" },
+            "unique": { "bsonType": "bool", "description": "No two records have the same value (records without one do not count); needs the index" },
+            "minLength": { "bsonType": ["int", "long"], "description": "Texts: characters at least", "minimum": 0 },
+            "maxLength": { "bsonType": ["int", "long"], "description": "Texts: characters at most", "minimum": 1, "maximum": 10000 },
+            "min": { "bsonType": "string", "description": "Smallest number (decimal text) or first day (YYYY-MM-DD)", "maxLength": 40 },
+            "max": { "bsonType": "string", "description": "Greatest number or last day", "maxLength": 40 },
+            "decimals": { "bsonType": ["int", "long"], "description": "Numbers: decimals at most", "minimum": 0, "maximum": 10 },
+            "unit": { "bsonType": "string", "description": "Numbers: unit, e.g. kg", "maxLength": 20 },
+            "currency": { "bsonType": "string", "description": "Amounts: ISO 4217 code, e.g. EUR", "pattern": "^[A-Z]{3}$" },
+            "default": { "bsonType": "string", "description": "Value of a new record: true (yes/no) or a value of the choice", "maxLength": 40 },
+            "options": { "bsonType": "array", "description": "Choice and status: the values, in display order", "maxItems": 200, "items": { "yawmsType": "statusValue" } },
+            "initial": { "bsonType": "array", "description": "Status: the values a new record may have; the first one is the default", "maxItems": 200, "items": { "bsonType": "string", "description": "Value", "maxLength": 40 } },
+            "transitions": { "bsonType": "array", "description": "Status: which value may change to which", "maxItems": 200, "items": { "yawmsType": "statusTransition" } },
+            "refersTo": { "bsonType": "string", "description": "Reference: the list whose records it names by their code, e.g. base.devicetype", "maxLength": 64 },
+            "filter": { "bsonType": "string", "description": "Reference: only records matching this filter can be chosen (JSON of a list filter)", "maxLength": 10000 }
+          }
+        }
+      },
+      "statuses": {
+        "bsonType": "array",
+        "description": "Own values and transitions of the status fields that come with YaWMS",
+        "maxItems": 10,
+        "items": {
+          "bsonType": "object",
+          "required": ["field", "values", "transitions"],
+          "additionalProperties": false,
+          "properties": {
+            "field": { "bsonType": "string", "description": "The status field, e.g. status", "maxLength": 40 },
+            "values": { "bsonType": "array", "description": "Own values, in display order after those of YaWMS", "maxItems": 200, "items": { "yawmsType": "statusValue" } },
+            "transitions": { "bsonType": "array", "description": "Transitions from or to an own value", "maxItems": 200, "items": { "yawmsType": "statusTransition" } }
+          }
+        }
+      },
+      "createdAt": { "bsonType": "date", "description": "When the document was created" },
+      "updatedAt": { "bsonType": "date", "description": "When the document was last changed" },
+      "version": { "bsonType": ["int", "long"], "description": "Document version: 1 on creation, +1 on every change", "minimum": 1, "maximum": 9223372036854775807 }
+    }
+  },
+  "indexes": [
+    { "name": "collection_unique", "keys": { "collection": 1 }, "unique": true }
+  ]
+}

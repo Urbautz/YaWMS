@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -118,7 +119,7 @@ func TestSessionSelectionPassword(t *testing.T) {
 
 	// Master data: a second warehouse (inactive: never offered), a picker
 	// role that operates forklifts (FORKLIFT is created by Bootstrap), two
-	// forklifts (one inactive) and a reach truck of an inactive type.
+	// forklifts and a defective one, and a reach truck of an inactive type.
 	insert := func(coll string, doc bson.D) {
 		t.Helper()
 		if _, err := s.InsertVersioned(ctx, coll, doc, "test"); err != nil {
@@ -129,10 +130,11 @@ func TestSessionSelectionPassword(t *testing.T) {
 	insert(CollWarehouse, bson.D{e("code", "WH3"), e("name", "Three"), e("address", PlaceholderAddress()), e("active", true)})
 	insert(CollDeviceType, bson.D{e("code", "REACH"), e("name", "Reach truck"), e("active", false)})
 	insert(CollRole, bson.D{e("code", "PICK"), e("name", "Picker"), e("permissions", bson.A{}), e("allowedDeviceTypes", bson.A{"FORKLIFT", "REACH"})})
-	insert(CollDevice, bson.D{e("code", "FL-2"), e("name", "Forklift 2"), e("deviceType", "FORKLIFT"), e("active", true)})
-	insert(CollDevice, bson.D{e("code", "FL-1"), e("name", "Forklift 1"), e("deviceType", "FORKLIFT"), e("active", true)})
-	insert(CollDevice, bson.D{e("code", "FL-9"), e("name", "Broken"), e("deviceType", "FORKLIFT"), e("active", false)})
-	insert(CollDevice, bson.D{e("code", "RT-1"), e("name", "Reach 1"), e("deviceType", "REACH"), e("active", true)})
+	insert(CollDevice, bson.D{e("code", "FL-2"), e("name", "Forklift 2"), e("deviceType", "FORKLIFT"), e("status", "parked")})
+	insert(CollDevice, bson.D{e("code", "FL-1"), e("name", "Forklift 1"), e("deviceType", "FORKLIFT"), e("status", "parked")})
+	insert(CollDevice, bson.D{e("code", "FL-9"), e("name", "Broken"), e("deviceType", "FORKLIFT"), e("status", "parked")})
+	setStatus(t, ctx, s, "FL-9", DeviceDefective)
+	insert(CollDevice, bson.D{e("code", "RT-1"), e("name", "Reach 1"), e("deviceType", "REACH"), e("status", "parked")})
 	insert(CollUser, bson.D{e("username", "pia"), e("passwordHash", fakeHash), e("roles", bson.A{"PICK"}),
 		e("warehouses", bson.A{"WH1", "WH2"}), e("companies", bson.A{}), e("active", true)})
 
@@ -149,7 +151,7 @@ func TestSessionSelectionPassword(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	o, err := LoadSelectionOptions(ctx, db, u)
+	o, err := s.SelectionOptions(ctx, u, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +162,7 @@ func TestSessionSelectionPassword(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	po, err := LoadSelectionOptions(ctx, db, pu)
+	po, err := s.SelectionOptions(ctx, pu, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -300,4 +302,204 @@ func codes(list []CodeName) string {
 		out = append(out, c.Code)
 	}
 	return strings.Join(out, " ")
+}
+
+// setStatus changes a device's status as a user would.
+func setStatus(t *testing.T, ctx context.Context, s *Store, code, status string) {
+	t.Helper()
+	d, err := s.findDevice(ctx, code)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpdateVersioned(ctx, CollDevice, d.ID, d.Version, bson.D{e("status", status)}, "user:test"); err != nil {
+		t.Fatalf("%s to %s: %v", code, status, err)
+	}
+}
+
+// TestClaimDevice (MongoDB): choosing a device claims it, and whose session
+// keeps it from whom.
+func TestClaimDevice(t *testing.T) {
+	t.Parallel()
+	ctx, db := testDB(t)
+	defs := loadDefs(t)
+	ensure(t, ctx, db, defs)
+	s := New(db, defs)
+	if _, err := Bootstrap(ctx, s, BootstrapOptions{AdminPassword: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	insert := func(coll string, doc bson.D) {
+		t.Helper()
+		if _, err := s.InsertVersioned(ctx, coll, doc, "test"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	insert(CollRole, bson.D{e("code", "PICK"), e("name", "Picker"), e("permissions", bson.A{}), e("allowedDeviceTypes", bson.A{"FORKLIFT"})})
+	for _, c := range []string{"FL-1", "FL-2"} {
+		insert(CollDevice, bson.D{e("code", c), e("name", c), e("deviceType", "FORKLIFT"), e("status", "parked")})
+	}
+	anna := User{ID: bson.NewObjectID(), Username: "anna", Roles: []string{"PICK"}, Warehouses: []string{"*"}}
+	bert := User{ID: bson.NewObjectID(), Username: "bert", Roles: []string{"PICK"}, Warehouses: []string{"*"}}
+	session := func(id string, u User, idle time.Duration) {
+		t.Helper()
+		now := time.Now()
+		if err := CreateSession(ctx, db, Session{TokenHash: HashSessionToken(id), SessionID: id, UserID: u.ID, Username: u.Username,
+			Host: "h", CreatedAt: now, LastSeenAt: now.Add(-idle), ExpiresAt: now.Add(time.Hour)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	idle := func(id string, d time.Duration) {
+		t.Helper()
+		if err := TouchSession(ctx, db, HashSessionToken(id), time.Now().Add(-d), time.Now().Add(time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	claim := func(id string, u User, device string) error {
+		sel := Selection{Warehouse: CodeName{"WH1", "W"}, Role: CodeName{"PICK", "P"}}
+		if device != "" {
+			sel.Device = &CodeName{device, device}
+		}
+		return s.SelectWorkplace(ctx, id, u.ID, sel, "user:"+u.Username)
+	}
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	refused := func(err error, reason, by string) {
+		t.Helper()
+		var se *SelectionError
+		if !errors.As(err, &se) || se.Field != "device" || se.Reason != reason || se.By != by {
+			t.Errorf("err = %v, want device %s by %q", err, reason, by)
+		}
+	}
+	status := func(code, want string) {
+		t.Helper()
+		if d, err := s.findDevice(ctx, code); err != nil || d.Status != want {
+			t.Errorf("%s is %q (%v), want %q", code, d.Status, err, want)
+		}
+	}
+	alive := func(id string, want bool) {
+		t.Helper()
+		if _, err := FindSessionByID(ctx, db, id); (err == nil) != want {
+			t.Errorf("session %s: %v, want alive %v", id, err, want)
+		}
+	}
+
+	// A parked device: claimed, and kept when chosen again.
+	session("aaaaaaa1", anna, 0)
+	must(claim("aaaaaaa1", anna, "FL-1"))
+	status("FL-1", DeviceInUse)
+	d, _ := s.findDevice(ctx, "FL-1")
+	must(claim("aaaaaaa1", anna, "FL-1"))
+	if again, _ := s.findDevice(ctx, "FL-1"); again.Version != d.Version {
+		t.Errorf("choosing the same device again changed it: v%d to v%d", d.Version, again.Version)
+	}
+
+	// Busy for someone else while the session is active, up to an hour.
+	session("bbbbbbb1", bert, 0)
+	refused(claim("bbbbbbb1", bert, "FL-1"), "inUse", "anna")
+	idle("aaaaaaa1", 59*time.Minute)
+	refused(claim("bbbbbbb1", bert, "FL-1"), "inUse", "anna")
+	o, err := s.SelectionOptions(ctx, bert, "bbbbbbb1")
+	must(err)
+	if len(o.Devices) != 2 || o.Devices[0].InUseBy != "anna" || o.Devices[1].InUseBy != "" {
+		t.Errorf("devices for bert = %+v", o.Devices)
+	}
+	if o, err = s.SelectionOptions(ctx, anna, "aaaaaaa1"); err != nil || o.Devices[0].InUseBy != "" {
+		t.Errorf("devices for anna = %+v, %v", o.Devices, err)
+	}
+
+	// Idle for more than an hour: the session ends, the device changes hands.
+	idle("aaaaaaa1", 61*time.Minute)
+	must(claim("bbbbbbb1", bert, "FL-1"))
+	alive("aaaaaaa1", false)
+	status("FL-1", DeviceInUse)
+	ended, err := EndedSessions(ctx, db, []string{HashSessionToken("aaaaaaa1"), HashSessionToken("bbbbbbb1")})
+	if err != nil || len(ended) != 1 || ended[0] != HashSessionToken("aaaaaaa1") {
+		t.Errorf("ended = %v, %v", ended, err)
+	}
+	d, _ = s.findDevice(ctx, "FL-1")
+	hist := historyOf(t, ctx, db, CollDevice, d.ID)
+	if n := len(hist); n != 4 || lookup(hist[2]["data"].(bson.D), "status") != "parked" || hist[3]["changedBy"] != "user:bert" {
+		t.Errorf("history of the takeover = %v", hist)
+	}
+
+	// The user's own other session gives it up at once.
+	session("bbbbbbb2", bert, 0)
+	must(claim("bbbbbbb2", bert, "FL-1"))
+	alive("bbbbbbb1", false)
+
+	// Another device: the first one is parked. No device: the second one too.
+	must(claim("bbbbbbb2", bert, "FL-2"))
+	status("FL-1", DeviceParked)
+	status("FL-2", DeviceInUse)
+	must(claim("bbbbbbb2", bert, ""))
+	status("FL-2", DeviceParked)
+
+	// The end of the session parks the device, unless its status changed.
+	must(claim("bbbbbbb2", bert, "FL-1"))
+	must(s.EndSession(ctx, HashSessionToken("bbbbbbb2"), ActorMum))
+	alive("bbbbbbb2", false)
+	status("FL-1", DeviceParked)
+	must(s.EndSession(ctx, HashSessionToken("bbbbbbb2"), ActorMum)) // gone already
+	session("bbbbbbb3", bert, 0)
+	must(claim("bbbbbbb3", bert, "FL-1"))
+	setStatus(t, ctx, s, "FL-1", DeviceDefective)
+	must(s.EndSession(ctx, HashSessionToken("bbbbbbb3"), ActorMum))
+	status("FL-1", DeviceDefective)
+
+	// Defective devices cannot be chosen; one in use without a session can.
+	session("aaaaaaa2", anna, 0)
+	refused(claim("aaaaaaa2", anna, "FL-1"), "invalid", "")
+	refused(claim("aaaaaaa2", anna, "FL-9"), "invalid", "")
+	setStatus(t, ctx, s, "FL-2", DeviceInUse)
+	must(claim("aaaaaaa2", anna, "FL-2"))
+	status("FL-2", DeviceInUse)
+	if err := claim("cccccccc", anna, "FL-2"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("claim without a session: %v", err)
+	}
+
+	// Two at once: one wins.
+	must(claim("aaaaaaa2", anna, ""))
+	session("bbbbbbb4", bert, 0)
+	errs := make(chan error, 2)
+	go func() { errs <- claim("aaaaaaa2", anna, "FL-2") }()
+	go func() { errs <- claim("bbbbbbb4", bert, "FL-2") }()
+	e1, e2 := <-errs, <-errs
+	if (e1 == nil) == (e2 == nil) {
+		t.Errorf("two claims at once: %v, %v", e1, e2)
+	}
+}
+
+// TestDeviceUpgradeV3 (MongoDB): active becomes status, versioned.
+func TestDeviceUpgradeV3(t *testing.T) {
+	t.Parallel()
+	ctx, db := testDB(t)
+	defs := loadDefs(t)
+	ensure(t, ctx, db, defs)
+	now := nowMillis()
+	ids := map[bool]bson.ObjectID{true: bson.NewObjectID(), false: bson.NewObjectID()}
+	for active, id := range ids {
+		if _, err := db.Collection(CollDevice).InsertOne(ctx, bson.D{e("_id", id), e("code", fmt.Sprintf("D-%v", len(fmt.Sprint(active)))), e("name", "D"),
+			e("deviceType", "WEB"), e("active", active), e("createdAt", now), e("updatedAt", now), e("version", int64(1))},
+			options.InsertOne().SetBypassDocumentValidation(true)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 2 {
+		if err := recordVersion(ctx, db, CollDevice, 2, "test"); err != nil {
+			t.Fatal(err)
+		}
+		ensure(t, ctx, db, defs)
+	}
+	for active, want := range map[bool]string{true: DeviceParked, false: DeviceMaintenance} {
+		var d bson.M
+		if err := db.Collection(CollDevice).FindOne(ctx, bson.D{e("_id", ids[active])}).Decode(&d); err != nil {
+			t.Fatal(err)
+		}
+		if _, has := d["active"]; has || d["status"] != want || d["version"] != int64(2) {
+			t.Errorf("active %v became %v", active, d)
+		}
+	}
 }

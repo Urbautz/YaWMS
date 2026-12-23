@@ -14,8 +14,10 @@ import {
   type Field,
   type Options,
   devicesFor as devicesOf,
+  freeDevices,
   loadOptions,
   saveSelection,
+  strings as sessionStrings,
   toComboOptions as toOptions,
 } from "../core/session.ts";
 
@@ -74,7 +76,8 @@ function updateDevices(): void {
   const operates = (role?.deviceTypes.length ?? 0) > 0;
   const devices = devicesFor(boxes.role.value);
   boxes.device.options = toOptions(devices);
-  if (devices.length === 1) boxes.device.value = devices[0]!.code;
+  const free = freeDevices(options, boxes.role.value);
+  if (free.length === 1) boxes.device.value = free[0]!.code;
   deviceField.hidden = !operates;
   boxes.device.disabled = devices.length === 0;
   deviceHint.hidden = !operates || devices.length > 0;
@@ -97,7 +100,7 @@ async function load(): Promise<void> {
   boxes.warehouse.value = selected.warehouse || (options.warehouses.length === 1 ? options.warehouses[0]!.code : "");
   boxes.role.value = selected.role || (options.roles.length === 1 ? options.roles[0]!.code : "");
   updateDevices();
-  if (selected.device) boxes.device.value = selected.device;
+  if (selected.device && !options.devices.find((d) => d.code === selected.device)?.inUseBy) boxes.device.value = selected.device;
 
   form.setAttribute("aria-busy", "false");
   if (options.warehouses.length === 0) return show(messages.noWarehouses);
@@ -139,10 +142,12 @@ form.addEventListener("submit", (ev) => {
 
 async function save(): Promise<void> {
   if (!options) return;
-  const needsDevice = devicesFor(boxes.role.value).length > 0;
+  const needsDevice = freeDevices(options, boxes.role.value).length > 0;
   if (!boxes.warehouse.value) return show(messages.required.warehouse, "warehouse");
   if (!boxes.role.value) return show(messages.required.role, "role");
   if (needsDevice && !boxes.device.value) return show(messages.required.device, "device");
+  const chosen = devicesFor(boxes.role.value).find((d) => d.code === boxes.device.value);
+  if (chosen?.inUseBy) return show(sessionStrings.inUse(chosen.code, chosen.inUseBy), "device");
 
   clear();
   setBusy(true);
@@ -151,7 +156,7 @@ async function save(): Promise<void> {
     res = await saveSelection({
       warehouse: boxes.warehouse.value,
       role: boxes.role.value,
-      device: needsDevice ? boxes.device.value : "",
+      device: chosen?.code ?? "",
     });
   } catch {
     setBusy(false);
@@ -164,7 +169,13 @@ async function save(): Promise<void> {
   setBusy(false);
   const field = res.body?.field;
   if (errorCode(res) === "invalidSelection" && field && field in boxes) {
-    const text = res.body?.reason === "required" ? messages.required[field] : messages.invalid[field];
+    const reason = res.body?.reason;
+    const text =
+      reason === "inUse"
+        ? sessionStrings.inUse(boxes.device.value, res.body?.by ?? "")
+        : reason === "required"
+          ? messages.required[field]
+          : messages.invalid[field];
     return show(text, field);
   }
   fail(res.status, errorCode(res));

@@ -15,7 +15,9 @@ var (
 	versionField   = Field{Name: "version", Title: "Version", Type: TypeInt, ReadOnly: true, Hidden: true}
 )
 
-var lists = map[string]*List{
+// systemLists are the lists of YaWMS itself. A Catalog (catalog.go) adds what
+// the schema files and the admins define.
+var systemLists = map[string]*List{
 	"base.devicetype": {
 		ID:         "base.devicetype",
 		Collection: "base.devicetype",
@@ -58,8 +60,8 @@ var lists = map[string]*List{
 				RefersTo: "base.devicetype", Description: "Code of an existing device type, e.g. FORKLIFT."},
 			{Name: "serialNumber", Title: "Serial number", Type: TypeString, MinLength: 1, MaxLength: 100},
 			{Name: "description", Title: "Description", Type: TypeText, MaxLength: 1000, Hidden: true},
-			{Name: "active", Title: "Active", Type: TypeBool, Required: true, Default: true,
-				Description: "Inactive devices cannot be used."},
+			// The values and rules come from the schema file (catalog.go).
+			{Name: "status", Title: "Status", Type: TypeChoice, Required: true},
 			createdAtField,
 			updatedAtField,
 			versionField,
@@ -68,10 +70,4 @@ var lists = map[string]*List{
 		Search:      []string{"code", "name", "serialNumber", "description"},
 		Unique:      []string{"code"},
 	},
-}
-
-// Get returns the list of the menu point id.
-func Get(id string) (*List, bool) {
-	l, ok := lists[id]
-	return l, ok
 }

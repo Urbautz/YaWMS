@@ -1,0 +1,16 @@
+{
+  "name": "statusTransition",
+  "version": 1,
+  "changelog": ["v1: initial"],
+  "description": "Which values a value of a status field may change to",
+  "jsonSchema": {
+    "bsonType": "object",
+    "description": "The values that one value may change to",
+    "required": ["from", "to"],
+    "additionalProperties": false,
+    "properties": {
+      "from": { "bsonType": "string", "description": "Value", "maxLength": 40 },
+      "to": { "bsonType": "array", "description": "Values it may change to", "maxItems": 200, "items": { "bsonType": "string", "description": "Value", "maxLength": 40 } }
+    }
+  }
+}

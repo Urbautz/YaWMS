@@ -25,11 +25,12 @@ var (
 // with favorite false, takes the star away; versioned, with history, and only
 // if that changes anything. It returns the user's favorites afterwards.
 //
-// Only menu points of auth.Menu can be starred (else ErrUnknownMenuPoint);
+// Only menu points of auth.Menu and individual collections can be starred (else ErrUnknownMenuPoint);
 // any id can be taken away, so one that left the menu can be cleaned up.
 func (s *Store) SetFavorite(ctx context.Context, userID bson.ObjectID, id string, favorite bool, actor string) ([]string, error) {
 	if favorite {
-		if _, ok := auth.ItemByID(id); !ok {
+		_, known := auth.ItemByID(id)
+		if d, ok := s.defs[id]; !known && !(ok && IsIndividual(id) && d.HistoryOf == "") {
 			return nil, ErrUnknownMenuPoint
 		}
 	}

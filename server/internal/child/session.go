@@ -35,7 +35,8 @@ import (
 //	                             429 {"error": "tooManyAttempts"}: after maxWrongPasswords wrong current passwords
 //	GET  /api/session/options    → {"warehouses", "roles", "devices", "selected": {"warehouse", "role", "device"}}
 //	POST /api/session/selection  {"warehouse", "role", "device"} → 204
-//	                             422 {"error": "invalidSelection", "field", "reason"}
+//	                             422 {"error": "invalidSelection", "field", "reason", "by"}; reason "inUse": another
+//	                             user (by) works with the device. A device in "devices" has "inUseBy" then.
 //	GET  /api/menu               → {"role", "areas": [{"id", "title", "icon", "planned",
 //	                             "items": [{"id", "title", "icon", "description", "rights": [{"name", "title"}]}]}]}
 //	                             the main menu as the session's role sees it (auth.MenuFor)
@@ -57,6 +58,7 @@ import (
 //
 //	/api/list/…                  the object lists (lists.go)
 //	/api/views/…                 their saved views and filters (views.go)
+//	/api/collections…            individual collections and properties (collections.go)
 //	/api/notes/…                 comments and documents on their records (notes.go)
 //
 // Until the password is changed, the selection, menu, preferences, favorites, scratchpad,
@@ -130,11 +132,17 @@ func (h *handler) serveSession(w http.ResponseWriter, r *http.Request) {
 		h.favorites(w, r)
 	case "/api/scratchpad":
 		h.scratchpad(w, r)
+	case "/api/collections":
+		h.collections(w, r)
 	case "/api/commandhistory":
 		h.commandHistory(w, r)
 	default:
 		if rest, ok := strings.CutPrefix(r.URL.Path, "/api/list/"); ok {
 			h.serveList(w, r, rest)
+			return
+		}
+		if rest, ok := strings.CutPrefix(r.URL.Path, "/api/collections/"); ok {
+			h.serveCollection(w, r, rest)
 			return
 		}
 		if rest, ok := strings.CutPrefix(r.URL.Path, "/api/views/"); ok {
@@ -213,7 +221,14 @@ func (h *handler) page(w http.ResponseWriter, r *http.Request, want string) {
 		if u, err := db.User(ctx, st.userID); err != nil {
 			h.log.Warn("cannot read the preferences; the page uses the browser's", "user", st.username, "err", err)
 		} else {
-			data.Preferences, data.Favorites, data.Scratchpad = u.Preferences, u.Favorites, scratchpadEntries(u.Scratchpad)
+			data.Preferences, data.Favorites = u.Preferences, u.Favorites
+			var areas []auth.Area
+			if cat, err := db.Catalog(ctx); err != nil {
+				h.log.Warn("cannot read the collection definitions", "user", st.username, "err", err)
+			} else {
+				areas = cat.Menu()
+			}
+			data.Scratchpad = scratchpadEntries(u.Scratchpad, areas)
 		}
 		if hist, err := db.CommandHistory(ctx, st.userID); err != nil {
 			h.log.Warn("cannot read the command history; the page starts without it", "user", st.username, "err", err)
@@ -323,14 +338,19 @@ func (h *handler) saveSelection(w http.ResponseWriter, r *http.Request) {
 	sel, err := opts.options.Resolve(req.Warehouse, req.Role, req.Device)
 	var invalid *store.SelectionError
 	if errors.As(err, &invalid) {
-		writeJSONError(w, http.StatusUnprocessableEntity, "invalidSelection", "field", invalid.Field, "reason", invalid.Reason)
+		writeSelectionError(w, invalid)
 		return
 	}
 
 	ctx, cancel := context.WithTimeout(r.Context(), apiTimeout)
 	defer cancel()
 	_, db := h.snapshot()
-	if err := db.SaveSelection(ctx, st.sessionID, st.userID, sel, st.actor()); err != nil {
+	err = db.SaveSelection(ctx, st.sessionID, st.userID, sel, st.actor())
+	if errors.As(err, &invalid) { // someone else took the device meanwhile
+		writeSelectionError(w, invalid)
+		return
+	}
+	if err != nil {
 		h.log.Error("cannot save the selection", "user", st.username, "err", err)
 		writeJSONError(w, http.StatusServiceUnavailable, "unavailable")
 		return
@@ -344,6 +364,10 @@ func (h *handler) saveSelection(w http.ResponseWriter, r *http.Request) {
 	}
 	h.log.Info("selection", "user", st.username, "warehouse", sel.Warehouse.Code, "role", sel.Role.Code, "device", device)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func writeSelectionError(w http.ResponseWriter, e *store.SelectionError) {
+	writeJSONError(w, http.StatusUnprocessableEntity, "invalidSelection", "field", e.Field, "reason", e.Reason, "by", e.By)
 }
 
 type menuResponse struct {
@@ -362,7 +386,11 @@ func (h *handler) menu(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	writeJSON(w, http.StatusOK, menuResponse{Role: st.selection.Role.Code, Areas: auth.MenuFor(perms)})
+	cat, ok := h.catalog(w, r)
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, menuResponse{Role: st.selection.Role.Code, Areas: auth.MenuFor(perms, cat.Menu()...)})
 }
 
 type preferencesResponse struct {
@@ -531,7 +559,7 @@ func (h *handler) loadOptions(w http.ResponseWriter, r *http.Request) (sessionSt
 	}
 	var opts store.SelectionOptions
 	if err == nil {
-		opts, err = db.Options(ctx, u)
+		opts, err = db.Options(ctx, u, st.sessionID)
 	}
 	if err != nil {
 		h.log.Error("cannot read the selection options", "user", st.username, "err", err)

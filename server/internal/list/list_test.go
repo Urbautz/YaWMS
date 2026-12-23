@@ -16,9 +16,19 @@ import (
 	"github.com/Urbautz/YaWMS/server/schema"
 )
 
+// testCatalog holds the system lists.
+func testCatalog(t *testing.T) *Catalog {
+	t.Helper()
+	defs, err := store.LoadDefinitions(schema.FS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return NewCatalog(defs, nil)
+}
+
 func deviceTypes(t *testing.T) *List {
 	t.Helper()
-	l, ok := Get("base.devicetype")
+	l, ok := testCatalog(t).Get("base.devicetype")
 	if !ok {
 		t.Fatal("list base.devicetype missing")
 	}
@@ -314,6 +324,51 @@ func TestValidate(t *testing.T) {
 	}
 }
 
+// TestStatusField: a new device can only be parked; which status may follow
+// another is the store's to check, so the list lets every known one pass.
+func TestStatusField(t *testing.T) {
+	l, _ := testCatalog(t).Get("base.device")
+	save := func(js string, create bool) (Changes, string) {
+		t.Helper()
+		var values map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(js), &values); err != nil {
+			t.Fatal(err)
+		}
+		ch, err := l.Validate(values, create)
+		var ve *ValidationError
+		if errors.As(err, &ve) {
+			return ch, ve.Fields["status"]
+		}
+		return ch, ""
+	}
+	base := `"code":"FL-1","name":"F","deviceType":"FORKLIFT"`
+	if ch, reason := save("{"+base+"}", true); reason != "" || lookup(ch.Set, "status") != "parked" {
+		t.Errorf("new device: %v, %s", ch, reason)
+	}
+	for _, tt := range []struct {
+		js     string
+		create bool
+		want   string
+	}{
+		{"{" + base + `,"status":"parked"}`, true, ""},
+		{"{" + base + `,"status":"in_use"}`, true, ReasonInitial},
+		{"{" + base + `,"status":"scrapped"}`, true, ReasonInvalid},
+		{"{" + base + `,"status":null}`, true, ReasonRequired},
+		{`{"status":"defective"}`, false, ""},
+		{`{"status":""}`, false, ReasonRequired},
+		{`{"status":3}`, false, ReasonInvalid},
+	} {
+		if _, reason := save(tt.js, tt.create); reason != tt.want {
+			t.Errorf("%s: %q, want %q", tt.js, reason, tt.want)
+		}
+	}
+	c := &compiler{l: l, loc: time.UTC}
+	got, err := c.compileFilter(node(t, `{"field":"status","op":"in","values":["parked","in_use"]}`))
+	if err != nil || ext(t, got) != `{"status":{"$in":["parked","in_use"]}}` {
+		t.Errorf("filter: %v, %v", got, err)
+	}
+}
+
 func TestEncode(t *testing.T) {
 	id := bson.NewObjectID()
 	d128, _ := bson.ParseDecimal128("1500.5")
@@ -335,7 +390,7 @@ func TestListsMatchSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for id, l := range lists {
+	for id, l := range testCatalog(t).lists {
 		if l.ID != id {
 			t.Errorf("list %s has ID %s", id, l.ID)
 		}
@@ -368,6 +423,15 @@ func TestListsMatchSchema(t *testing.T) {
 			if pat, _ := lookup(ps, "pattern").(string); pat != f.Pattern {
 				t.Errorf("%s.%s: Pattern = %q, schema %q", id, f.Name, f.Pattern, pat)
 			}
+			if enum, _ := lookup(ps, "enum").(bson.A); f.Type == TypeChoice || enum != nil {
+				keys := bson.A{}
+				for _, o := range f.Options {
+					keys = append(keys, o.Value)
+				}
+				if f.Type != TypeChoice || !slices.Equal(enum, keys) || !f.IsStatus() || f.Default != "parked" {
+					t.Errorf("%s.%s: %+v, schema values %v", id, f.Name, f, enum)
+				}
+			}
 			if ml := lookup(ps, "maxLength"); ml != nil && toInt64(ml) != int64(f.MaxLength) && f.Type != TypeCode {
 				t.Errorf("%s.%s: MaxLength = %d, schema %v", id, f.Name, f.MaxLength, ml)
 			}
@@ -392,12 +456,13 @@ func TestListsMatchSchema(t *testing.T) {
 // and one of its fields, which refers back; every RefersTo field is covered
 // by a reference of the list it refers to, so deletes check it.
 func TestReferences(t *testing.T) {
-	for id, l := range lists {
+	cat := testCatalog(t)
+	for id, l := range cat.lists {
 		for _, r := range l.References {
 			if r.List == "" {
 				continue
 			}
-			rl, ok := Get(r.List)
+			rl, ok := cat.Get(r.List)
 			if !ok {
 				t.Errorf("%s: reference %s.%s names unknown list %s", id, r.Collection, r.Field, r.List)
 				continue
@@ -416,7 +481,7 @@ func TestReferences(t *testing.T) {
 			if f.RefersTo == "" {
 				continue
 			}
-			target, ok := Get(f.RefersTo)
+			target, ok := cat.Get(f.RefersTo)
 			if !ok {
 				t.Errorf("%s.%s: RefersTo unknown list %s", id, f.Name, f.RefersTo)
 				continue
@@ -426,7 +491,7 @@ func TestReferences(t *testing.T) {
 			}
 		}
 	}
-	m := lists["base.devicetype"].Meta()
+	m := cat.lists["base.devicetype"].Meta()
 	if want := []Relation{{List: "base.device", Field: "deviceType", Title: "Devices"}}; !slices.Equal(m.Related, want) {
 		t.Errorf("related = %+v, want %+v", m.Related, want)
 	}

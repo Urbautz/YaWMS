@@ -12,7 +12,7 @@ import (
 func TestValidPermission(t *testing.T) {
 	for _, p := range []string{
 		"*", "*:read", "*:*", "base.*:read", "base.*:*", "base.user:read", "base.user:write.password",
-		"base.devicetype:history", "inbound.goodsReceipt:write.post", "base.user:write.a.b.c",
+		"base.devicetype:history", "inbound.goodsReceipt:write.post", "base.user:write.a.b.c", "ind.Pallet:write", "ind.my_pallet-2:read",
 	} {
 		if !ValidPermission(p) {
 			t.Errorf("%q: want valid", p)
@@ -22,7 +22,7 @@ func TestValidPermission(t *testing.T) {
 		"", "**", "base", "base.user", "base.user:", ":read", "Base.user:read", "base.user:Read",
 		"base:read", "base.user.x:read", "base.*.x:read", "base.user:write.", "base.user:write.*",
 		"base.user:write.a.b.c.d", "inventory.read", "inventory.*", "base.user :read", "base.user:read ",
-		"base.u_ser:read", strings.Repeat("a", 41) + ".b:read",
+		"base._user:read", "Ind.Pallet:read", strings.Repeat("a", 41) + ".b:read",
 	} {
 		if ValidPermission(p) {
 			t.Errorf("%q: want invalid", p)

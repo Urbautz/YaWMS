@@ -50,13 +50,14 @@ type HistoryResult struct {
 	More bool `json:"more,omitempty"`
 }
 
-// parseAsOf reads an AsOf time; zero time for "".
-func parseAsOf(s string) (time.Time, error) {
+// parseAsOf reads an AsOf time; zero time for "". A list without history has
+// no past states.
+func (l *List) parseAsOf(s string) (time.Time, error) {
 	if s == "" {
 		return time.Time{}, nil
 	}
 	t, err := time.Parse(time.RFC3339Nano, s)
-	if err != nil || t.Year() < 2000 || t.Year() > 9999 {
+	if !l.History || err != nil || t.Year() < 2000 || t.Year() > 9999 {
 		return time.Time{}, &FilterError{Path: []int{}, Field: "asOf", Reason: ReasonAsOf}
 	}
 	return t, nil
@@ -65,8 +66,8 @@ func parseAsOf(s string) (time.Time, error) {
 // asOfStages are the stages that turn the history collection into the
 // documents as they were at asOf; nil for "" (no stages: the current
 // collection is read).
-func asOfStages(asOf string) (bson.A, error) {
-	t, err := parseAsOf(asOf)
+func (l *List) asOfStages(asOf string) (bson.A, error) {
+	t, err := l.parseAsOf(asOf)
 	if err != nil || t.IsZero() {
 		return nil, err
 	}
@@ -93,7 +94,7 @@ func (l *List) source(history bool) string {
 // Errors: store.ErrNotFound if it has none.
 func (en *Engine) History(ctx context.Context, l *List, id string) (HistoryResult, error) {
 	oid, err := bson.ObjectIDFromHex(id)
-	if err != nil {
+	if err != nil || !l.History {
 		return HistoryResult{}, store.ErrNotFound
 	}
 	cur, err := en.s.DB().Collection(store.HistoryOf(l.Collection)).Find(ctx,
@@ -123,7 +124,7 @@ func (en *Engine) History(ctx context.Context, l *List, id string) (HistoryResul
 // RowAsOf returns the document id (hex) as it was at asOf. Errors:
 // store.ErrNotFound if it did not exist then; *FilterError for a bad asOf.
 func (en *Engine) RowAsOf(ctx context.Context, l *List, id, asOf string) (Row, error) {
-	t, err := parseAsOf(asOf)
+	t, err := l.parseAsOf(asOf)
 	if err != nil {
 		return nil, err
 	}

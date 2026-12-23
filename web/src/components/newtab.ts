@@ -62,6 +62,8 @@ export interface View {
   refresh(): void;
   /** Moves the focus into the view. */
   focus(): void;
+  /** There are changes that closing the tab would lose. */
+  readonly dirty?: boolean;
 }
 
 const expandedKey = "yawms.menu.expanded";

@@ -5,7 +5,7 @@
 //  2. connect to MongoDB, retrying while it is unreachable
 //  3. report on the deployment
 //  4. take the lease "dad" in sys.process (at most one Dad)
-//  5. bring the database schema up to date (store.EnsureSchema)
+//  5. bring the database schema up to date (store.EnsureEffectiveSchema)
 //  6. create the initial documents if missing (store.Bootstrap, versioned)
 //  7. load and log the system configuration
 //  8. loop until stopped: heartbeat; start Mum, and restart it when it is gone
@@ -136,7 +136,8 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger, opts Options
 	stopBeat := lease.KeepBeating(cfg.HeartbeatInterval, cfg.MongoConnectTimeout, proc.StateRunning)
 	defer stopBeat()
 
-	if err := store.EnsureSchema(sctx, db, defs, "yawms dad "+opts.Version, log); err != nil {
+	defs, err = store.EnsureEffectiveSchema(sctx, db, defs, "yawms dad "+opts.Version, log)
+	if err != nil {
 		return fmt.Errorf("database schema: %w", err)
 	}
 	log.Info("database schema up to date", "collections", len(defs))
@@ -182,6 +183,10 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger, opts Options
 // checkSchema logs the schema status without changing anything. It fails only
 // if the database is newer than this binary, because then Dad would refuse to start.
 func checkSchema(ctx context.Context, db *mongo.Database, defs []store.Collection, log *slog.Logger) error {
+	defs, err := store.EffectiveDefinitions(ctx, db, defs)
+	if err != nil {
+		return fmt.Errorf("individual definitions: %w", err)
+	}
 	rep, err := store.CheckSchema(ctx, db, defs)
 	if err != nil {
 		return fmt.Errorf("check schema: %w", err)

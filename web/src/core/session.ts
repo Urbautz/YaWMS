@@ -5,7 +5,7 @@
 // until GraphQL exists:
 //   GET  /api/session/options    the choices, and the current or last choice
 //   POST /api/session/selection  {warehouse, role, device} → 204, or 422
-//                                {error: "invalidSelection", field, reason}
+//                                {error: "invalidSelection", field, reason, by}
 
 import type { ComboOption } from "../components/combobox.ts";
 import { type ApiResult, api } from "./api.ts";
@@ -20,6 +20,8 @@ export interface RoleOption extends CodeName {
 }
 export interface DeviceOption extends CodeName {
   deviceType: string;
+  /** The user whose active session has the device: it cannot be chosen now. */
+  inUseBy?: string;
 }
 
 /** A choice, by code. device is "" for none. */
@@ -42,8 +44,16 @@ export type Field = keyof Selection;
 /** Error body of a refused selection. */
 export interface SelectionError {
   field?: Field;
-  reason?: "invalid" | "required";
+  reason?: "invalid" | "required" | "inUse";
+  /** inUse: the user who works with the device. */
+  by?: string;
 }
+
+/** User-visible strings, ready for the i18n catalog. */
+export const strings = {
+  inUse: (device: string, user: string) => `${device} is in use by ${user}. Please choose another device.`,
+  busyDevice: (name: string, user: string) => `${name} (in use by ${user})`,
+} as const;
 
 /** Reads the choices. Throws only if the server cannot be reached. */
 export function loadOptions(): Promise<ApiResult<Options>> {
@@ -56,15 +66,20 @@ export function saveSelection(sel: Selection): Promise<ApiResult<SelectionError>
 }
 
 /**
- * The devices the role may operate; the server filters the same way. A
- * device has to be chosen exactly when this is not empty.
+ * The devices the role may operate; the server filters the same way. Those
+ * in use by someone else are among them (inUseBy).
  */
 export function devicesFor(options: Options | undefined, role: string): DeviceOption[] {
   const types = options?.roles.find((r) => r.code === role)?.deviceTypes ?? [];
   return options?.devices.filter((d) => types.includes(d.deviceType)) ?? [];
 }
 
-/** Options for a <yawms-combobox>. */
-export function toComboOptions(list: readonly CodeName[]): ComboOption[] {
-  return list.map((o) => ({ value: o.code, label: o.name }));
+/** The devices of devicesFor that can be chosen. A device has to be chosen exactly when there is one. */
+export function freeDevices(options: Options | undefined, role: string): DeviceOption[] {
+  return devicesFor(options, role).filter((d) => !d.inUseBy);
+}
+
+/** Options for a <yawms-combobox>; a device in use says by whom. */
+export function toComboOptions(list: readonly (CodeName & { inUseBy?: string })[]): ComboOption[] {
+  return list.map((o) => ({ value: o.code, label: o.inUseBy ? strings.busyDevice(o.name, o.inUseBy) : o.name }));
 }

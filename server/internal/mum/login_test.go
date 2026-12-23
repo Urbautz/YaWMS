@@ -87,6 +87,18 @@ func (m *memSessions) Delete(_ context.Context, hash string) error {
 	return nil
 }
 
+func (m *memSessions) Ended(_ context.Context, hashes []string) ([]string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []string
+	for _, h := range hashes {
+		if _, ok := m.m[h]; !ok {
+			out = append(out, h)
+		}
+	}
+	return out, nil
+}
+
 func (m *memSessions) len() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -343,6 +355,25 @@ func TestStoredSessionOfInactiveUser(t *testing.T) {
 	}
 	if f.persist.(*memSessions).len() != 0 {
 		t.Error("the stored session of a deactivated user was kept")
+	}
+}
+
+// TestDropEnded: a session that is no longer stored (its device was taken
+// over) ends on the next heartbeat; the others stay, anonymous ones too.
+func TestDropEnded(t *testing.T) {
+	f, _ := loginFront(t)
+	gone, kept := login(t, f), login(t, f)
+	anon, _ := f.newSession(nil)
+	f.register(anon)
+	if err := f.persist.Delete(t.Context(), store.HashSessionToken(gone.Value)); err != nil {
+		t.Fatal(err)
+	}
+	f.dropEnded(t.Context(), time.Second)
+	if lookupBy(f, gone) != nil {
+		t.Error("the ended session still works")
+	}
+	if lookupBy(f, kept) == nil || f.sessions[anon.tokenHash] == nil {
+		t.Error("another session was ended")
 	}
 }
 

@@ -83,7 +83,7 @@ func (l *List) Compile(q Query) (*Compiled, error) {
 	}
 	c := &compiler{l: l, loc: loc}
 	out := &Compiled{Loc: loc}
-	asOf, err := asOfStages(q.AsOf)
+	asOf, err := l.asOfStages(q.AsOf)
 	if err != nil {
 		return nil, err
 	}
@@ -137,7 +137,7 @@ func (l *List) Compile(q Query) (*Compiled, error) {
 	}
 	limit = min(limit, maxLimit)
 
-	out.Pipeline = append(asOf, bson.D{{Key: "$match", Value: and(append([]bson.D{match, search}, path...)...)}})
+	out.Pipeline = append(append(asOf, l.stages...), bson.D{{Key: "$match", Value: and(append([]bson.D{match, search}, path...)...)}})
 
 	var facet bson.D
 	if q.GroupMode() {
@@ -477,11 +477,11 @@ func (l *List) CompileValues(q ValuesQuery) (bson.A, *Field, error) {
 	if limit <= 0 || limit > maxValuesOut {
 		limit = maxValuesOut
 	}
-	asOf, err := asOfStages(q.AsOf)
+	asOf, err := l.asOfStages(q.AsOf)
 	if err != nil {
 		return nil, nil, err
 	}
-	return append(asOf,
+	return append(append(asOf, l.stages...),
 		bson.D{{Key: "$match", Value: and(match, search, prefix)}},
 		bson.D{{Key: "$group", Value: bson.D{{Key: "_id", Value: c.groupKeyExpr(f)}, {Key: "count", Value: bson.D{{Key: "$sum", Value: 1}}}}}},
 		bson.D{{Key: "$sort", Value: bson.D{{Key: "_id", Value: 1}}}},

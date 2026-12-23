@@ -7,7 +7,7 @@
 // withRecordLink("/").
 
 /** A menu point id (server/internal/auth), naming the list. */
-const listPattern = /^[a-z][a-zA-Z0-9]{0,39}\.[a-z][a-zA-Z0-9]{0,39}$/;
+const listPattern = /^[a-z][a-zA-Z0-9]{0,39}\.[a-zA-Z][a-zA-Z0-9_-]{0,39}$/;
 /** A record id: hex ObjectIds today, codes perhaps later. */
 const idPattern = /^[A-Za-z0-9_.:~-]{1,200}$/;
 

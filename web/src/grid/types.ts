@@ -4,7 +4,7 @@
 //
 // The shapes match the server's list API (server/internal/list).
 
-export type FieldType = "code" | "string" | "text" | "number" | "int" | "bool" | "datetime";
+export type FieldType = "code" | "string" | "text" | "number" | "int" | "bool" | "datetime" | "date" | "choice";
 
 export type Op =
   | "eq"
@@ -24,6 +24,22 @@ export type Op =
 /** A single value: text, number (decimals may come as strings), bool or null (no value). */
 export type Scalar = string | number | boolean | null;
 
+/** A value of a choice field. */
+export interface Choice {
+  value: string;
+  title: string;
+  /** Comes with YaWMS. */
+  system?: boolean;
+  /** Records keep it, but none can get it any more. */
+  inactive?: boolean;
+}
+
+/** A record a reference field can name. */
+export interface Target {
+  code: string;
+  name: string;
+}
+
 /** A field of a list: column, filter field and form field. */
 export interface FieldDef {
   name: string;
@@ -42,6 +58,20 @@ export interface FieldDef {
   maxLength?: number;
   /** Numbers must be > 0. */
   positive?: boolean;
+  /** Limits of numbers (decimal text) and dates ("YYYY-MM-DD"). */
+  min?: string;
+  max?: string;
+  /** At most so many decimals. */
+  decimals?: number;
+  /** The number is an amount in this currency (ISO 4217). */
+  currency?: string;
+  /** The text is a web address. */
+  link?: boolean;
+  /** The values of a choice, in order. */
+  options?: Choice[];
+  /** Status fields: the values of a new record, and those each value may change to. */
+  initial?: string[];
+  transitions?: Record<string, string[]>;
   /** Value of a new record. */
   default?: Scalar;
   description?: string;
@@ -81,6 +111,8 @@ export interface ListMeta {
   canDelete: boolean;
   /** May see the history of records and the list as of a past time. */
   canHistory: boolean;
+  /** The changes of its records are kept. */
+  history: boolean;
   /** May add comments and documents to records. */
   canComment: boolean;
   /** Lists whose records refer to this list's records (only those the role may read). */
@@ -203,6 +235,8 @@ export interface DataSource {
   /** Deletes a record that is still at version; rejects with "inUse" (details.uses) if others refer to it. */
   delete(id: string, version: number): Promise<void>;
   history(id: string): Promise<HistoryResult>;
+  /** The records the reference field may name that match the typed text. */
+  targets?(field: string, search: string, signal: AbortSignal): Promise<Target[]>;
 }
 
 /** One change of a record. */

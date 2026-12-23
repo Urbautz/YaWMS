@@ -31,6 +31,7 @@ const de: Preferences = {
   timeZone: "Europe/Berlin",
   weightUnit: "kg",
   lengthUnit: "m",
+  volumeUnit: "l",
 };
 const us: Preferences = {
   ...de,
@@ -43,6 +44,7 @@ const us: Preferences = {
   timeZone: "America/New_York",
   weightUnit: "lb",
   lengthUnit: "in",
+  volumeUnit: "gal",
 };
 
 test("formatDecimal: separators, rounding, decimals as strings", () => {
@@ -95,6 +97,9 @@ test("units: exact conversion in, rounded display out", () => {
   assert.equal(formatMeasure(2500, "kg", { ...de, weightUnit: "mg" }), "2.500.000.000");
   assert.equal(formatMeasure(1.2, "m", { ...de, lengthUnit: "cm" }), "120");
   assert.equal(formatMeasure(1, "m", { ...de, lengthUnit: "yd" }), "1,094");
+  assert.equal(formatMeasure(1.5, "l", { ...de, volumeUnit: "ml" }), "1.500");
+  assert.equal(formatMeasure(2000, "l", { ...de, volumeUnit: "m³" }), "2");
+  assert.equal(formatMeasure(1, "l", { ...de, volumeUnit: "" }), "1");
   // Typed in the preferred unit, stored exactly in the field's unit.
   assert.equal(parseMeasure("5000", "kg", us), "2267.96185");
   assert.equal(parseMeasure("10", "m", us), "0.254");

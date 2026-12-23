@@ -41,6 +41,7 @@ func TestPreferencesCheck(t *testing.T) {
 		{"timeFormat", func(p *Preferences) { p.TimeFormat = "24" }},
 		{"weightUnit", func(p *Preferences) { p.WeightUnit = "oz" }},
 		{"lengthUnit", func(p *Preferences) { p.LengthUnit = "ft" }},
+		{"volumeUnit", func(p *Preferences) { p.VolumeUnit = "m3" }},
 		{"timeZone", func(p *Preferences) { p.TimeZone = "Mars/Olympus" }},
 		{"timeZone", func(p *Preferences) { p.TimeZone = "Local" }},
 	} {
@@ -82,6 +83,7 @@ func TestSavePreferences(t *testing.T) {
 	for i, d := range preferenceChoices["dateFormat"] {
 		p.DateFormat, p.WeightUnit = d, preferenceChoices["weightUnit"][i%4]
 		p.LengthUnit = preferenceChoices["lengthUnit"][i%5]
+		p.VolumeUnit = preferenceChoices["volumeUnit"][i%5]
 		p.CurrencyNegative = preferenceChoices["currencyNegative"][i%3]
 		p.ThousandsSeparator = []string{"", " ", "'", "."}[i%4]
 		p.TimeFormat, p.CurrencyPosition = preferenceChoices["timeFormat"][i%2], preferenceChoices["currencyPosition"][i%2]

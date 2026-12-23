@@ -1,0 +1,18 @@
+{
+  "name": "statusValue",
+  "version": 1,
+  "changelog": ["v1: initial"],
+  "description": "A value of a choice or status field that an admin defined",
+  "jsonSchema": {
+    "bsonType": "object",
+    "description": "Value of a choice or status field",
+    "required": ["value", "title"],
+    "additionalProperties": false,
+    "properties": {
+      "value": { "bsonType": "string", "description": "What is stored; never changes", "pattern": "^[a-z0-9][a-z0-9_]{0,39}$" },
+      "title": { "bsonType": "string", "description": "Display name", "minLength": 1, "maxLength": 60 },
+      "inactive": { "bsonType": "bool", "description": "Records keep the value, but none can get it any more" },
+      "behavesLike": { "bsonType": "string", "description": "In a status field of YaWMS: the value of YaWMS it is treated as", "maxLength": 40 }
+    }
+  }
+}

@@ -1,8 +1,9 @@
 {
   "name": "sys.document",
-  "version": 1,
+  "version": 2,
   "changelog": [
-    "v1: initial: documents (files) attached to the records of any list; the content is in GridFS (sys.file); named base.document at first"
+    "v1: initial: documents (files) attached to the records of any list; the content is in GridFS (sys.file); named base.document at first",
+    "v2: menu point ids may contain uppercase letters (individual collections, ind.<name>)"
   ],
   "history": true,
   "jsonSchema": {
@@ -12,7 +13,7 @@
     "additionalProperties": false,
     "properties": {
       "_id": { "bsonType": "objectId", "description": "Primary key" },
-      "list": { "bsonType": "string", "description": "The record's list (menu point id), e.g. base.device", "pattern": "^[a-z][a-z0-9]*(\\.[a-z][a-z0-9_-]*)+$", "maxLength": 64 },
+      "list": { "bsonType": "string", "description": "The record's list (menu point id), e.g. base.device", "pattern": "^[a-z][a-z0-9]*(\\.[a-zA-Z][a-zA-Z0-9_-]*)+$", "maxLength": 64 },
       "record": { "bsonType": "objectId", "description": "The record's _id in its collection" },
       "name": { "bsonType": "string", "description": "File name with its extension, e.g. manual.pdf", "minLength": 1, "maxLength": 200 },
       "type": { "enum": ["doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "pdf", "zpl", "jpg", "png", "gif", "webp", "bmp"], "description": "File type, checked against the content (server/internal/document)" },

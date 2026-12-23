@@ -30,6 +30,8 @@
 //   when scrolling sideways, position: sticky). Resize a column by
 //   dragging the right edge of its title; double-click it for the default
 //   width.
+// - fixedOrder (config): a short list whose order matters, usually with a
+//   local source (local.ts): no sorting, grouping or totals.
 //
 // Events: "rowopen" {row} (double-click, Enter), "rowfocus" {row} (the active
 // row changed), "selectionchange" {count}, "statechange" (sort, grouping or
@@ -42,7 +44,7 @@
 import { aggOf, aggRequest, aggText, clampFrozen, maxFrozen } from "./aggregate.ts";
 import { copyText } from "./clipboard.ts";
 import { type ColumnLayout, openColumnDialog } from "./columns.ts";
-import { fieldTitle, formatCount, formatKey, formatValue, isNumeric, numberInput } from "./format.ts";
+import { fieldTitle, formatCount, formatKey, formatValue, isNumeric, linkHref, numberInput } from "./format.ts";
 import { GridModel, type GroupNode, type Line, visibleRange } from "./model.ts";
 import { closeMenu, icon, iconButton, type MenuEntry, openMenu, separator } from "./popup.ts";
 import type { AggFn, Aggregates, DataSource, FieldDef, FilterGroup, Row, SortKey, ViewState } from "./types.ts";
@@ -89,6 +91,8 @@ const defaultWidths: Record<FieldDef["type"], number> = {
   int: 90,
   bool: 80,
   datetime: 150,
+  date: 110,
+  choice: 120,
 };
 const minWidth = 48;
 const checkWidth = 34;
@@ -105,6 +109,10 @@ export interface GridConfig {
   label: string;
   /** The host shows a context menu for rows ("rowmenu"); else a right-click opens the browser's. */
   rowMenu?: boolean;
+  /** The rows stay in the source's order, for a short list whose order matters: no sorting, grouping or totals. */
+  fixedOrder?: boolean;
+  /** Extra class names for a row's line. */
+  rowClass?: (row: Row) => string;
 }
 
 let nextGridId = 0;
@@ -163,6 +171,8 @@ export class YawmsGrid extends HTMLElement {
   private frame = 0;
   private configured = false;
   private rowMenu = false;
+  private fixedOrder = false;
+  private rowClass: (row: Row) => string = () => "";
 
   /** Sets the grid up; call once. */
   configure(cfg: GridConfig): void {
@@ -171,6 +181,8 @@ export class YawmsGrid extends HTMLElement {
     this.defaultSort = cfg.defaultSort ?? [];
     this.maxGroup = cfg.maxGroup ?? 3;
     this.rowMenu = cfg.rowMenu === true;
+    this.fixedOrder = cfg.fixedOrder === true;
+    if (cfg.rowClass) this.rowClass = cfg.rowClass;
     const st = cfg.state ?? {};
     this.sort = (st.sort ?? []).filter((s) => this.byName.has(s.field));
     this.group = (st.group ?? []).filter((g) => this.byName.get(g)?.groupable).slice(0, this.maxGroup);
@@ -211,7 +223,7 @@ export class YawmsGrid extends HTMLElement {
         ...(this.query.asOf ? { asOf: this.query.asOf } : {}),
         ...(this.sort.length > 0 ? { sort: this.sort } : {}),
         ...(this.group.length > 0 ? { group: this.group } : {}),
-        aggregate: aggRequest(this.cols, this.aggs),
+        aggregate: this.fixedOrder ? [] : aggRequest(this.cols, this.aggs),
       },
       keepOpen,
     );
@@ -360,6 +372,7 @@ export class YawmsGrid extends HTMLElement {
         0,
       ),
       returnFocus,
+      noTotals: this.fixedOrder,
       apply: (l) => {
         const cols = l.columns.filter((c) => c.visible).map((c) => this.byName.get(c.name)).filter((f): f is FieldDef => f !== undefined);
         if (cols.length === 0) return;
@@ -396,7 +409,7 @@ export class YawmsGrid extends HTMLElement {
     this.groupValue = document.createElement("span");
     this.groupValue.className = "g-barvalue";
     this.groupButton.append(this.groupValue, icon("arrow_drop_down", "icon-sm g-groupcaret"));
-    this.groupButton.hidden = !this.fields.some((f) => f.groupable);
+    this.groupButton.hidden = this.fixedOrder || !this.fields.some((f) => f.groupable);
     this.groupButton.addEventListener("click", () => this.openGroupMenu());
     this.countText = document.createElement("span");
     this.countText.className = "g-count";
@@ -419,6 +432,7 @@ export class YawmsGrid extends HTMLElement {
     this.foot = document.createElement("div");
     this.foot.className = "g-foot";
     this.foot.setAttribute("role", "rowgroup");
+    this.foot.hidden = this.fixedOrder;
     this.scroller.append(this.head, this.body, this.foot);
 
     this.overlay = document.createElement("div");
@@ -505,10 +519,10 @@ export class YawmsGrid extends HTMLElement {
       const si = sort.findIndex((s) => s.field === f.name);
       if (si === 0) cell.setAttribute("aria-sort", sort[0]!.desc ? "descending" : "ascending");
 
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "g-sort";
-      btn.title = `${fieldTitle(f)} — ${strings.sortHint}`;
+      const btn = document.createElement(this.fixedOrder ? "span" : "button");
+      if (btn instanceof HTMLButtonElement) btn.type = "button";
+      btn.className = this.fixedOrder ? "g-sort g-fixed" : "g-sort";
+      btn.title = this.fixedOrder ? fieldTitle(f) : `${fieldTitle(f)} — ${strings.sortHint}`;
       const t = document.createElement("span");
       t.className = "g-coltitle";
       t.textContent = f.title;
@@ -522,7 +536,7 @@ export class YawmsGrid extends HTMLElement {
           btn.append(p);
         }
       }
-      btn.addEventListener("click", (ev) => this.clickSort(f, ev.shiftKey));
+      if (!this.fixedOrder) btn.addEventListener("click", (ev) => this.clickSort(f, (ev as MouseEvent).shiftKey));
 
       const menuBtn = iconButton("more_vert", strings.columnMenu(f.title), "g-icon-button g-colmenu");
       menuBtn.addEventListener("click", () => this.openColumnMenu(f, menuBtn));
@@ -606,7 +620,7 @@ export class YawmsGrid extends HTMLElement {
 
   private openColumnMenu(f: FieldDef, anchor: HTMLElement): void {
     const ci = this.cols.indexOf(f);
-    const entries: (MenuEntry | typeof separator)[] = [
+    const order: (MenuEntry | typeof separator)[] = [
       { label: strings.sortAsc, icon: "arrow_upward", run: () => this.setSort(f, false) },
       { label: strings.sortDesc, icon: "arrow_downward", run: () => this.setSort(f, true) },
       { label: strings.sortOff, icon: "close", disabled: !this.sort.some((s) => s.field === f.name), run: () => this.setSort(f, undefined) },
@@ -617,6 +631,9 @@ export class YawmsGrid extends HTMLElement {
         disabled: !f.groupable || this.group.includes(f.name) || this.group.length >= this.maxGroup,
         run: () => this.setGroup([...this.group, f.name]),
       },
+    ];
+    const entries: (MenuEntry | typeof separator)[] = [
+      ...(this.fixedOrder ? [] : order),
       { label: strings.hideColumn, icon: "visibility_off", disabled: this.cols.length <= 1, run: () => this.toggleColumn(f) },
       separator,
       {
@@ -807,7 +824,7 @@ export class YawmsGrid extends HTMLElement {
       return;
     }
     const sel = this.selected.has(row.id);
-    el.className = `g-row g-data${sel ? " g-selected" : ""}${i === this.active ? " g-active" : ""}`;
+    el.className = `g-row g-data${sel ? " g-selected" : ""}${i === this.active ? " g-active" : ""} ${this.rowClass(row)}`.trimEnd();
     el.setAttribute("aria-selected", String(sel));
     el.dataset.id = row.id;
     const box = icon(sel ? "check_box" : "check_box_outline_blank", "icon-sm g-checkbox");
@@ -829,7 +846,16 @@ export class YawmsGrid extends HTMLElement {
         c.append(sr);
       } else {
         const text = formatValue(f, v);
-        c.textContent = text;
+        const href = linkHref(f, v);
+        if (href) {
+          const a = document.createElement("a");
+          a.href = href;
+          a.target = "_blank";
+          a.rel = "noopener noreferrer";
+          a.textContent = text;
+          a.tabIndex = -1;
+          c.append(a);
+        } else c.textContent = text;
         if (f.type === "string" || f.type === "text") c.title = text;
       }
       cells.push(c);
@@ -896,6 +922,7 @@ export class YawmsGrid extends HTMLElement {
   }
 
   private renderFoot(): void {
+    if (this.fixedOrder) return;
     const t = this.model.totals;
     const row = document.createElement("div");
     row.className = "g-row g-total";

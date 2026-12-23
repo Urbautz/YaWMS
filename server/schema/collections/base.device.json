@@ -1,15 +1,16 @@
 {
   "name": "base.device",
-  "version": 2,
+  "version": 3,
   "changelog": [
     "v1: initial",
-    "v2: JSON schema file; history enabled"
+    "v2: JSON schema file; history enabled",
+    "v3: status replaces active: active devices become parked, inactive ones maintenance"
   ],
   "history": true,
   "jsonSchema": {
     "bsonType": "object",
     "description": "A physical warehouse device, e.g. forklift FL-01",
-    "required": ["_id", "code", "name", "deviceType", "active", "createdAt", "updatedAt", "version"],
+    "required": ["_id", "code", "name", "deviceType", "status", "createdAt", "updatedAt", "version"],
     "additionalProperties": false,
     "properties": {
       "_id": { "bsonType": "objectId", "description": "Primary key" },
@@ -18,10 +19,27 @@
       "deviceType": { "bsonType": "string", "description": "Code of the device type (base.devicetype)", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
       "serialNumber": { "bsonType": "string", "description": "Optional manufacturer serial number", "minLength": 1, "maxLength": 100 },
       "description": { "bsonType": "string", "description": "Optional description", "minLength": 0, "maxLength": 1000 },
-      "active": { "bsonType": "bool", "description": "Inactive devices cannot be used" },
+      "status": { "enum": ["parked", "in_use", "defective", "maintenance"], "description": "What the device can be used for; how it may change: statuses below" },
       "createdAt": { "bsonType": "date", "description": "When the document was created" },
       "updatedAt": { "bsonType": "date", "description": "When the document was last changed" },
       "version": { "bsonType": ["int", "long"], "description": "Document version: 1 on creation, +1 on every change", "minimum": 1, "maximum": 9223372036854775807 }
+    }
+  },
+  "statuses": {
+    "status": {
+      "values": [
+        { "value": "parked", "title": "Parked" },
+        { "value": "in_use", "title": "In use" },
+        { "value": "defective", "title": "Defective" },
+        { "value": "maintenance", "title": "Maintenance" }
+      ],
+      "initial": ["parked"],
+      "transitions": {
+        "parked": ["in_use", "defective", "maintenance"],
+        "in_use": ["parked", "defective", "maintenance"],
+        "defective": ["maintenance"],
+        "maintenance": ["defective", "parked"]
+      }
     }
   },
   "indexes": [

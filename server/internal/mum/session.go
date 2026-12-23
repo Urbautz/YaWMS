@@ -56,7 +56,10 @@ type sessionStore interface {
 	Create(ctx context.Context, s store.Session) error
 	Find(ctx context.Context, tokenHash string) (store.Session, error) // store.ErrNotFound if missing or expired
 	Touch(ctx context.Context, tokenHash string, lastSeen, expires time.Time) error
+	// Delete ends the session and releases its device.
 	Delete(ctx context.Context, tokenHash string) error
+	// Ended returns those of the sessions that are not stored any more.
+	Ended(ctx context.Context, tokenHashes []string) ([]string, error)
 }
 
 // front is Mum's HTTP front door: it handles login and logout, and maps each
@@ -369,6 +372,40 @@ func (f *front) expireIdle(idle time.Duration, grace time.Duration) {
 	}
 }
 
+// dropEnded ends the logged-in sessions that are no longer in sys.session: a
+// session that took over their device ended them (store/devices.go).
+func (f *front) dropEnded(ctx context.Context, grace time.Duration) {
+	// First the sessions, then the database: a session is stored before it
+	// is in memory, so a new one is never taken for ended.
+	byHash := map[string]*session{}
+	var hashes []string
+	f.mu.Lock()
+	for h, s := range f.sessions {
+		if s.user != nil {
+			byHash[h] = s
+			hashes = append(hashes, h)
+		}
+	}
+	f.mu.Unlock()
+	if len(hashes) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, dbTimeout)
+	defer cancel()
+	ended, err := f.persist.Ended(ctx, hashes)
+	if err != nil {
+		if ctx.Err() == nil {
+			f.log.Warn("cannot check for ended sessions", "err", err)
+		}
+		return
+	}
+	for _, h := range ended {
+		s := byHash[h]
+		f.log.Info("session ended elsewhere", "session", s.id, "user", s.username())
+		f.endSession(s, grace)
+	}
+}
+
 // username returns the session's username, or "" if it is not logged in (for logs).
 func (s *session) username() string {
 	if s.user == nil {
@@ -407,3 +444,4 @@ func (noSessionStore) Find(context.Context, string) (store.Session, error) {
 }
 func (noSessionStore) Touch(context.Context, string, time.Time, time.Time) error { return nil }
 func (noSessionStore) Delete(context.Context, string) error                      { return nil }
+func (noSessionStore) Ended(context.Context, []string) ([]string, error)         { return nil, nil }

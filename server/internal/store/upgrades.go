@@ -33,6 +33,8 @@ var upgrades = map[string]UpgradeFunc{
 	CollConfig:    upgradeConfig,
 	CollUser:      upgradeUser,
 	CollRole:      upgradeRole,
+	CollDevice:    upgradeDevice,
+	CollCustom:    upgradeCustom, // custom.go
 	CollCompany:   requireAddress(CollCompany, 2),
 	CollWarehouse: requireAddress(CollWarehouse, 2),
 	// commandhistory.go
@@ -177,6 +179,31 @@ func upgradeRole(ctx context.Context, s *Store, from int) error {
 		if _, err := s.UpdateVersioned(ctx, CollRole, lookup(r, "_id"), versionOf(r),
 			bson.D{e("permissions", keep)}, ActorDad); err != nil {
 			return fmt.Errorf("role %v: %w", lookup(r, "_id"), err)
+		}
+	}
+	return nil
+}
+
+// upgradeDevice v3: status replaces active. A device that was active becomes
+// parked; one that was not goes to maintenance, from where it can become
+// parked or defective.
+func upgradeDevice(ctx context.Context, s *Store, from int) error {
+	if from >= 3 {
+		return nil
+	}
+	var devices []bson.D
+	if err := findAll(ctx, s.db, CollDevice, bson.D{e("status", bson.D{e("$exists", false)})},
+		options.Find().SetProjection(bson.D{e("active", 1), e("version", 1)}), &devices); err != nil {
+		return err
+	}
+	for _, d := range devices {
+		status := DeviceMaintenance
+		if active, _ := lookup(d, "active").(bool); active {
+			status = DeviceParked
+		}
+		if _, err := s.UpdateVersionedUnset(ctx, CollDevice, lookup(d, "_id"), versionOf(d),
+			bson.D{e("status", status)}, []string{"active"}, ActorDad); err != nil {
+			return fmt.Errorf("device %v: %w", lookup(d, "_id"), err)
 		}
 	}
 	return nil

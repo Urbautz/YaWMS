@@ -20,6 +20,7 @@ import {
   formatDate,
   formatDateTime,
   lengthUnits,
+  volumeUnits,
   type Preferences,
   preferences,
   validTimeZone,
@@ -56,6 +57,11 @@ const strings = {
     m: "Metres (m)",
     in: "Inches (in)",
     yd: "Yards (yd)",
+    ml: "Millilitres (ml)",
+    l: "Litres (l)",
+    "m³": "Cubic metres (m³)",
+    gal: "US gallons (gal)",
+    "ft³": "Cubic feet (ft³)",
   } as Record<string, string>,
   saved: "Your settings have been saved.",
   invalid: "This setting is not possible. Please choose another value.",
@@ -96,6 +102,7 @@ export function initSettings(): void {
     timeZone: tz.value === automatic ? "" : tz.value,
     weightUnit: select("weightUnit").value as Preferences["weightUnit"],
     lengthUnit: select("lengthUnit").value as Preferences["lengthUnit"],
+    volumeUnit: select("volumeUnit").value as Preferences["volumeUnit"],
     openInSubTab: check("openInSubTab").checked,
   });
 
@@ -133,6 +140,7 @@ export function initSettings(): void {
       ],
       weightUnit: weightUnits.map((u) => [u, strings.units[u] ?? u]),
       lengthUnit: lengthUnits.map((u) => [u, strings.units[u] ?? u]),
+      volumeUnit: volumeUnits.map((u) => [u, strings.units[u] ?? u]),
     };
     for (const [name, list] of Object.entries(choices) as [keyof Preferences, Choice[]][]) {
       const s = select(name);
@@ -195,7 +203,7 @@ export function initSettings(): void {
     try {
       // The stored settings, in case they were changed elsewhere meanwhile.
       const res = await loadPreferences();
-      if (res.ok && res.body?.preferences) p = res.body.preferences;
+      if (res.ok && res.body?.preferences) p = { ...res.body.preferences, volumeUnit: res.body.preferences.volumeUnit || preferences().volumeUnit };
     } catch {
       // Show what is in force.
     }

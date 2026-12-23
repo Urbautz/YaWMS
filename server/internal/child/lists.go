@@ -24,6 +24,8 @@ import (
 //	POST /api/list/{id}/values              list.ValuesQuery → {"values": [{"value", "count"}]}
 //	GET  /api/list/{id}/row/{rowId}[?asOf=] → {"row"} (asOf: RFC 3339, the row as it was then)
 //	GET  /api/list/{id}/history/{rowId}     → list.HistoryResult {"entries": [...], "more"}, newest first
+//	GET  /api/list/{id}/targets/{field}?q=  → {"targets": [{"code", "name"}]}: the records the reference field may
+//	                                          name; needs only read on this list, whose field names them anyway
 //	POST /api/list/{id}/save                list.SaveRequest {"id", "version", "values"} → {"row"} as saved
 //	POST /api/list/{id}/delete              list.DeleteRequest {"id", "version"} → 204
 //
@@ -52,12 +54,38 @@ type metaResponse struct {
 	CanComment bool `json:"canComment"`
 }
 
+// findList returns the list id, or answers the request: 404 "unknownList".
+func (h *handler) findList(w http.ResponseWriter, r *http.Request, id string) (*list.List, bool) {
+	cat, ok := h.catalog(w, r)
+	if !ok {
+		return nil, false
+	}
+	l, ok := cat.Get(id)
+	if !ok {
+		writeJSONError(w, http.StatusNotFound, "unknownList")
+	}
+	return l, ok
+}
+
+// catalog returns the lists as they are defined now, or answers the request.
+func (h *handler) catalog(w http.ResponseWriter, r *http.Request) (*list.Catalog, bool) {
+	st, db := h.snapshot()
+	ctx, cancel := context.WithTimeout(r.Context(), apiTimeout)
+	defer cancel()
+	cat, err := db.Catalog(ctx)
+	if err != nil {
+		h.log.Error("cannot read the collection definitions", "user", st.username, "err", err)
+		writeJSONError(w, http.StatusServiceUnavailable, "unavailable")
+		return nil, false
+	}
+	return cat, true
+}
+
 func (h *handler) serveList(w http.ResponseWriter, r *http.Request, rest string) {
 	id, action, _ := strings.Cut(rest, "/")
 	action, arg, _ := strings.Cut(action, "/")
-	l, ok := list.Get(id)
+	l, ok := h.findList(w, r, id)
 	if !ok {
-		writeJSONError(w, http.StatusNotFound, "unknownList")
 		return
 	}
 
@@ -67,7 +95,7 @@ func (h *handler) serveList(w http.ResponseWriter, r *http.Request, rest string)
 		method = http.MethodGet
 	case (action == "query" || action == "values" || action == "save" || action == "delete") && arg == "":
 		method = http.MethodPost
-	case (action == "row" || action == "history") && arg != "" && !strings.Contains(arg, "/"):
+	case (action == "row" || action == "history" || action == "targets") && arg != "" && !strings.Contains(arg, "/"):
 		method = http.MethodGet
 	default:
 		http.NotFound(w, r)
@@ -116,11 +144,11 @@ func (h *handler) serveList(w http.ResponseWriter, r *http.Request, rest string)
 		meta.Related = slices.DeleteFunc(meta.Related, func(r list.Relation) bool { return !perms.Allows(r.List, auth.Read) })
 		writeJSON(w, http.StatusOK, metaResponse{
 			Meta:          meta,
-			CanWrite:      perms.Allows(l.ID, auth.Write),
-			CanDelete:     perms.Allows(l.ID, auth.Delete),
-			CanHistory:    perms.Allows(l.ID, auth.History),
+			CanWrite:      !l.Derived && perms.Allows(l.ID, auth.Write),
+			CanDelete:     !l.Derived && perms.Allows(l.ID, auth.Delete),
+			CanHistory:    l.History && perms.Allows(l.ID, auth.History),
 			CanShareViews: perms.Allows(l.ID, auth.Views),
-			CanComment:    perms.Allows(l.ID, auth.Comment),
+			CanComment:    !l.Derived && perms.Allows(l.ID, auth.Comment),
 		})
 
 	case "query":
@@ -164,6 +192,13 @@ func (h *handler) serveList(w http.ResponseWriter, r *http.Request, rest string)
 			return
 		}
 		writeJSON(w, http.StatusOK, res)
+
+	case "targets":
+		targets, err := db.ListTargets(ctx, l, arg, strings.TrimSpace(r.URL.Query().Get("q")))
+		if h.listError(w, st, l, err) {
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"targets": targets})
 
 	case "delete":
 		var req list.DeleteRequest

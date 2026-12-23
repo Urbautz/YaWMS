@@ -2,7 +2,7 @@
 // grid and the detail panel (src/grid/), on the session's list API
 // (GET /api/list/{id}/meta etc., server/internal/child/lists.go).
 //
-//   ┌ toolbar: Refresh▾ · search · Filter▾ · View · Edit · New · Delete · Copy ┐
+//   ┌ toolbar: Refresh▾ · search · Filter▾ · View · Edit · New · Delete · Copy · …┐
 //   │ filter chips (if any), the filter editor (when open)                │
 //   │ ┌ grid: Columns · grouping · Views ─┐ ┃ ┌ detail panel ───────────┐ │
 //   │ │                                   │ ┃ │ ↑↓ 2/5 KEY  [✎][⤴][⧉][✕] │ │
@@ -20,6 +20,10 @@
 // the selected rows (with the column titles, to paste into Excel), View,
 // Edit, New as copy (its values, but a new code), Delete the selected rows,
 // Get link, Add to scratchpad. The row is selected first, unless it is part of the selection.
+//
+// A host can show the rows in a panel of its own instead of the record form
+// (ListHost.panel), and add functions of its own to the toolbar, under
+// "…" (ListHost.functions): "Collections" does both (collections.ts).
 //
 // Saves and deletes are announced (announceChange), so other tabs of the
 // same list (and its sub-tabs) show them.
@@ -66,8 +70,8 @@ import { effectiveTimeZone, formatDecimal, preferences } from "../grid/prefs.ts"
 import { copyText } from "../grid/clipboard.ts";
 import { iconButton, type MenuEntry, openMenu, separator } from "../grid/popup.ts";
 import { recordName, type SelectionRef, type YawmsRecord } from "../grid/record.ts";
-import { DataError, type DataSource, type FilterGroup, type HistoryResult, type ListMeta, type Row, type Use } from "../grid/types.ts";
-import { messageBar } from "./messagebar.ts";
+import { DataError, type DataSource, type FilterGroup, type HistoryResult, type ListMeta, type Row, type Scalar, type Target, type Use } from "../grid/types.ts";
+import { type MessageAction, messageBar } from "./messagebar.ts";
 import { followNotes, noteEvents, noteTabs } from "./notes.ts";
 import { type OpenRelated, relatedTabs, type Scope, scopedFields, scopedLimits, scopedSource, scopeTitle } from "./related.ts";
 import { putOnScratchpad, scratchpadObject } from "./scratchpad.ts";
@@ -97,11 +101,12 @@ const strings = {
   problem: (name: string, message: string) => `${name}: ${message}`,
   delete: "Delete",
   deleteHint: "Delete the selected rows",
-  deleteConfirm: (n: number, list: string) => `Delete ${n} selected ${n === 1 ? "record" : "records"} of ${list}? Their comments and documents go with them. This cannot be undone; the history keeps their last state.`,
+  deleteConfirm: (n: number, list: string, history: boolean) =>
+    `Delete ${n} selected ${n === 1 ? "record" : "records"} of ${list}? Their comments and documents go with them. This cannot be undone${history ? "; the history keeps their last state" : ""}.`,
   deleted: (name: string) => `${name} deleted.`,
   deletedN: (n: number) => `${n} deleted.`,
   notDeleted: (name: string, why: string) => `${name} not deleted: ${why}`,
-  inUse: (uses: string) => `still used by ${uses}. Deactivate it instead.`,
+  inUse: (uses: string) => `still used by ${uses}.`,
   changedMeanwhile: "changed by someone else meanwhile; refresh and check it.",
   deleteFailed: "the server refused.",
   asOfReadOnly: "The list shows a past state: nothing can be created, changed or deleted.",
@@ -112,6 +117,7 @@ const strings = {
   sessionEnded: "Your session has ended. Please sign in again.",
   invalidFilter: "The server did not accept the filter: see the highlighted condition.",
   copyFailed: "Copying is not allowed by the browser here.",
+  functions: "Functions",
   saved: (name: string) => `${name} saved.`,
   savedAll: (n: number) => `Saved in ${n} records.`,
   created: (name: string) => `${name} created.`,
@@ -199,6 +205,8 @@ export function remoteSource(id: string): DataSource {
       await call("POST", `${base}/delete`, { id, version });
     },
     history: async (rowId) => need(await call<HistoryResult>("GET", `${base}/history/${encodeURIComponent(rowId)}`)),
+    targets: async (field, search, signal) =>
+      need(await call<{ targets: Target[] }>("GET", `${base}/targets/${encodeURIComponent(field)}?q=${encodeURIComponent(search)}`, undefined, signal)).targets,
   };
 }
 
@@ -214,6 +222,29 @@ export interface OpenRecord {
   edit?: boolean;
 }
 
+/**
+ * What shows a row beside the list: the record form (<yawms-record>), or a
+ * panel of the host's own. Events: "close", "saved" {row, created, message?,
+ * open?} (message: said instead of "saved"; open: show the row), "navigate"
+ * {dir}.
+ */
+export interface DetailPanel extends HTMLElement {
+  /** The id of the row shown ("" for a new one or none). */
+  readonly recordId: string;
+  readonly dirty: boolean;
+  /** Asks before unsaved changes would be lost; true if it is fine to go on. */
+  confirmDiscard(): boolean;
+  show(row: Row): void;
+  create(preset?: Record<string, Scalar>): void;
+  createCopy?(row: Row, preset: Record<string, Scalar>, clear: readonly string[]): void;
+  edit(): void;
+  focusTitle(): void;
+  /** Loads what it shows again. */
+  reload(): Promise<void>;
+  setAsOf?(asOf: string | undefined): void;
+  setSelection?(refs: SelectionRef[]): void;
+}
+
 export interface ListHost {
   /** The view's state as the tab remembers it. */
   state: ListState | undefined;
@@ -222,6 +253,16 @@ export interface ListHost {
   openRecord?(record: OpenRecord): void;
   /** Opens a related list of a record in a sub-tab (the pop-out of a related list). */
   openRelated?(rel: OpenRelated): void;
+  /** Shows the rows in a panel of the host's own, e.g. because they are saved elsewhere. */
+  panel?: {
+    make(): DetailPanel;
+    /** Offer Edit and New. */
+    canWrite: boolean;
+    /** Whether a new record is still being entered, to go on with. */
+    creating(): boolean;
+  };
+  /** The host's own functions, under "…" in the toolbar, for the selected rows. */
+  functions?(selected: readonly Row[]): (MenuEntry | typeof separator)[];
 }
 
 /** Shows the detail panel's messages (e.g. "Link copied:" with the link) in the message bar. */
@@ -283,7 +324,7 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
   const subTabs = host.openRecord !== undefined && preferences().openInSubTab === true;
 
   const root = document.createElement("div");
-  root.className = "lv";
+  root.className = host.panel ? "lv lv-wide" : "lv";
 
   // Toolbar
   const toolbar = document.createElement("div");
@@ -313,15 +354,17 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
   view.disabled = true;
   view.addEventListener("click", () => openSelected(false));
   toolbar.append(view);
+  const canWrite = host.panel ? host.panel.canWrite : meta.canWrite;
+  const editHint = host.panel ? strings.edit : strings.editHint;
   let edit: HTMLButtonElement | undefined;
-  if (meta.canWrite) {
-    edit = iconButton("edit", strings.editHint, "g-button lv-edit", strings.edit);
+  if (canWrite) {
+    edit = iconButton("edit", editHint, "g-button lv-edit", strings.edit);
     edit.disabled = true;
     edit.addEventListener("click", () => openSelected(true));
     toolbar.append(edit);
   }
   let add: HTMLButtonElement | undefined;
-  if (meta.canWrite) {
+  if (canWrite) {
     add = iconButton("add", strings.newHint, "g-button lv-new", strings.newRecord);
     add.addEventListener("click", () => newRecord());
     toolbar.append(add);
@@ -335,6 +378,12 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
   const copy = iconButton("content_copy", strings.copyHint, "g-button", strings.copy);
   copy.disabled = true;
   toolbar.append(copy);
+  if (host.functions) {
+    const more = iconButton("more_horiz", strings.functions, "g-button lv-more");
+    more.setAttribute("aria-haspopup", "menu");
+    more.addEventListener("click", () => openMenu(more, host.functions!(grid.selectedRows), strings.functions));
+    toolbar.append(more);
+  }
 
   // Saved views and filters (viewmenu.ts).
   /** The command that opens the list as it is now, for the command bar's history. */
@@ -380,7 +429,7 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
   split.setAttribute("aria-orientation", "vertical");
   split.setAttribute("aria-label", strings.resizePanel);
   split.tabIndex = 0;
-  const record = document.createElement("yawms-record") as YawmsRecord;
+  const record: DetailPanel = host.panel ? host.panel.make() : (document.createElement("yawms-record") as YawmsRecord);
   main.append(grid, split, record);
   root.append(toolbar, filterbar, main);
   content.replaceChildren(root);
@@ -409,29 +458,40 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
     rowMenu: true,
   });
   grid.addControl(saved.viewButton);
-  record.configure({
-    fields: meta.fields,
-    source,
-    keyField: meta.key,
-    labelField: meta.label,
-    listTitle: meta.title,
-    canWrite: meta.canWrite,
-    canDelete: meta.canDelete,
-    canHistory: meta.canHistory,
-    popOut: host.openRecord !== undefined && !subTabs,
-    linkFor: (id) => recordLink(meta.id, id),
-    scratchpad: (row, withRemark) => void putOnScratchpad(scratchpadObject(meta, row), meta.title, withRemark),
-    related: [
-      ...noteTabs(meta),
-      ...relatedTabs(meta, {
-        ...(host.openRecord ? { openRecord: host.openRecord } : {}),
-        ...(host.openRelated ? { openList: host.openRelated } : {}),
-      }),
-    ],
-    events: noteEvents(meta.id),
-  });
-  followNotes(record, meta.id);
-  record.setAsOf(state.asOf);
+  if (!host.panel) configureRecord(record as YawmsRecord);
+  record.setAsOf?.(state.asOf);
+
+  /** The record form of the list's own rows. */
+  function configureRecord(form: YawmsRecord): void {
+    form.configure({
+      fields: meta.fields,
+      source,
+      keyField: meta.key,
+      labelField: meta.label,
+      listTitle: meta.title,
+      canWrite: meta.canWrite,
+      canDelete: meta.canDelete,
+      canHistory: meta.canHistory,
+      keepsHistory: meta.history,
+      popOut: host.openRecord !== undefined && !subTabs,
+      linkFor: (id) => recordLink(meta.id, id),
+      scratchpad: (row, withRemark) => void putOnScratchpad(scratchpadObject(meta, row), meta.title, withRemark),
+      related: [
+        ...noteTabs(meta),
+        ...relatedTabs(meta, {
+          ...(host.openRecord ? { openRecord: host.openRecord } : {}),
+          ...(host.openRelated ? { openList: host.openRelated } : {}),
+        }),
+      ],
+      events: noteEvents(meta.id),
+    });
+    followNotes(form, meta.id);
+    forwardMessages(form);
+    form.addEventListener("problem", (ev) => {
+      const { message, action } = (ev as CustomEvent<{ message: string; action?: MessageAction }>).detail;
+      messageBar.error(strings.problem(form.heading, message), action);
+    });
+  }
 
   // Panel open/close and width
   const setPanelWidth = (w: number) => {
@@ -469,7 +529,7 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
     const why = state.asOf ? strings.asOfReadOnly : "";
     const hints = new Map([
       [add, strings.newHint],
-      [edit, strings.editHint],
+      [edit, editHint],
       [del, strings.deleteHint],
     ]);
     for (const [b, hint] of hints) if (b) b.title = why || hint;
@@ -525,7 +585,7 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
     if (state.asOf || !record.confirmDiscard()) return;
     openPanel();
     const preset = scope ? { [scope.field]: scope.value } : {};
-    if (from) record.createCopy(from, preset, [meta.key]);
+    if (from) record.createCopy?.(from, preset, [meta.key]);
     else record.create(preset);
   }
 
@@ -565,7 +625,7 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
       if (record.dirty && !record.confirmDiscard()) {
         // Keep the edit; the panel stays on the current state.
       } else {
-        record.setAsOf(asOf);
+        record.setAsOf?.(asOf);
         reopenRecord();
       }
       updateToolbar();
@@ -598,7 +658,7 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
   grid.addEventListener("selectionchange", (ev) => {
     selected = (ev as CustomEvent<{ count: number }>).detail.count;
     updateToolbar();
-    record.setSelection(selectionRefs());
+    record.setSelection?.(selectionRefs());
   });
   grid.addEventListener("dataerror", (ev) => {
     const { error } = (ev as CustomEvent<{ error: unknown }>).detail;
@@ -612,7 +672,7 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
   grid.addEventListener("notice", (ev) => messageBar.info((ev as CustomEvent<{ message: string }>).detail.message));
   grid.addEventListener("loaded", (ev) => {
     const { count, ms } = (ev as CustomEvent<{ count: number | undefined; ms: number }>).detail;
-    record.setSelection(selectionRefs()); // the rows as loaded now, with their versions
+    record.setSelection?.(selectionRefs()); // the rows as loaded now, with their versions
     if (count === undefined) return;
     const s = formatDecimal(ms / 1000, 2, 2);
     messageBar.status(
@@ -622,9 +682,6 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
   });
 
   record.addEventListener("close", closePanel);
-  record.addEventListener("problem", (ev) => {
-    messageBar.error(strings.problem(record.heading, (ev as CustomEvent<{ message: string }>).detail.message));
-  });
   record.addEventListener("reloaded", (ev) => grid.updateRow((ev as CustomEvent<{ row: Row }>).detail.row));
   record.addEventListener("navigate", (ev) => {
     const { dir, ref } = (ev as CustomEvent<{ dir: 1 | -1; ref?: SelectionRef }>).detail;
@@ -642,10 +699,11 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
     closePanel(); // first: it focuses the grid, the sub-tab then takes the focus
     openSubTab(row);
   });
-  forwardMessages(record);
   record.addEventListener("saved", (ev) => {
-    const { row, created, deactivated } = (ev as CustomEvent<{ row: Row; created: boolean; deactivated?: boolean }>).detail;
-    messageBar.ok(created ? strings.created(label(row)) : deactivated ? strings.deactivated(label(row)) : strings.saved(label(row)));
+    const { row, created, deactivated, message, open } = (ev as CustomEvent<{ row: Row; created: boolean; deactivated?: boolean; message?: string; open?: boolean }>)
+      .detail;
+    messageBar.ok(message ?? (created ? strings.created(label(row)) : deactivated ? strings.deactivated(label(row)) : strings.saved(label(row))));
+    if (open) showRow(row, false);
     state.open = row.id;
     save();
     grid.updateRow(row);
@@ -660,7 +718,7 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
     const lost = failed.find(({ error }) => error instanceof DataError && sessionCodes.has(error.code));
     if (lost) reportListError(lost.error);
     else if (failed.length === 0) messageBar.ok(strings.savedAll(rows.length));
-    // (what failed is in the panel and, through "problem", in the message bar)
+    // (what failed comes through "problem", into the message bar)
     for (const r of rows) grid.updateRow(r);
     grid.reload(true);
     if (rows[0]) grid.setActive(rows[0].id);
@@ -692,7 +750,7 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
   async function deleteSelected(): Promise<void> {
     const rows = grid.selectedRows;
     if (!meta.canDelete || rows.length === 0 || state.asOf) return;
-    if (!window.confirm(strings.deleteConfirm(rows.length, listTitle))) return;
+    if (!window.confirm(strings.deleteConfirm(rows.length, listTitle, meta.history))) return;
     if (del) del.disabled = true;
     let done = 0;
     const failed: string[] = [];
@@ -749,18 +807,16 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
       separator,
       { label: strings.view, icon: "visibility", run: () => openRow(row, false) },
     ];
-    if (meta.canWrite) {
+    if (canWrite) entries.push({ label: strings.edit, icon: "edit", disabled: past, run: () => openRow(row, true) });
+    if (meta.canWrite) entries.push({ label: strings.newAsCopy, icon: "file_copy", disabled: past, run: () => newRecord(row) });
+    if (meta.canDelete) entries.push({ label: strings.deleteRows(n), icon: "delete", disabled: past, run: () => void deleteSelected() });
+    if (!host.panel) {
       entries.push(
-        { label: strings.edit, icon: "edit", disabled: past, run: () => openRow(row, true) },
-        { label: strings.newAsCopy, icon: "file_copy", disabled: past, run: () => newRecord(row) },
+        separator,
+        { label: strings.getLink, icon: "link", run: () => void copyLink(row) },
+        { label: strings.addToScratchpad, icon: "push_pin", run: () => void putOnScratchpad(scratchpadObject(meta, row), meta.title, false) },
       );
     }
-    if (meta.canDelete) entries.push({ label: strings.deleteRows(n), icon: "delete", disabled: past, run: () => void deleteSelected() });
-    entries.push(
-      separator,
-      { label: strings.getLink, icon: "link", run: () => void copyLink(row) },
-      { label: strings.addToScratchpad, icon: "push_pin", run: () => void putOnScratchpad(scratchpadObject(meta, row), meta.title, false) },
-    );
     openMenu(grid.focusElement, entries, strings.rowMenu, { x, y });
   });
 
@@ -847,7 +903,8 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
   grid.setQuery(queryOf(filterbar.value.filter, filterbar.value.search, state.asOf));
   setAuto(state.autoRefresh, false);
   updateToolbar();
-  reopenRecord();
+  if (host.panel?.creating()) newRecord();
+  else reopenRecord();
 
   return { focus: () => grid.focusGrid() };
 }

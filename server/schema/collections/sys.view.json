@@ -1,8 +1,9 @@
 {
   "name": "sys.view",
-  "version": 1,
+  "version": 2,
   "changelog": [
-    "v1: initial: saved views (layouts) and filters of the object lists, personal or shared with all users; named base.view at first"
+    "v1: initial: saved views (layouts) and filters of the object lists, personal or shared with all users; named base.view at first",
+    "v2: menu point ids may contain uppercase letters (individual collections, ind.<name>)"
   ],
   "history": true,
   "jsonSchema": {
@@ -12,7 +13,7 @@
     "additionalProperties": false,
     "properties": {
       "_id": { "bsonType": "objectId", "description": "Primary key" },
-      "list": { "bsonType": "string", "description": "The list (menu point id), e.g. base.device", "pattern": "^[a-z][a-z0-9]*(\\.[a-z][a-z0-9_-]*)+$", "maxLength": 64 },
+      "list": { "bsonType": "string", "description": "The list (menu point id), e.g. base.device", "pattern": "^[a-z][a-z0-9]*(\\.[a-zA-Z][a-zA-Z0-9_-]*)+$", "maxLength": 64 },
       "kind": { "enum": ["view", "filter"], "description": "view: the layout of the list; filter: its filter and quick search" },
       "name": { "bsonType": "string", "description": "Name as the user typed it; no spaces, so the command bar can name it (-v, -f)", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$" },
       "key": { "bsonType": "string", "description": "The name in lowercase: names are unique per list, kind and owner, ignoring case", "pattern": "^[a-z0-9][a-z0-9_.-]{0,39}$" },

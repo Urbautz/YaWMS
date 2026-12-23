@@ -36,7 +36,8 @@ func testDB(t *testing.T) (context.Context, *mongo.Database) {
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
-	db := client.Database(fmt.Sprintf("yawms_test_%d", time.Now().UnixNano()))
+	// An ObjectID, not the time: parallel tests can read the same time on Windows.
+	db := client.Database("yawms_test_" + bson.NewObjectID().Hex())
 	t.Cleanup(func() {
 		_ = db.Drop(context.Background())
 		_ = client.Disconnect(context.Background())

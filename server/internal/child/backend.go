@@ -3,6 +3,8 @@ package child
 import (
 	"context"
 	"fmt"
+	"log/slog"
+	"sync"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
@@ -22,10 +24,12 @@ type backend interface {
 	// ChangePassword returns store.ErrWrongPassword or a *store.PasswordPolicyError if refused.
 	ChangePassword(ctx context.Context, userID bson.ObjectID, current, next, actor string) error
 	SetPasswordChanged(ctx context.Context, sessionID string) error
-	Options(ctx context.Context, u store.User) (store.SelectionOptions, error)
+	Options(ctx context.Context, u store.User, sessionID string) (store.SelectionOptions, error)
 	// RolePermissions returns store.ErrNotFound for an unknown role.
 	RolePermissions(ctx context.Context, role string) ([]string, error)
-	// SaveSelection records sel in the session and as the user's lastSelection.
+	// SaveSelection records sel in the session and as the user's
+	// lastSelection, and claims the device. It returns a
+	// *store.SelectionError if the device is not free any more.
 	SaveSelection(ctx context.Context, sessionID string, userID bson.ObjectID, sel store.Selection, actor string) error
 	// SavePreferences returns a *store.PreferencesError if p is not allowed.
 	SavePreferences(ctx context.Context, userID bson.ObjectID, p store.Preferences, actor string) error
@@ -54,6 +58,7 @@ type backend interface {
 	RemoveCommand(ctx context.Context, userID bson.ObjectID, c store.Command) ([]store.CommandEntry, error)
 
 	// The object lists (lists.go, package list).
+	Catalog(ctx context.Context) (*list.Catalog, error)
 	ListQuery(ctx context.Context, l *list.List, q list.Query) (list.Result, error)
 	ListValues(ctx context.Context, l *list.List, q list.ValuesQuery) ([]list.Value, error)
 	// ListRow returns the row as it is, or with asOf as it was then.
@@ -61,6 +66,14 @@ type backend interface {
 	ListSave(ctx context.Context, l *list.List, req list.SaveRequest, actor string) (list.Row, error)
 	ListDelete(ctx context.Context, l *list.List, req list.DeleteRequest, actor string) error
 	ListHistory(ctx context.Context, l *list.List, id string) (list.HistoryResult, error)
+	// ListTargets returns the records a reference field may name.
+	ListTargets(ctx context.Context, l *list.List, field, search string) ([]list.Target, error)
+
+	// Individual collections and properties (collections.go, store custom.go).
+	// SaveDefinition returns a *store.DefinitionError, store.ErrNotApplied …
+	SaveDefinition(ctx context.Context, c store.CustomCollection, actor string, log *slog.Logger) (store.CustomCollection, error)
+	CollectionRights(ctx context.Context, coll string) ([]store.RoleRights, error)
+	SetCollectionRights(ctx context.Context, coll string, changes []store.RoleRights, actor string) error
 
 	// Comments and documents on records (notes.go, store notes.go). They
 	// return store.ErrNotFound if there is no such record, comment or
@@ -91,14 +104,57 @@ var openBackend = func(ctx context.Context, cfg *config.Config) (backend, error)
 		return nil, err
 	}
 	db := client.Database(cfg.MongoDatabase)
-	s := store.New(db, defs)
-	return &dbBackend{db: db, s: s, lists: list.NewEngine(s)}, nil
+	return &dbBackend{db: db, s: store.New(db, defs), live: store.NewLive(db, defs)}, nil
 }
 
 type dbBackend struct {
-	db    *mongo.Database
-	s     *store.Store
+	db *mongo.Database
+	// s has the definitions of the schema files: for collections that admins
+	// cannot add to. Everything else uses current.
+	s    *store.Store
+	live *store.Live
+
+	mu  sync.Mutex
+	cur *definitions
+}
+
+// definitions are the store, the lists and their engine for the definitions
+// of one moment.
+type definitions struct {
+	*store.Definitions
+	cat   *list.Catalog
 	lists *list.Engine
+}
+
+// current returns the definitions as they are now.
+func (b *dbBackend) current(ctx context.Context) (*definitions, error) {
+	d, err := b.live.Current(ctx)
+	if err != nil {
+		return nil, err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.cur == nil || b.cur.Definitions != d {
+		cat := list.NewCatalog(d.All, d.Custom)
+		b.cur = &definitions{Definitions: d, cat: cat, lists: list.NewEngine(d.Store, cat)}
+	}
+	return b.cur, nil
+}
+
+// engine returns the engine of the definitions that Catalog read last, for
+// the lists it returned.
+func (b *dbBackend) engine(ctx context.Context) (*list.Engine, error) {
+	b.mu.Lock()
+	cur := b.cur
+	b.mu.Unlock()
+	if cur != nil {
+		return cur.lists, nil
+	}
+	cur, err := b.current(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return cur.lists, nil
 }
 
 func (b *dbBackend) Session(ctx context.Context, sessionID string) (store.Session, error) {
@@ -122,8 +178,12 @@ func (b *dbBackend) SetPasswordChanged(ctx context.Context, sessionID string) er
 	return store.SetSessionPasswordChanged(ctx, b.db, sessionID)
 }
 
-func (b *dbBackend) Options(ctx context.Context, u store.User) (store.SelectionOptions, error) {
-	return store.LoadSelectionOptions(ctx, b.db, u)
+func (b *dbBackend) Options(ctx context.Context, u store.User, sessionID string) (store.SelectionOptions, error) {
+	d, err := b.current(ctx)
+	if err != nil {
+		return store.SelectionOptions{}, err
+	}
+	return d.Store.SelectionOptions(ctx, u, sessionID)
 }
 
 func (b *dbBackend) RolePermissions(ctx context.Context, role string) ([]string, error) {
@@ -131,7 +191,11 @@ func (b *dbBackend) RolePermissions(ctx context.Context, role string) ([]string,
 }
 
 func (b *dbBackend) SaveSelection(ctx context.Context, sessionID string, userID bson.ObjectID, sel store.Selection, actor string) error {
-	if err := store.SetSessionSelection(ctx, b.db, sessionID, sel); err != nil {
+	d, err := b.current(ctx)
+	if err != nil {
+		return err
+	}
+	if err := d.Store.SelectWorkplace(ctx, sessionID, userID, sel, actor); err != nil {
 		return err
 	}
 	return b.s.SaveLastSelection(ctx, userID, sel, actor)
@@ -142,7 +206,11 @@ func (b *dbBackend) SavePreferences(ctx context.Context, userID bson.ObjectID, p
 }
 
 func (b *dbBackend) SetFavorite(ctx context.Context, userID bson.ObjectID, id string, favorite bool, actor string) ([]string, error) {
-	return b.s.SetFavorite(ctx, userID, id, favorite, actor)
+	d, err := b.current(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return d.Store.SetFavorite(ctx, userID, id, favorite, actor)
 }
 
 func (b *dbBackend) AddToScratchpad(ctx context.Context, userID bson.ObjectID, e store.ScratchpadEntry, actor string) ([]store.ScratchpadEntry, error) {
@@ -189,31 +257,84 @@ func (b *dbBackend) RemoveCommand(ctx context.Context, userID bson.ObjectID, c s
 	return b.s.RemoveCommand(ctx, userID, c)
 }
 
+func (b *dbBackend) Catalog(ctx context.Context) (*list.Catalog, error) {
+	d, err := b.current(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return d.cat, nil
+}
+
+func (b *dbBackend) SaveDefinition(ctx context.Context, c store.CustomCollection, actor string, log *slog.Logger) (store.CustomCollection, error) {
+	check := func(d store.Definitions) []store.Issue { return list.NewCatalog(d.All, d.Custom).Check(c.Collection) }
+	return b.live.SaveCustom(ctx, c, check, actor, "yawms child", log)
+}
+
+func (b *dbBackend) CollectionRights(ctx context.Context, coll string) ([]store.RoleRights, error) {
+	return b.s.CollectionRights(ctx, coll)
+}
+
+func (b *dbBackend) SetCollectionRights(ctx context.Context, coll string, changes []store.RoleRights, actor string) error {
+	return b.s.SetCollectionRights(ctx, coll, changes, actor)
+}
+
+func (b *dbBackend) ListTargets(ctx context.Context, l *list.List, field, search string) ([]list.Target, error) {
+	en, err := b.engine(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return en.Targets(ctx, l, field, search)
+}
+
 func (b *dbBackend) ListQuery(ctx context.Context, l *list.List, q list.Query) (list.Result, error) {
-	return b.lists.Query(ctx, l, q)
+	en, err := b.engine(ctx)
+	if err != nil {
+		return list.Result{}, err
+	}
+	return en.Query(ctx, l, q)
 }
 
 func (b *dbBackend) ListValues(ctx context.Context, l *list.List, q list.ValuesQuery) ([]list.Value, error) {
-	return b.lists.Values(ctx, l, q)
+	en, err := b.engine(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return en.Values(ctx, l, q)
 }
 
 func (b *dbBackend) ListRow(ctx context.Context, l *list.List, id, asOf string) (list.Row, error) {
-	if asOf != "" {
-		return b.lists.RowAsOf(ctx, l, id, asOf)
+	en, err := b.engine(ctx)
+	if err != nil {
+		return nil, err
 	}
-	return b.lists.Row(ctx, l, id)
+	if asOf != "" {
+		return en.RowAsOf(ctx, l, id, asOf)
+	}
+	return en.Row(ctx, l, id)
 }
 
 func (b *dbBackend) ListDelete(ctx context.Context, l *list.List, req list.DeleteRequest, actor string) error {
-	return b.lists.Delete(ctx, l, req, actor)
+	en, err := b.engine(ctx)
+	if err != nil {
+		return err
+	}
+	return en.Delete(ctx, l, req, actor)
 }
 
 func (b *dbBackend) ListHistory(ctx context.Context, l *list.List, id string) (list.HistoryResult, error) {
-	return b.lists.History(ctx, l, id)
+	en, err := b.engine(ctx)
+	if err != nil {
+		return list.HistoryResult{}, err
+	}
+	return en.History(ctx, l, id)
 }
 
 func (b *dbBackend) ListSave(ctx context.Context, l *list.List, req list.SaveRequest, actor string) (list.Row, error) {
-	return b.lists.Save(ctx, l, req, actor)
+	en, err := b.engine(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return en.Save(ctx, l, req, actor)
 }
 
 func (b *dbBackend) CountNotes(ctx context.Context, r store.RecordRef) (comments, documents int64, err error) {

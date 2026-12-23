@@ -14,7 +14,6 @@ import (
 
 	"github.com/Urbautz/YaWMS/server/internal/auth"
 	"github.com/Urbautz/YaWMS/server/internal/document"
-	"github.com/Urbautz/YaWMS/server/internal/list"
 	"github.com/Urbautz/YaWMS/server/internal/store"
 )
 
@@ -93,8 +92,11 @@ func (h *handler) serveNotes(w http.ResponseWriter, r *http.Request, rest string
 		http.NotFound(w, r)
 		return
 	}
-	l, ok := list.Get(parts[0])
+	l, ok := h.findList(w, r, parts[0])
 	if !ok {
+		return
+	}
+	if l.Derived {
 		writeJSONError(w, http.StatusNotFound, "unknownList")
 		return
 	}

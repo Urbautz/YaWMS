@@ -135,7 +135,8 @@ export function openMenu(anchor: HTMLElement, entries: readonly (MenuEntry | typ
   };
   const onResize = () => close(false);
 
-  document.body.append(menu);
+  // Beside the anchor's modal dialog, the menu could neither be seen nor used.
+  (anchor.closest("dialog[open]") ?? document.body).append(menu);
   const r = at ? new DOMRect(at.x, at.y, 0, 0) : anchor.getBoundingClientRect();
   const w = menu.offsetWidth;
   const h = menu.offsetHeight;

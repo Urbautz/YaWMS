@@ -53,6 +53,9 @@ func (e *InUseError) Error() string {
 // master data, which is rarely deleted; it needs a lock or a check inside
 // the transaction once deletes become frequent.
 func (en *Engine) Delete(ctx context.Context, l *List, req DeleteRequest, actor string) error {
+	if l.Derived {
+		return store.ErrNotFound
+	}
 	oid, err := bson.ObjectIDFromHex(req.ID)
 	if err != nil {
 		return store.ErrNotFound

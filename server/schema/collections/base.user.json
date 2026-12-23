@@ -1,6 +1,6 @@
 {
   "name": "base.user",
-  "version": 11,
+  "version": 13,
   "changelog": [
     "v1: initial",
     "v2: optional mustChangePassword (set for the bootstrapped admin user)",
@@ -12,7 +12,9 @@
     "v8: optional favorites: the menu points the user starred, shown at the top of the menu",
     "v9: optional scratchpad: objects the user put aside (list, record id, code, name, remark), shown on the new tab page",
     "v10: optional listDefaults: the saved view and filter (base.view) each list opens with for the user",
-    "v11: descriptions only: base.view is now sys.view"
+    "v11: descriptions only: base.view is now sys.view",
+    "v12: menu point ids may contain uppercase letters (individual collections, ind.<name>)",
+    "v13: optional preferences.volumeUnit: the unit volumes are shown and entered in"
   ],
   "history": true,
   "historyExclude": ["passwordHash"],
@@ -86,6 +88,7 @@
           "timeZone": { "bsonType": "string", "description": "IANA time zone for dates and times, e.g. Europe/Berlin (existence checked in Go); \"\" = the browser's", "pattern": "^([A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9_+-]+)*)?$", "maxLength": 64 },
           "weightUnit": { "enum": ["mg", "g", "kg", "lb"], "description": "Unit weights are shown and entered in" },
           "lengthUnit": { "enum": ["mm", "cm", "m", "in", "yd"], "description": "Unit lengths are shown and entered in" },
+          "volumeUnit": { "enum": ["ml", "l", "m³", "gal", "ft³"], "description": "Optional: unit volumes are shown and entered in; missing = the browser's convention" },
           "openInSubTab": { "bsonType": "bool", "description": "Optional: records opened from a list open in a sub-tab, not in the detail panel; missing = false" }
         }
       },
@@ -94,7 +97,7 @@
         "description": "Optional: ids of the menu points (auth.Menu) the user starred, in the order they were starred; shown at the top of the menu",
         "uniqueItems": true,
         "maxItems": 50,
-        "items": { "bsonType": "string", "description": "Menu point id, e.g. base.user", "pattern": "^[a-z][a-z0-9]*(\\.[a-z][a-z0-9_-]*)+$", "maxLength": 64 }
+        "items": { "bsonType": "string", "description": "Menu point id, e.g. base.user", "pattern": "^[a-z][a-z0-9]*(\\.[a-zA-Z][a-zA-Z0-9_-]*)+$", "maxLength": 64 }
       },
       "scratchpad": {
         "bsonType": "array",
@@ -105,7 +108,7 @@
           "required": ["list", "id", "code", "at"],
           "additionalProperties": false,
           "properties": {
-            "list": { "bsonType": "string", "description": "The object's list (menu point id), e.g. base.device", "pattern": "^[a-z][a-z0-9]*(\\.[a-z][a-z0-9_-]*)+$", "maxLength": 64 },
+            "list": { "bsonType": "string", "description": "The object's list (menu point id), e.g. base.device", "pattern": "^[a-z][a-z0-9]*(\\.[a-zA-Z][a-zA-Z0-9_-]*)+$", "maxLength": 64 },
             "id": { "bsonType": "string", "description": "The object's record id in its list", "pattern": "^[A-Za-z0-9_.:~-]{1,200}$" },
             "code": { "bsonType": "string", "description": "The object's code when it was put aside; \"\" if it has none", "maxLength": 200 },
             "name": { "bsonType": "string", "description": "Optional: the object's name when it was put aside", "minLength": 1, "maxLength": 200 },
@@ -123,7 +126,7 @@
           "required": ["list", "kind"],
           "additionalProperties": false,
           "properties": {
-            "list": { "bsonType": "string", "description": "The list (menu point id), e.g. base.device", "pattern": "^[a-z][a-z0-9]*(\\.[a-z][a-z0-9_-]*)+$", "maxLength": 64 },
+            "list": { "bsonType": "string", "description": "The list (menu point id), e.g. base.device", "pattern": "^[a-z][a-z0-9]*(\\.[a-zA-Z][a-zA-Z0-9_-]*)+$", "maxLength": 64 },
             "kind": { "enum": ["view", "filter"], "description": "A view or a filter" },
             "view": { "bsonType": "objectId", "description": "The saved view or filter (sys.view _id); missing: the standard layout, or no filter, even if there is a default for everyone" }
           }

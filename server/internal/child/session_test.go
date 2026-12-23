@@ -23,6 +23,7 @@ import (
 	"github.com/Urbautz/YaWMS/server/internal/list"
 	"github.com/Urbautz/YaWMS/server/internal/proc"
 	"github.com/Urbautz/YaWMS/server/internal/store"
+	"github.com/Urbautz/YaWMS/server/schema"
 )
 
 // fakeBackend is an in-memory backend: one session, one user.
@@ -38,11 +39,27 @@ type fakeBackend struct {
 	actor       string
 	fail        error // returned by every call if set
 	closed      bool
-	listSaves   []list.SaveRequest   // ListSave calls (lists_test.go)
-	listDeletes []list.DeleteRequest // ListDelete calls
-	views       []store.SavedView    // saved views and filters (views_test.go)
-	history     []store.CommandEntry // command bar history
-	notes       []fakeNote           // comments and documents (notes_test.go)
+	listSaves   []list.SaveRequest       // ListSave calls (lists_test.go)
+	listDeletes []list.DeleteRequest     // ListDelete calls
+	views       []store.SavedView        // saved views and filters (views_test.go)
+	history     []store.CommandEntry     // command bar history
+	notes       []fakeNote               // comments and documents (notes_test.go)
+	custom      []store.CustomCollection // base.collection (collections_test.go)
+}
+
+func (f *fakeBackend) Catalog(context.Context) (*list.Catalog, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return testCatalog(f.custom), f.fail
+}
+
+// testCatalog holds the lists with the given definitions.
+func testCatalog(custom []store.CustomCollection) *list.Catalog {
+	defs, err := store.LoadDefinitions(schema.FS)
+	if err != nil {
+		panic(err)
+	}
+	return list.NewCatalog(store.Customize(defs, custom), slices.Clone(custom))
 }
 
 func (f *fakeBackend) Session(_ context.Context, id string) (store.Session, error) {
@@ -100,7 +117,7 @@ func (f *fakeBackend) SetPasswordChanged(_ context.Context, id string) error {
 	return f.fail
 }
 
-func (f *fakeBackend) Options(_ context.Context, u store.User) (store.SelectionOptions, error) {
+func (f *fakeBackend) Options(_ context.Context, u store.User, _ string) (store.SelectionOptions, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.options, f.fail
@@ -676,8 +693,8 @@ func TestMenuAPI(t *testing.T) {
 	// The chosen role counts, not all roles of the user.
 	c.expect("POST", "/api/session/selection", `{"warehouse":"WH1","role":"ADMIN"}`, http.StatusNoContent)
 	body := c.expect("GET", "/api/menu", "", http.StatusOK, `"role":"ADMIN"`, `"id":"base.config"`, `"write.permissions"`)
-	if strings.Count(body, `"name":"write"`) != 7 {
-		t.Errorf("ADMIN should have write on all 7 Base items: %s", body)
+	if strings.Count(body, `"name":"write"`) != 8 {
+		t.Errorf("ADMIN should have write on all 8 Base items: %s", body)
 	}
 
 	// A role taken away from the user, or deleted, grants nothing.

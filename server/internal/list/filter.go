@@ -27,6 +27,7 @@ import (
 //     the value may occur anywhere ("contains").
 //   - number, int: a JSON number or a string with a decimal number.
 //   - bool: true or false.
+//   - choice: the key of an option; date: "YYYY-MM-DD".
 //   - datetime: "YYYY-MM-DD", a whole day in the request's time zone (eq is
 //     that day, gt after it, le up to its end …), or an RFC 3339 instant.
 //
@@ -337,8 +338,17 @@ func parseValue(f *Field, raw json.RawMessage) (any, string) {
 		return nil, ""
 	}
 	switch f.Type {
-	case TypeCode, TypeString, TypeText:
+	case TypeCode, TypeString, TypeText, TypeChoice:
 		return stringValue(raw)
+	case TypeDate:
+		s, reason := stringValue(raw)
+		if reason == "" && !validDay(s) {
+			reason = ReasonValue
+		}
+		if reason != "" {
+			return nil, reason
+		}
+		return s, ""
 	case TypeBool:
 		var b bool
 		if err := json.Unmarshal(raw, &b); err != nil {
@@ -422,7 +432,9 @@ func (c *compiler) timeValue(raw json.RawMessage) (time.Time, time.Time, string)
 }
 
 // compileSearch returns the match document of the quick search: every word
-// must occur (case-insensitive) in at least one of the list's search fields.
+// must occur (case-insensitive) in at least one of the list's search fields:
+// in a text as it is stored, in a choice or status in the title of its
+// value, in a number in its digits (a decimal comma counts as a point).
 func (c *compiler) compileSearch(search string) (bson.D, error) {
 	search = strings.TrimSpace(search)
 	if search == "" {
@@ -439,7 +451,12 @@ func (c *compiler) compileSearch(search string) (bson.D, error) {
 	for _, w := range words {
 		var or bson.A
 		for _, name := range c.l.Search {
-			or = append(or, bson.D{{Key: name, Value: bson.Regex{Pattern: regexp.QuoteMeta(w), Options: "i"}}})
+			if m := searchField(c.l, name, w); m != nil {
+				or = append(or, m)
+			}
+		}
+		if len(or) == 0 { // a word that no field can have: nothing matches
+			or = append(or, bson.D{{Key: "_id", Value: bson.D{{Key: "$exists", Value: false}}}})
 		}
 		and = append(and, bson.D{{Key: "$or", Value: or}})
 	}
@@ -447,6 +464,40 @@ func (c *compiler) compileSearch(search string) (bson.D, error) {
 		return and[0].(bson.D), nil
 	}
 	return bson.D{{Key: "$and", Value: and}}, nil
+}
+
+var searchNumberRE = regexp.MustCompile(`^-?[0-9]*\.?[0-9]*$`)
+
+// searchField returns the match document of the search word w in the field
+// name; nil if the field cannot have it.
+func searchField(l *List, name, w string) bson.D {
+	contains := bson.Regex{Pattern: regexp.QuoteMeta(w), Options: "i"}
+	f, _ := l.Field(name)
+	switch f.Type {
+	case TypeChoice:
+		var keys bson.A
+		for _, o := range f.Options {
+			if strings.Contains(strings.ToLower(o.Title), strings.ToLower(w)) {
+				keys = append(keys, o.Value)
+			}
+		}
+		if len(keys) == 0 {
+			return nil
+		}
+		return bson.D{{Key: name, Value: bson.D{{Key: "$in", Value: keys}}}}
+	case TypeInt, TypeNumber:
+		digits := strings.ReplaceAll(w, ",", ".")
+		if !searchNumberRE.MatchString(digits) || strings.Trim(digits, "-.") == "" {
+			return nil
+		}
+		return bson.D{{Key: "$expr", Value: bson.D{{Key: "$regexMatch", Value: bson.D{
+			{Key: "input", Value: bson.D{{Key: "$toString", Value: "$" + name}}},
+			{Key: "regex", Value: regexp.QuoteMeta(digits)},
+		}}}}}
+	case TypeBool, TypeDateTime:
+		return nil
+	}
+	return bson.D{{Key: name, Value: contains}}
 }
 
 // and combines match documents, leaving out empty ones.

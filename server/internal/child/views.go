@@ -92,9 +92,8 @@ type defaultViewRequest struct {
 
 func (h *handler) serveViews(w http.ResponseWriter, r *http.Request, rest string) {
 	id, action, _ := strings.Cut(rest, "/")
-	l, ok := list.Get(id)
+	l, ok := h.findList(w, r, id)
 	if !ok {
-		writeJSONError(w, http.StatusNotFound, "unknownList")
 		return
 	}
 	switch action {

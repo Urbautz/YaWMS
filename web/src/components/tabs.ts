@@ -36,6 +36,11 @@
 // parent's). Sub-tabs are one level deep: what a sub-tab opens becomes a
 // sub-tab of the same list's tab.
 //
+// A function can open parts of what it shows in sub-tabs ("part"), e.g. a
+// property of a collection (collections.ts): they hand their result back to
+// the function's tab. Closing a tab whose view has unsaved changes asks
+// first.
+//
 // A deep link to a record (core/deeplink.ts) opens it in a sub-tab of a tab
 // with its list, else in a tab of its own.
 //
@@ -53,11 +58,13 @@ import { byId } from "../core/dom.ts";
 import { invalidateMenu, type MenuItem } from "../core/menu.ts";
 import type { ScratchpadEntry } from "../core/scratchpad.ts";
 import type { YawmsRecord } from "../grid/record.ts";
-import { renderFunction } from "./funcview.ts";
+import { renderCollectionPart } from "./collections.ts";
+import { type OpenPart, renderFunction } from "./funcview.ts";
 import type { OpenRecord } from "./listview.ts";
 import { messageBar } from "./messagebar.ts";
 import { renderNewTab, type View } from "./newtab.ts";
 import { maxSelection, renderRecordTab, type RecordState } from "./recordview.ts";
+import type { PartDelivery } from "./collections.ts";
 import { type OpenRelated, renderRelatedTab, type Scope, scopeTitle } from "./related.ts";
 
 /** All user-visible strings of the tabs, ready for the i18n catalog. */
@@ -73,17 +80,18 @@ const strings = {
   keepOpen: "Keep open",
   tooMany: (max: number) => `You can have at most ${max} tabs open. Close one first.`,
   openedInNewTab: (title: string) => `${title} opened in a new tab.`,
+  discard: "Discard the changes?",
 } as const;
 
-/** What a tab shows: the new tab page, a function of the main menu, one record of a list, or a related list of a record. */
-type TabKind = "start" | "function" | "record" | "related";
+/** What a tab shows: the new tab page, a function of the main menu, one record of a list, a related list of a record, or a part of what a function shows. */
+type TabKind = "start" | "function" | "record" | "related" | "part";
 
 /** What a tab shows at one point of its history. */
 interface Content {
   kind: TabKind;
   /** The menu point of a function tab, e.g. "base.user"; of a record tab, its list. */
   item?: string;
-  /** The record of a record tab. */
+  /** The record of a record tab; the key of a part. */
   record?: string;
   /** What a related tab shows of its list (item): the records that refer to one record. */
   scope?: Scope;
@@ -173,6 +181,17 @@ export function initTabs(link?: RecordLink): void {
   document.addEventListener("yawms:selection", () => {
     invalidateMenu();
     for (const v of views.values()) v.refresh();
+  });
+
+  // Collections were changed (collections.ts): other menu points and fields.
+  document.addEventListener("yawms:definitions", (ev) => {
+    const origin = (ev as CustomEvent<Element>).detail;
+    invalidateMenu();
+    for (const [id, v] of views) {
+      const panel = panels.get(id);
+      const editing = [...(panel?.querySelectorAll("yawms-record") ?? [])].some((r) => (r as YawmsRecord).dirty);
+      if (!editing && !panel?.contains(origin)) v.refresh();
+    }
   });
 
   initCollapse();
@@ -457,7 +476,7 @@ export function goBack(id = active): boolean {
   if (!tab) return false;
   // A record or related list goes back to its list, unless it was opened in
   // this tab from the new tab page (the scratchpad).
-  if ((tab.kind === "record" || tab.kind === "related") && (tab.parent || tab.back.length === 0)) {
+  if ((tab.kind === "record" || tab.kind === "related" || tab.kind === "part") && (tab.parent || tab.back.length === 0)) {
     showList(tab);
     return true;
   }
@@ -503,13 +522,14 @@ function retitle(tab: Tab, title: string, icon: string): void {
   save();
 }
 
-/** Closes tab id, with its sub-tabs. */
-function closeTab(id: string, fromKeyboard: boolean): void {
+/** Closes tab id, with its sub-tabs; unless force, it asks first if one of them has unsaved changes. Returns false if the user said no. */
+function closeTab(id: string, fromKeyboard: boolean, force = false): boolean {
   const i = tabs.findIndex((t) => t.id === id);
-  if (i < 0) return;
+  if (i < 0) return true;
   const hadFocus = list.contains(document.activeElement);
   const parent = tabs[i]!.parent;
   const gone = new Set([id, ...tabs.filter((t) => t.parent === id).map((t) => t.id)]);
+  if (!force && [...gone].some((g) => views.get(g)?.dirty === true) && !window.confirm(strings.discard)) return false;
   tabs = tabs.filter((t) => !gone.has(t.id));
   for (const g of gone) {
     panels.get(g)?.remove();
@@ -527,6 +547,23 @@ function closeTab(id: string, fromKeyboard: boolean): void {
     if (next) next.focus();
     else byId("tab-empty-new", HTMLButtonElement).focus();
   }
+  return true;
+}
+
+/** The part sub-tabs of tab id. */
+function partsOf(id: string): Tab[] {
+  return tabs.filter((t) => t.parent === id && t.kind === "part");
+}
+
+/** Opens part as a sub-tab of tab from; the sub-tab with its key, if there is one, is shown instead. */
+function openPartFrom(from: Tab, part: OpenPart): void {
+  const open = partsOf(from.id).find((t) => t.record === part.key);
+  if (open) {
+    select(open.id, true);
+    views.get(open.id)?.focus();
+    return;
+  }
+  openChild(from.id, { kind: "part", item: from.item!, record: part.key, title: part.title, icon: part.icon, state: part.state, id: newId(), back: [] });
 }
 
 function select(id: string, focus: boolean): void {
@@ -667,6 +704,49 @@ function fill(panel: HTMLElement, t: Tab): void {
         openRelated: (rel) => {
           if (tabs.includes(t)) openRelatedFrom(t, rel);
         },
+        openPart: (part) => {
+          if (tabs.includes(t)) openPartFrom(t, part);
+        },
+        parts: {
+          dirty: () => partsOf(t.id).some((p) => views.get(p.id)?.dirty === true),
+          close: () => {
+            for (const p of partsOf(t.id)) closeTab(p.id, false, true);
+          },
+        },
+      }),
+    );
+    return;
+  }
+  if (t.kind === "part" && t.item && t.record) {
+    views.set(
+      t.id,
+      renderCollectionPart(panel, recordTemplate, {
+        get state() {
+          return t.state;
+        },
+        saveState: (state) => {
+          if (!tabs.includes(t)) return;
+          t.state = state;
+          save();
+        },
+        get backTitle() {
+          return parentOf(t)?.title;
+        },
+        toList: () => showList(t),
+        close: () => {
+          if (!tabs.includes(t)) return;
+          closeTab(t.id, false, true);
+          const next = views.get(active);
+          if (next) next.focus();
+          else byId("tab-empty-new", HTMLButtonElement).focus();
+        },
+        deliver: (result) => {
+          const target = t.parent ? panels.get(t.parent) : undefined;
+          if (!target) return undefined;
+          const detail: PartDelivery = { panel: target, result };
+          document.dispatchEvent(new CustomEvent<PartDelivery>("yawms:part", { detail }));
+          return detail.answer;
+        },
       }),
     );
     return;
@@ -788,7 +868,7 @@ function restore(): Saved | undefined {
     .map((t): Tab | undefined => {
       const content = parseContent(t);
       if (!content) return undefined;
-      if (content.kind === "record" || content.kind === "related") {
+      if (content.kind === "record" || content.kind === "related" || content.kind === "part") {
         // A sub-tab, if its list's tab comes before it.
         const tab: Tab = { ...content, id: t.id, back: [] };
         if (typeof t.parent === "string") tab.parent = t.parent;
@@ -831,6 +911,12 @@ function parseContent(raw: unknown): Content | undefined {
     // The selection it was opened with (recordview.ts): up to maxSelection records.
     if (typeof c.state === "object" && c.state !== null && JSON.stringify(c.state).length <= maxRecordStateSize) out.state = c.state;
     return out;
+  }
+  if (c.kind === "part" && typeof c.item === "string" && itemPattern.test(c.item) && typeof c.record === "string" && c.record.length <= 200) {
+    if (typeof c.state !== "object" || c.state === null || JSON.stringify(c.state).length > maxRecordStateSize) return undefined;
+    const title = typeof c.title === "string" && c.title.length <= 200 ? c.title : c.item;
+    const icon = typeof c.icon === "string" && /^[a-z0-9_]{1,40}$/.test(c.icon) ? c.icon : "edit_note";
+    return { kind: "part", item: c.item, record: c.record, title, icon, state: c.state };
   }
   if (c.kind === "related" && typeof c.item === "string" && itemPattern.test(c.item)) {
     const scope = parseScope(c.scope);

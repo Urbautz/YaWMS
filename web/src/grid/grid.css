@@ -63,7 +63,7 @@
   }
 }
 
-:is(yawms-grid, yawms-filterbar, yawms-record, .lv) :is(select, textarea) {
+:is(yawms-grid, yawms-filterbar, yawms-record, .lv, .cx-part) :is(select, textarea) {
   height: var(--control-h);
   padding: 0 var(--sp-3);
   background: var(--c-surface-2);
@@ -343,7 +343,8 @@ yawms-grid {
 
 /* The bars on top of the grid and of the detail panel: side by side, so one height and one colour */
 yawms-grid,
-yawms-record {
+yawms-record,
+.cx-panel {
   --g-bar-h: max(40px, calc(var(--control-h) + 2 * var(--sp-2) + 1px));
 }
 
@@ -582,6 +583,10 @@ yawms-record {
   font-weight: 600;
   text-align: left;
   cursor: pointer;
+
+  &.g-fixed {
+    cursor: default;
+  }
 
   &:hover {
     color: var(--c-text);
@@ -1191,9 +1196,14 @@ yawms-filterbar {
     }
   }
 
-  & .fb-suggest-empty {
+  & .fb-suggest-empty,
+  & .fb-off {
     color: var(--c-text-faint);
     cursor: default;
+  }
+
+  & li.fb-off:hover {
+    background: none;
   }
 }
 
@@ -1461,21 +1471,6 @@ yawms-record {
   background: var(--c-surface-2);
   border: 1px solid var(--c-border-strong);
   border-radius: var(--radius);
-}
-
-.rec-message {
-  margin: var(--sp-3) var(--sp-4) 0;
-  padding: var(--sp-3) var(--sp-4);
-  border-radius: var(--radius);
-
-  &.rec-ok {
-    background: var(--c-accent-soft);
-  }
-
-  &.rec-error {
-    background: var(--c-danger-soft);
-    color: var(--c-danger);
-  }
 }
 
 /* the fields and the related lists, scrolling under the bar */

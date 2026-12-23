@@ -1,10 +1,11 @@
 {
   "name": "base.role",
-  "version": 3,
+  "version": 4,
   "changelog": [
     "v1: initial",
     "v2: JSON schema file; history enabled",
-    "v3: permissions in the format <menu point>:<right> or * (docs/DATA_MODEL.md); entries in another format are removed"
+    "v3: permissions in the format <menu point>:<right> or * (docs/DATA_MODEL.md); entries in another format are removed",
+    "v4: permissions may name individual collections, e.g. ind.Pallet:read"
   ],
   "history": true,
   "jsonSchema": {
@@ -21,7 +22,7 @@
         "bsonType": "array",
         "description": "Access rights: <menu point>:<right>, e.g. base.user:read, base.user:write.password, base.*:read, *:history, or * for everything (server/internal/auth)",
         "uniqueItems": true,
-        "items": { "bsonType": "string", "description": "Permission", "maxLength": 100, "pattern": "^(\\*|(\\*|[a-z][a-zA-Z0-9]{0,39}\\.(\\*|[a-z][a-zA-Z0-9]{0,39})):(\\*|[a-z][a-zA-Z0-9]{0,39}(\\.[a-z][a-zA-Z0-9]{0,39}){0,3}))$" }
+        "items": { "bsonType": "string", "description": "Permission", "maxLength": 100, "pattern": "^(\\*|(\\*|[a-z][a-zA-Z0-9]{0,39}\\.(\\*|[a-zA-Z][a-zA-Z0-9_-]{0,39})):(\\*|[a-z][a-zA-Z0-9]{0,39}(\\.[a-z][a-zA-Z0-9]{0,39}){0,3}))$" }
       },
       "allowedDeviceTypes": {
         "bsonType": "array",

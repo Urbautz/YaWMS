@@ -18,6 +18,8 @@ export const weightUnits = ["mg", "g", "kg", "lb"] as const;
 export type WeightUnit = (typeof weightUnits)[number];
 export const lengthUnits = ["mm", "cm", "m", "in", "yd"] as const;
 export type LengthUnit = (typeof lengthUnits)[number];
+export const volumeUnits = ["ml", "l", "m³", "gal", "ft³"] as const;
+export type VolumeUnit = (typeof volumeUnits)[number];
 
 /** base.user preferences (server/internal/store/preferences.go). */
 export interface Preferences {
@@ -36,6 +38,8 @@ export interface Preferences {
   timeZone: string;
   weightUnit: WeightUnit;
   lengthUnit: LengthUnit;
+  /** Stored settings from before volumes have "": the browser's convention. */
+  volumeUnit: VolumeUnit | "";
   /** Records opened from a list open in a sub-tab, not in the detail panel. Missing: false. */
   openInSubTab?: boolean;
 }
@@ -54,6 +58,7 @@ export function setPreferences(p: Preferences): void {
   const next = { ...p };
   if (next.timeZone !== "" && !validTimeZone(next.timeZone)) next.timeZone = "";
   if (next.thousandsSeparator === next.decimalSeparator) next.thousandsSeparator = "";
+  if (!(volumeUnits as readonly string[]).includes(next.volumeUnit)) next.volumeUnit = defaultPreferences().volumeUnit;
   current = next;
   wallFormat = undefined;
 }
@@ -124,6 +129,7 @@ export function defaultPreferences(locale?: string): Preferences {
     timeZone: "",
     weightUnit: imperial ? "lb" : "kg",
     lengthUnit: imperial ? "in" : "m",
+    volumeUnit: imperial ? "gal" : "l",
     openInSubTab: false,
   };
 }
@@ -260,6 +266,22 @@ export function decimalInput(v: unknown, maxFrac = 15, p: Preferences = current)
   return `${r.neg ? "-" : ""}${r.int}${r.frac ? `${p.decimalSeparator}${r.frac}` : ""}`;
 }
 
+/** A decimal rounded half away from zero to at most max decimals, as a plain decimal string; undefined if v is no number. */
+export function roundDecimal(v: unknown, max: number): string | undefined {
+  const d = toDec(v);
+  return d && decString(round(d, max));
+}
+
+/** Compares two decimals exactly: < 0, 0 or > 0; undefined if one is no number. */
+export function compareDecimal(a: unknown, b: unknown): number | undefined {
+  const x = toDec(a);
+  const y = toDec(b);
+  if (!x || !y) return undefined;
+  const scale = Math.max(x.frac.length, y.frac.length);
+  const d = scaled(x, scale) - scaled(y, scale);
+  return d < 0n ? -1 : d > 0n ? 1 : 0;
+}
+
 // --- Amounts ---
 
 const currencyCache = new Map<string, { symbol: string; minor: number }>();
@@ -294,9 +316,12 @@ export function formatCurrency(v: unknown, currency = "EUR", p: Preferences = cu
 
 // --- Units ---
 
-type Dimension = "weight" | "length";
+export type Dimension = "weight" | "length" | "volume";
 
-/** Each unit as a multiple of its dimension's base unit (kg, m); exact decimals. */
+/** The unit each dimension's values are stored in when nothing else is said. */
+export const baseUnits: Record<Dimension, string> = { weight: "kg", length: "m", volume: "l" };
+
+/** Each unit as a multiple of its dimension's base unit (kg, m, l); exact decimals. */
 const unitFactors: Record<string, { dim: Dimension; factor: string }> = {
   mg: { dim: "weight", factor: "0.000001" },
   g: { dim: "weight", factor: "0.001" },
@@ -308,13 +333,24 @@ const unitFactors: Record<string, { dim: Dimension; factor: string }> = {
   m: { dim: "length", factor: "1" },
   in: { dim: "length", factor: "0.0254" },
   yd: { dim: "length", factor: "0.9144" },
+  ml: { dim: "volume", factor: "0.001" },
+  l: { dim: "volume", factor: "1" },
+  "m³": { dim: "volume", factor: "1000" },
+  gal: { dim: "volume", factor: "3.785411784" },
+  "ft³": { dim: "volume", factor: "28.316846592" },
 };
+
+/** The dimension of unit; undefined for a unit YaWMS does not convert. */
+export function unitDimension(unit: string | undefined): Dimension | undefined {
+  return unit ? unitFactors[unit]?.dim : undefined;
+}
 
 /** The unit values stored in unit are shown and entered in: the preferred one of its dimension, else unit itself. */
 export function displayUnit(unit: string | undefined, p: Preferences = current): string {
   if (!unit) return "";
   const u = unitFactors[unit];
   if (!u) return unit;
+  if (u.dim === "volume") return p.volumeUnit || defaultPreferences().volumeUnit;
   return u.dim === "weight" ? p.weightUnit : p.lengthUnit;
 }
 

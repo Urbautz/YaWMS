@@ -1,8 +1,9 @@
 {
   "name": "sys.comment",
-  "version": 1,
+  "version": 2,
   "changelog": [
-    "v1: initial: comments of users on the records of any list; named base.comment at first"
+    "v1: initial: comments of users on the records of any list; named base.comment at first",
+    "v2: menu point ids may contain uppercase letters (individual collections, ind.<name>)"
   ],
   "history": true,
   "jsonSchema": {
@@ -12,7 +13,7 @@
     "additionalProperties": false,
     "properties": {
       "_id": { "bsonType": "objectId", "description": "Primary key" },
-      "list": { "bsonType": "string", "description": "The record's list (menu point id), e.g. base.device", "pattern": "^[a-z][a-z0-9]*(\\.[a-z][a-z0-9_-]*)+$", "maxLength": 64 },
+      "list": { "bsonType": "string", "description": "The record's list (menu point id), e.g. base.device", "pattern": "^[a-z][a-z0-9]*(\\.[a-zA-Z][a-zA-Z0-9_-]*)+$", "maxLength": 64 },
       "record": { "bsonType": "objectId", "description": "The record's _id in its collection" },
       "text": { "bsonType": "string", "description": "The comment, plain text", "minLength": 1, "maxLength": 4000 },
       "author": { "bsonType": "string", "description": "Username (base.user) of who added it", "pattern": "^[a-z0-9][a-z0-9._@-]{0,63}$" },

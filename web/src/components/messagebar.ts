@@ -241,7 +241,8 @@ function renderHistory(): void {
 export const messageBar = {
   /** link: shown after the text, e.g. a link just copied. */
   ok: (text: string, link?: string): void => show("ok", text, undefined, link),
-  error: (text: string): void => show("error", text),
+  /** act: what may help, e.g. reload. */
+  error: (text: string, act?: MessageAction): void => show("error", text, act),
   info: (text: string, act?: MessageAction, link?: string): void => show("info", text, act, link),
   /** A neutral status line, not kept in the history (see above); icon is a Material icon name. */
   status: (text: string, icon = "check"): void => showStatus(text, icon),

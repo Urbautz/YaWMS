@@ -41,7 +41,14 @@ type Collection struct {
 
 	History        bool     // changes are recorded in <Name>.history (versioned.go)
 	HistoryExclude []string // fields never copied into the history, e.g. passwordHash
-	HistoryOf      string   // set on a history collection: the name of its main collection
+	// Statuses are the rules of the status fields, by field (status.go).
+	Statuses map[string]StatusRules
+	// Versioned: documents have a version and change only through the store,
+	// but no history is recorded (an individual collection without history).
+	Versioned bool
+	// Custom: the definition contains additions from base.collection (custom.go).
+	Custom    bool
+	HistoryOf string // set on a history collection: the name of its main collection
 }
 
 // validator returns the collection's validator, or nil if it must have none.
@@ -65,6 +72,7 @@ type CollectionStatus struct {
 	// RenameFrom is set while the collection, or its record in base.schema,
 	// still has this former name; the other fields then describe that one.
 	RenameFrom string
+	Custom     bool // the definition contains additions of an admin
 }
 
 // UpToDate reports whether nothing needs to be done.
@@ -80,6 +88,8 @@ func (s CollectionStatus) Drift() bool {
 
 func (s CollectionStatus) String() string {
 	switch {
+	case s.Drift() && s.Custom:
+		return "customized, will be applied"
 	case s.DBVersion > s.Version:
 		return fmt.Sprintf("database has v%d, binary only knows v%d", s.DBVersion, s.Version)
 	case s.RenameFrom != "":
@@ -122,6 +132,18 @@ func (r SchemaReport) UpToDate() bool {
 	return true
 }
 
+// Usable reports whether every collection is up to date, or differs only by
+// additions of an admin that could not be applied yet (ErrNotApplied): the
+// system can run, and Dad applies them when it starts.
+func (r SchemaReport) Usable() bool {
+	for _, s := range r.Collections {
+		if !s.UpToDate() && !(s.Custom && (s.Drift() || s.DBVersion == 0)) {
+			return false
+		}
+	}
+	return true
+}
+
 // CheckSchema compares the database with the definitions. It changes nothing.
 func CheckSchema(ctx context.Context, db *mongo.Database, defs []Collection) (SchemaReport, error) {
 	var rep SchemaReport
@@ -142,7 +164,7 @@ func CheckSchema(ctx context.Context, db *mongo.Database, defs []Collection) (Sc
 	managed := make(map[string]bool, len(defs))
 	for _, d := range defs {
 		managed[d.Name] = true
-		st := CollectionStatus{Name: d.Name, Version: d.Version, DBVersion: versions[d.Name]}
+		st := CollectionStatus{Name: d.Name, Version: d.Version, DBVersion: versions[d.Name], Custom: d.Custom}
 		opts, ok := existing[d.Name]
 		if d.FormerName != "" {
 			oldOpts, oldExists := existing[d.FormerName]
@@ -273,7 +295,7 @@ func ensureStructure(ctx context.Context, db *mongo.Database, d Collection, st C
 		log.Info("collection created", "version", d.Version)
 
 	case !st.ValidatorCurrent:
-		if st.Drift() {
+		if st.Drift() && !d.Custom {
 			log.Warn("validator differs from its definition at the same version: changed outside YaWMS, "+
 				"or the schema file was edited without raising its version; applying the definition", "version", d.Version)
 		}

@@ -87,11 +87,15 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger, opts Options
 	defer cancel()
 
 	// Only Dad changes the schema; Mum works on an up-to-date database only.
-	rep, err := store.CheckSchema(sctx, db, defs)
+	effective, err := store.EffectiveDefinitions(sctx, db, defs)
+	if err != nil {
+		return fmt.Errorf("individual definitions: %w", err)
+	}
+	rep, err := store.CheckSchema(sctx, db, effective)
 	if err != nil {
 		return fmt.Errorf("check schema: %w", err)
 	}
-	if !rep.UpToDate() {
+	if !rep.Usable() {
 		return errors.New("database schema does not match this binary; Dad updates it when it starts")
 	}
 
@@ -131,7 +135,7 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger, opts Options
 	f.findUser = func(ctx context.Context, username string) (store.LoginUser, error) {
 		return store.FindLoginUser(ctx, db, username)
 	}
-	f.persist = dbSessions{db}
+	f.persist = dbSessions{db: db, live: store.NewLive(db, defs)}
 	srv := &http.Server{
 		Handler:           f,
 		ReadHeaderTimeout: 10 * time.Second,
@@ -152,9 +156,12 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger, opts Options
 			Exe: opts.Executable, Args: []string{"dad", "-spawned"},
 			Host: host, Timeout: cfg.HeartbeatTimeout, Log: log,
 		},
-		OnTick: func() { f.expireIdle(cfg.SessionIdleTimeout, childGrace) },
-		Fatal:  serveErr,
-		Log:    log,
+		OnTick: func() {
+			f.expireIdle(cfg.SessionIdleTimeout, childGrace)
+			f.dropEnded(ctx, childGrace)
+		},
+		Fatal: serveErr,
+		Log:   log,
 	}.Run(ctx)
 	if errors.Is(runErr, http.ErrServerClosed) {
 		runErr = nil
@@ -176,7 +183,10 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger, opts Options
 }
 
 // dbSessions keeps logged-in sessions in sys.session.
-type dbSessions struct{ db *mongo.Database }
+type dbSessions struct {
+	db   *mongo.Database
+	live *store.Live
+}
 
 func (d dbSessions) Create(ctx context.Context, s store.Session) error {
 	return store.CreateSession(ctx, d.db, s)
@@ -190,6 +200,19 @@ func (d dbSessions) Touch(ctx context.Context, tokenHash string, lastSeen, expir
 	return store.TouchSession(ctx, d.db, tokenHash, lastSeen, expires)
 }
 
+// Delete ends the session and releases its device. The session must go even
+// if the device cannot be released: it is free anyway once it has no session.
 func (d dbSessions) Delete(ctx context.Context, tokenHash string) error {
-	return store.DeleteSession(ctx, d.db, tokenHash)
+	defs, err := d.live.Current(ctx)
+	if err == nil {
+		err = defs.Store.EndSession(ctx, tokenHash, store.ActorMum)
+	}
+	if err == nil {
+		return nil
+	}
+	return errors.Join(err, store.DeleteSession(ctx, d.db, tokenHash))
+}
+
+func (d dbSessions) Ended(ctx context.Context, tokenHashes []string) ([]string, error) {
+	return store.EndedSessions(ctx, d.db, tokenHashes)
 }

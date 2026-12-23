@@ -553,14 +553,16 @@ export function initCommandBar(host: CommandHost): void {
     }
   });
 
-  // Another role: other functions, other lists.
-  document.addEventListener("yawms:selection", () => {
-    fns = undefined;
-    searchFields.clear();
-    asked.clear();
-    askedViews.clear();
-    if (isOpen()) open();
-  });
+  // Another role, or changed collections: other functions, other lists.
+  for (const type of ["yawms:selection", "yawms:definitions"]) {
+    document.addEventListener(type, () => {
+      fns = undefined;
+      searchFields.clear();
+      asked.clear();
+      askedViews.clear();
+      if (isOpen()) open();
+    });
+  }
   for (const type of ["yawms:favorites", "yawms:scratchpad"]) {
     document.addEventListener(type, () => {
       if (isOpen() && parseCommand(input.value).name === "") update();

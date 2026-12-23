@@ -39,7 +39,7 @@ func (e *ScratchpadError) Error() string { return "invalid scratchpad entry: " +
 
 // Kept equal to the patterns of the schema (a test checks it).
 var (
-	scratchpadListPattern = regexp.MustCompile(`^[a-z][a-z0-9]*(\.[a-z][a-z0-9_-]*)+$`)
+	scratchpadListPattern = regexp.MustCompile(`^[a-z][a-z0-9]*(\.[a-zA-Z][a-zA-Z0-9_-]*)+$`)
 	scratchpadIDPattern   = regexp.MustCompile(`^[A-Za-z0-9_.:~-]{1,200}$`)
 )
 

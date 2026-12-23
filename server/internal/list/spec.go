@@ -12,7 +12,13 @@
 // MongoDB (engine.go).
 package list
 
-import "slices"
+import (
+	"slices"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
+
+	"github.com/Urbautz/YaWMS/server/internal/store"
+)
 
 // FieldType says how a field is stored, shown, filtered and edited.
 type FieldType string
@@ -30,6 +36,11 @@ const (
 	TypeInt      FieldType = "int"
 	TypeBool     FieldType = "bool"
 	TypeDateTime FieldType = "datetime"
+	// TypeDate is a calendar day, stored as text "YYYY-MM-DD": no time zone.
+	TypeDate FieldType = "date"
+	// TypeChoice is one of a fixed set of values (Options). A status field
+	// is a choice whose value may only change along Transitions.
+	TypeChoice FieldType = "choice"
 )
 
 // Filter operators (filter.go).
@@ -59,6 +70,8 @@ var opsByType = map[FieldType][]string{
 	TypeInt:      {OpEq, OpNe, OpGt, OpGe, OpLt, OpLe, OpBetween, OpIn, OpNotIn, OpEmpty, OpNotEmpty},
 	TypeBool:     {OpEq, OpNe},
 	TypeDateTime: {OpEq, OpNe, OpGt, OpGe, OpLt, OpLe, OpBetween, OpEmpty, OpNotEmpty},
+	TypeDate:     {OpEq, OpNe, OpGt, OpGe, OpLt, OpLe, OpBetween, OpIn, OpNotIn, OpEmpty, OpNotEmpty},
+	TypeChoice:   {OpEq, OpNe, OpIn, OpNotIn, OpEmpty, OpNotEmpty},
 }
 
 // Field is one field of a listed collection: a column of the grid, a
@@ -87,6 +100,15 @@ type Field struct {
 	MinLength int    `json:"minLength,omitempty"`
 	MaxLength int    `json:"maxLength,omitempty"`
 	Positive  bool   `json:"positive,omitempty"`
+	// Min and Max limit numbers (decimal text) and dates ("YYYY-MM-DD"),
+	// Decimals the decimals of a number (nil: any).
+	Min      string `json:"min,omitempty"`
+	Max      string `json:"max,omitempty"`
+	Decimals *int   `json:"decimals,omitempty"`
+	// Currency: the number is an amount in this currency (ISO 4217).
+	Currency string `json:"currency,omitempty"`
+	// Link: the text is a web address, http or https.
+	Link bool `json:"link,omitempty"`
 	// Default is the value of a new document's field, e.g. active: true.
 	Default any `json:"default,omitempty"`
 	// Description is a short help text for the detail form.
@@ -96,6 +118,28 @@ type Field struct {
 	// when no such document exists (ReasonNoReference). The list referred
 	// to has a Reference back, so the document is not deleted while in use.
 	RefersTo string `json:"refersTo,omitempty"`
+	// targetFilter limits the documents a RefersTo field may name; nil: all.
+	targetFilter bson.D
+	// Options are the values of a choice, in order.
+	Options []store.StatusValue `json:"options,omitempty"`
+	// Initial and Transitions are set for status fields: the values a new
+	// document may have, and the values each value may change to. The store
+	// enforces them (store.StatusRules).
+	Initial     []string            `json:"initial,omitempty"`
+	Transitions map[string][]string `json:"transitions,omitempty"`
+}
+
+// IsStatus reports whether the field is a status field.
+func (f *Field) IsStatus() bool { return f.Type == TypeChoice && len(f.Initial) > 0 }
+
+// setStatus makes f a status field with the given rules.
+func (f *Field) setStatus(r store.StatusRules) {
+	f.Type, f.Options, f.Initial, f.Transitions = TypeChoice, r.Values, r.Initial, r.Transitions
+	f.Required, f.Default = true, r.Initial[0]
+}
+
+func (f *Field) option(v string) (store.StatusValue, bool) {
+	return store.StatusRules{Values: f.Options}.Value(v)
 }
 
 // Ops returns the filter operators the field allows.
@@ -137,6 +181,13 @@ type List struct {
 	// References are the places that refer to a document by its Key: a
 	// document still referred to cannot be deleted.
 	References []Reference
+	// History: changes are kept. Without, there are no past states to ask for.
+	History bool
+	// Derived: stages compute (some of) the fields. Such a list is read-only;
+	// its documents are changed elsewhere.
+	Derived bool
+	// stages run before the filter; they may add documents.
+	stages bson.A
 }
 
 // Reference is a field of another collection that holds the Key of this
@@ -186,6 +237,7 @@ type Meta struct {
 	Fields      []MetaField `json:"fields"`
 	DefaultSort []Sort      `json:"defaultSort"`
 	Search      []string    `json:"search"`
+	History     bool        `json:"history"`
 	Limits      Limits      `json:"limits"`
 	// Related are the lists that refer to this one's documents. The API
 	// leaves out those the role may not read.
@@ -209,7 +261,7 @@ var limits = Limits{
 
 // Meta returns the list's description for the client.
 func (l *List) Meta() Meta {
-	m := Meta{ID: l.ID, Title: l.Title, Key: l.Key, Label: l.Label, DefaultSort: l.DefaultSort, Search: l.Search, Limits: limits}
+	m := Meta{ID: l.ID, Title: l.Title, Key: l.Key, Label: l.Label, DefaultSort: l.DefaultSort, Search: l.Search, History: l.History, Limits: limits}
 	for _, f := range l.Fields {
 		m.Fields = append(m.Fields, MetaField{Field: f, Ops: f.Ops(), Groupable: f.Groupable()})
 	}

@@ -1,0 +1,198 @@
+/*
+ * "Collections" (collections.ts): the panel beside the list (listview.css),
+ * and its dialogs. Uses only the tokens from tokens.css.
+ */
+
+.cx-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--c-surface);
+  border: 1px solid var(--c-border);
+
+  &[hidden] {
+    display: none;
+  }
+
+  & .rec-tools button:disabled,
+  & .rec-nav button:disabled {
+    opacity: 0.5;
+  }
+}
+
+/* As high as its rows, up to a limit; then it scrolls */
+.cx-props {
+  height: calc(var(--g-bar-h) + (var(--cx-lines, 3) + 1) * var(--g-row-h) + 24px);
+  margin-top: var(--sp-3);
+
+  & .cx-system {
+    color: var(--c-text-muted);
+  }
+
+  & .cx-off {
+    color: var(--c-text-faint);
+  }
+
+  /* also while it is the active row, focused or not */
+  & .g-scroll .g-row.g-data.cx-bad {
+    box-shadow: inset 3px 0 0 var(--c-danger);
+  }
+}
+
+.cx-heading {
+  margin: var(--sp-6) 0 var(--sp-3);
+  font-size: var(--fs-md);
+  font-weight: 650;
+}
+
+.cx-issues {
+  margin-bottom: var(--sp-5);
+  padding-left: var(--sp-7);
+}
+
+.cx-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: var(--sp-5);
+  max-width: 900px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.cx-wide {
+  grid-column: 1 / -1;
+}
+
+.cx-field {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-3);
+  min-width: 0;
+
+  & > label,
+  & > .cx-label {
+    flex: 0 0 100%;
+    color: var(--c-text-muted);
+    font-size: var(--fs-sm);
+  }
+
+  & > :is(input, select) {
+    flex: 1;
+    min-width: 0;
+  }
+}
+
+.cx-prefix {
+  color: var(--c-text-muted);
+}
+
+.cx-slot {
+  display: contents;
+}
+
+.cx-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-4) var(--sp-6);
+}
+
+.cx-check {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+
+.cx-table :is(input[type="checkbox"], input[type="radio"]),
+.cx-check input[type="checkbox"] {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--c-accent);
+}
+
+.cx-scroll {
+  overflow-x: auto;
+}
+
+.cx-table {
+  width: 100%;
+  border-collapse: collapse;
+
+  & :is(th, td) {
+    padding: var(--sp-2) var(--sp-4);
+    border-bottom: 1px solid var(--c-border);
+    text-align: left;
+  }
+
+  & th {
+    color: var(--c-text-muted);
+    font-size: var(--fs-sm);
+    font-weight: 600;
+  }
+
+  & .cx-center {
+    text-align: left;
+  }
+
+  & .cx-system {
+    color: var(--c-text-muted);
+  }
+}
+
+.cx-matrix {
+  width: auto;
+}
+
+.cx-actions {
+  display: inline-flex;
+  justify-content: flex-end;
+  width: 100%;
+
+  & button:disabled {
+    opacity: 0.35;
+  }
+}
+
+.cx-add {
+  margin-top: var(--sp-4);
+}
+
+.cx-rights > button {
+  margin-top: var(--sp-4);
+}
+
+/* A property or status field in a sub-tab (renderCollectionPart): the whole tab */
+.fn-record .fn-content > .cx-part {
+  flex: 1;
+}
+
+.cx-special {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: var(--sp-5);
+
+  &:empty {
+    display: none;
+  }
+}
+
+.cx-error {
+  margin: var(--sp-4) var(--sp-5) 0;
+}
+
+/* A reference's filter: the filter bar without its quick search */
+.cx-filter {
+  flex: 1 0 100%;
+
+  & .fb-search {
+    display: none;
+  }
+}
+
+.cx-check:has(input:disabled) {
+  color: var(--c-text-faint);
+}

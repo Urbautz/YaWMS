@@ -71,17 +71,22 @@ type DeviceOption struct {
 	Code       string `json:"code"`
 	Name       string `json:"name"`
 	DeviceType string `json:"deviceType"`
+	// InUseBy is the user whose active session has the device: it cannot be
+	// chosen (devices.go). "": it can.
+	InUseBy string `json:"inUseBy,omitempty"`
 }
 
 // SelectionOptions are the choices a user has after login.
 type SelectionOptions struct {
 	Warehouses []CodeName     `json:"warehouses"` // active warehouses the user may work in
 	Roles      []RoleOption   `json:"roles"`      // the user's roles
-	Devices    []DeviceOption `json:"devices"`    // active devices of active types that any of the roles may operate
+	Devices    []DeviceOption `json:"devices"`    // parked devices and those in use, of active types that any of the roles may operate
 }
 
-// LoadSelectionOptions reads the choices of u, each sorted by code.
-func LoadSelectionOptions(ctx context.Context, db *mongo.Database, u User) (SelectionOptions, error) {
+// SelectionOptions reads the choices of u in the session sessionID, each
+// sorted by code.
+func (s *Store) SelectionOptions(ctx context.Context, u User, sessionID string) (SelectionOptions, error) {
+	db := s.db
 	var o SelectionOptions
 	byCode := options.Find().SetSort(bson.D{e("code", 1)})
 
@@ -125,15 +130,49 @@ func LoadSelectionOptions(ctx context.Context, db *mongo.Database, u User) (Sele
 			codes = append(codes, t.Code)
 		}
 		if len(codes) > 0 {
-			if err := findAll(ctx, db, CollDevice, bson.D{e("deviceType", bson.D{e("$in", codes)}), e("active", true)},
+			rules := s.deviceStatus()
+			statuses := []string{}
+			for _, v := range rules.Keys() {
+				if _, ok := claimable(rules, v); ok {
+					statuses = append(statuses, v)
+				}
+			}
+			if err := findAll(ctx, db, CollDevice, bson.D{e("deviceType", bson.D{e("$in", codes)}), e("status", bson.D{e("$in", statuses)})},
 				options.Find().SetSort(bson.D{e("code", 1)}).SetProjection(bson.D{e("code", 1), e("name", 1), e("deviceType", 1)}),
 				&o.Devices); err != nil {
+				return o, err
+			}
+			if err := markBusy(ctx, db, u, sessionID, o.Devices); err != nil {
 				return o, err
 			}
 		}
 	}
 	o.Warehouses, o.Roles, o.Devices = nonNil(o.Warehouses), nonNil(o.Roles), nonNil(o.Devices)
 	return o, nil
+}
+
+// markBusy sets InUseBy of the devices that another user's session has.
+func markBusy(ctx context.Context, db *mongo.Database, u User, sessionID string, devices []DeviceOption) error {
+	codes := make([]string, len(devices))
+	for i, d := range devices {
+		codes[i] = d.Code
+	}
+	sessions, err := deviceSessions(ctx, db, sessionID, codes)
+	if err != nil {
+		return err
+	}
+	now := time.Now()
+	for _, ses := range sessions {
+		if ses.yields(u.ID, now) {
+			continue
+		}
+		for i := range devices {
+			if devices[i].Code == ses.Device.Code {
+				devices[i].InUseBy = ses.Username
+			}
+		}
+	}
+	return nil
 }
 
 func findAll(ctx context.Context, db *mongo.Database, coll string, filter bson.D, opts *options.FindOptionsBuilder, out any) error {
@@ -172,35 +211,40 @@ func (o SelectionOptions) DevicesFor(role string) []DeviceOption {
 // SelectionError says which choice is not allowed.
 type SelectionError struct {
 	Field  string // "warehouse", "role" or "device"
-	Reason string // "invalid" (not one of the options) or "required"
+	Reason string // "invalid" (not one of the options), "required" or "inUse"
+	By     string // inUse: the user who has the device
 }
 
 func (e *SelectionError) Error() string { return e.Field + ": " + e.Reason }
 
 // Resolve checks a choice against the options and returns it with names.
 // A device is required if the role may operate devices and at least one
-// such device exists; otherwise there must be none.
+// such device is free; otherwise there must be none.
 func (o SelectionOptions) Resolve(warehouse, role, device string) (Selection, error) {
 	var sel Selection
 	i := slices.IndexFunc(o.Warehouses, func(w CodeName) bool { return w.Code == warehouse })
 	if i < 0 {
-		return sel, &SelectionError{"warehouse", reason(warehouse)}
+		return sel, &SelectionError{Field: "warehouse", Reason: reason(warehouse)}
 	}
 	sel.Warehouse = o.Warehouses[i]
 	j := slices.IndexFunc(o.Roles, func(r RoleOption) bool { return r.Code == role })
 	if j < 0 {
-		return sel, &SelectionError{"role", reason(role)}
+		return sel, &SelectionError{Field: "role", Reason: reason(role)}
 	}
 	sel.Role = CodeName{Code: o.Roles[j].Code, Name: o.Roles[j].Name}
 
 	devices := o.DevicesFor(role)
+	free := slices.ContainsFunc(devices, func(d DeviceOption) bool { return d.InUseBy == "" })
 	switch {
-	case len(devices) == 0 && device != "":
-		return sel, &SelectionError{"device", "invalid"}
-	case len(devices) > 0:
+	case device == "" && free:
+		return sel, &SelectionError{Field: "device", Reason: "required"}
+	case device != "":
 		k := slices.IndexFunc(devices, func(d DeviceOption) bool { return d.Code == device })
 		if k < 0 {
-			return sel, &SelectionError{"device", reason(device)}
+			return sel, &SelectionError{Field: "device", Reason: "invalid"}
+		}
+		if by := devices[k].InUseBy; by != "" {
+			return sel, &SelectionError{Field: "device", Reason: "inUse", By: by}
 		}
 		sel.Device = &CodeName{Code: devices[k].Code, Name: devices[k].Name}
 	}

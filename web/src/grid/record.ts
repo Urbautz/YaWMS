@@ -26,8 +26,8 @@
 // The history can include events of things that belong to the record, e.g.
 // comments added and deleted (config events), in the order of time.
 //
-// Problems are shown in the panel (and reported, "problem"); success is not:
-// the host reports it in its message bar ("saved", "savedall", "message").
+// Problems are marked at the fields and reported ("problem"), for the host's
+// message bar; so is success ("saved", "savedall", "message").
 //
 // Fields are checked as the user types (required, length, pattern, number >
 // 0), the same rules the server applies; the server's answer is shown at
@@ -43,14 +43,16 @@
 // "saved" {row, created, deactivated?}, "savedall" {rows, failed: [{ref,
 // error}]} (Save for all; rows are the saved ones, the shown one first),
 // "reloaded" {row} (loaded again, e.g. after a version conflict), "deleted"
-// {row}, "problem" {message} (a save or delete failed; the panel shows the
-// message too), "message" {kind: "ok" | "info", text, link?} (for the
+// {row}, "problem" {message, action?} (a save or delete failed; action: what
+// may help, e.g. reload), "message" {kind: "ok" | "info", text, link?} (for the
 // host's message bar, e.g. "Link copied:" with the link).
 
 import { copyText } from "./clipboard.ts";
-import { fieldTitle, formatTime, formatValue, isNumeric, numberInput, parseNumberInput } from "./format.ts";
+import { choiceOf, fieldTitle, formatTime, formatValue, fromLocalInput, isNumeric, linkHref, numberInput, parseNumberInput, toLocalInput } from "./format.ts";
+import { attachChoices, attachLookup, type Suggestion } from "./lookup.ts";
 import { icon, iconButton, type MenuEntry, openMenu } from "./popup.ts";
-import { DataError, type DataSource, type FieldDef, type HistoryEntry, type HistoryResult, type Row, type Scalar, type Use } from "./types.ts";
+import { compareDecimal } from "./prefs.ts";
+import { type Choice, DataError, type DataSource, type FieldDef, type HistoryEntry, type HistoryResult, type Row, type Scalar, type Use } from "./types.ts";
 
 export const strings = {
   newRecord: (list: string) => `New: ${list}`,
@@ -62,13 +64,14 @@ export const strings = {
   save: "Save",
   saveAll: "Save for all",
   saveAllHint: (m: number) => `Save the changed fields in all ${m} selected records`,
-  saveAllConfirm: (m: number, fields: string) =>
-    `Change ${fields} in all ${m} selected records? Their other fields stay as they are. This cannot be undone in one step; the history keeps the old values.`,
+  saveAllConfirm: (m: number, fields: string, history: boolean) =>
+    `Change ${fields} in all ${m} selected records? Their other fields stay as they are. This cannot be undone${history ? " in one step; the history keeps the old values" : ""}.`,
   savedSome: (done: number, m: number, failed: string) => `Saved in ${done} of ${m} records. Not saved: ${failed}`,
   notSaved: (name: string, why: string) => `${name} (${why})`,
   why: {
     versionConflict: "changed by someone else meanwhile",
     invalid: "values refused",
+    transition: "status change not allowed",
     notFound: "no longer there",
     forbidden: "not allowed",
     network: "no connection",
@@ -115,12 +118,24 @@ export const strings = {
     noReference: "No record with this code exists.",
     number: "Enter a number, e.g. 1500 or 12.5.",
     integer: "Enter a whole number.",
+    transition: "The status cannot change to this value.",
+    initial: "A new record cannot start with this status.",
+    decimals: "Too many decimals.",
+    tooSmall: "Too small.",
+    tooLarge: "Too large.",
+    link: "Enter a web address starting with https:// or http://.",
+    filtered: "This record cannot be chosen here.",
   } as Record<string, string>,
   tooShortN: (n: number) => `At least ${n} characters.`,
   tooLongN: (n: number) => `At most ${n} characters.`,
+  atLeast: (v: string) => `Must be ${v} or more.`,
+  atMost: (v: string) => `Must be ${v} or less.`,
+  notBefore: (v: string) => `Not before ${v}.`,
+  notAfter: (v: string) => `Not after ${v}.`,
+  maxDecimals: (n: number) => (n === 0 ? "No decimals." : `At most ${n} decimals.`),
   codeHint: "Uppercase letters, digits and _ . -",
   delete: "Delete",
-  deleteConfirm: (name: string) => `Delete ${name}, with its comments and documents? This cannot be undone; they can still be seen in the history.`,
+  deleteConfirm: (name: string, history: boolean) => `Delete ${name}, with its comments and documents? This cannot be undone${history ? "; they can still be seen in the history" : ""}.`,
   inUse: (uses: string) => `Not deleted: still used by ${uses}.`,
   deactivate: "Deactivate instead",
   deleteConflict: "Someone else changed this record after you opened it. Reload it and check it before deleting.",
@@ -155,6 +170,8 @@ export interface RecordConfig {
   canWrite: boolean;
   canDelete: boolean;
   canHistory: boolean;
+  /** The changes of the records are kept. */
+  keepsHistory: boolean;
   /** Offers the pop-out to a sub-tab ("popout" event). */
   popOut?: boolean;
   /** Shows previous / next even without a selection to go through (default true). */
@@ -241,7 +258,6 @@ export class YawmsRecord extends HTMLElement {
   private titleEl!: HTMLElement;
   private bar!: HTMLElement;
   private body!: HTMLElement;
-  private message!: HTMLElement;
   /** The related lists under the fields (config related): the tab bar and a panel per tab. */
   private relatedEl: HTMLElement | undefined;
   private relatedTabs: HTMLButtonElement[] = [];
@@ -264,10 +280,6 @@ export class YawmsRecord extends HTMLElement {
     this.titleEl = document.createElement("h2");
     this.titleEl.className = "rec-title";
     this.titleEl.tabIndex = -1;
-    this.message = document.createElement("div");
-    this.message.className = "rec-message";
-    this.message.setAttribute("aria-live", "polite");
-    this.message.hidden = true;
     this.body = document.createElement("form");
     this.body.className = "rec-body";
     this.body.addEventListener("submit", (ev) => {
@@ -279,7 +291,7 @@ export class YawmsRecord extends HTMLElement {
     scroll.className = "rec-scroll";
     scroll.append(this.body);
     if (cfg.related && cfg.related.length > 0) scroll.append(this.buildRelated(cfg.related));
-    this.replaceChildren(this.bar, this.message, scroll);
+    this.replaceChildren(this.bar, scroll);
     this.addEventListener("keydown", (ev) => this.onKey(ev));
   }
 
@@ -308,7 +320,6 @@ export class YawmsRecord extends HTMLElement {
     if (!this.asOf) this.noteVersion(row);
     this.mode = "view";
     this.errors = {};
-    this.say("", "");
     this.render();
     if (again) this.loadCounts(row);
     if (this.view === "history") void this.loadHistory();
@@ -343,19 +354,18 @@ export class YawmsRecord extends HTMLElement {
     this.mode = "create";
     this.startValues((f) => preset[f.name] ?? f.default ?? (f.type === "bool" ? false : null));
     this.errors = {};
-    this.say("", "");
     this.render();
     this.focusFirst();
   }
 
   /**
    * Opens a new record in create mode with the values of row (New as copy),
-   * except the fields in clear (e.g. the code, which must be new); preset
-   * wins over both, like in create.
+   * except the fields in clear (e.g. the code, which must be new) and status
+   * fields, which start anew; preset wins over both, like in create.
    */
   createCopy(row: Row, preset: Record<string, Scalar> = {}, clear: readonly string[] = []): void {
     const values: Record<string, Scalar> = {};
-    for (const f of this.cfg.fields) if (!f.readOnly && !clear.includes(f.name)) values[f.name] = toScalar(row[f.name]);
+    for (const f of this.cfg.fields) if (!f.readOnly && !f.initial && !clear.includes(f.name)) values[f.name] = toScalar(row[f.name]);
     this.create({ ...values, ...preset });
   }
 
@@ -367,7 +377,6 @@ export class YawmsRecord extends HTMLElement {
     const row = this.row;
     this.startValues((f) => toScalar(row[f.name]));
     this.errors = {};
-    this.say("", "");
     this.render();
     this.focusFirst();
   }
@@ -733,7 +742,15 @@ export class YawmsRecord extends HTMLElement {
         out.append(icon(v ? "check_circle" : "radio_button_unchecked", `icon-sm ${v ? "g-true" : "g-false"}`), document.createTextNode(v ? strings.yes : strings.no));
       } else {
         const text = formatValue(f, v);
-        out.textContent = text || "—";
+        const href = linkHref(f, v);
+        if (href) {
+          const a = document.createElement("a");
+          a.href = href;
+          a.target = "_blank";
+          a.rel = "noopener noreferrer";
+          a.textContent = text;
+          out.append(a);
+        } else out.textContent = text || "—";
         if (!text) out.classList.add("rec-none");
       }
       wrap.append(out);
@@ -744,7 +761,7 @@ export class YawmsRecord extends HTMLElement {
     const help = document.createElement("p");
     help.className = "rec-help";
     help.id = `${id}-help`;
-    const helpText = err || f.description || (f.type === "code" ? strings.codeHint : "");
+    const helpText = err || f.description || (f.type === "code" && !f.refersTo ? strings.codeHint : "");
     help.textContent = helpText;
     help.classList.toggle("rec-error", err !== "");
     help.hidden = helpText === "";
@@ -765,6 +782,26 @@ export class YawmsRecord extends HTMLElement {
       if (f.maxLength) ta.maxLength = f.maxLength;
       ta.addEventListener("input", () => this.setValue(f, ta.value, wrap, help));
       control = ta;
+    } else if (f.type === "choice") {
+      const input = document.createElement("input");
+      input.type = "text";
+      input.autocomplete = "off";
+      input.spellcheck = false;
+      control = input;
+    } else if (f.type === "date") {
+      const input = document.createElement("input");
+      input.type = "date";
+      input.value = v === null ? "" : String(v);
+      if (f.min) input.min = f.min;
+      if (f.max) input.max = f.max;
+      input.addEventListener("input", () => this.setValue(f, input.value || null, wrap, help));
+      control = input;
+    } else if (f.type === "datetime") {
+      const input = document.createElement("input");
+      input.type = "datetime-local";
+      input.value = v === null ? "" : toLocalInput(String(v));
+      input.addEventListener("input", () => this.setValue(f, fromLocalInput(input.value) || null, wrap, help));
+      control = input;
     } else {
       const input = document.createElement("input");
       input.type = "text";
@@ -797,8 +834,43 @@ export class YawmsRecord extends HTMLElement {
     const box = document.createElement("div");
     box.className = "rec-input";
     box.append(control);
+    const { targets } = this.cfg.source;
+    if (f.type === "choice" && control instanceof HTMLInputElement) {
+      attachChoices(
+        box,
+        control,
+        () => this.choices(f),
+        () => {
+          const x = this.values[f.name];
+          return x === null || x === undefined || x === "" ? null : String(x);
+        },
+        (value) => this.setValue(f, value, wrap, help),
+      );
+    } else if (f.refersTo && targets && control instanceof HTMLInputElement) {
+      attachLookup(
+        box,
+        control,
+        (search, signal) => targets(f.name, search, signal),
+        (code) => this.setValue(f, code, wrap, help),
+      );
+    }
     wrap.append(box, help);
     return wrap;
+  }
+
+  /**
+   * The values of the choice field f: those it cannot get greyed out (for a
+   * status, those its saved value may not change to). Inactive values only
+   * while the record has one.
+   */
+  private choices(f: FieldDef): Suggestion[] {
+    const options = f.options ?? [];
+    const now = this.mode === "edit" ? toScalar(this.row?.[f.name]) : null;
+    const current: Choice | undefined = now === null ? undefined : (choiceOf(f, now) ?? { value: String(now), title: String(now) });
+    const allowed = f.initial ? (current ? [current.value, ...(f.transitions?.[current.value] ?? [])] : f.initial) : options.map((o) => o.value);
+    const shown = options.filter((o) => o.value === current?.value || !o.inactive);
+    if (current && !shown.some((o) => o.value === current.value)) shown.unshift(current);
+    return shown.map((o) => ({ value: o.value, label: o.title, disabled: o.value !== current?.value && (o.inactive === true || !allowed.includes(o.value)) }));
   }
 
   /** Records an edit and checks it at once (shown when the field had an error, or on save). */
@@ -812,7 +884,7 @@ export class YawmsRecord extends HTMLElement {
       const control = wrap.querySelector(".rec-control");
       if (err) control?.setAttribute("aria-invalid", "true");
       else control?.removeAttribute("aria-invalid");
-      help.textContent = err || f.description || (f.type === "code" ? strings.codeHint : "");
+      help.textContent = err || f.description || (f.type === "code" && !f.refersTo ? strings.codeHint : "");
       help.classList.toggle("rec-error", err !== "");
       help.hidden = help.textContent === "";
     }
@@ -829,8 +901,17 @@ export class YawmsRecord extends HTMLElement {
         if (n === undefined) return f.type === "int" ? r.integer! : r.number!;
         if (f.type === "int" && !/^-?\d+$/.test(String(n))) return r.integer!;
         if (f.positive && !(Number(n) > 0)) return r.notPositive!;
+        if (f.decimals !== undefined && (String(n).split(".")[1]?.length ?? 0) > f.decimals) return strings.maxDecimals(f.decimals);
+        if (f.min !== undefined && (compareDecimal(n, f.min) ?? 0) < 0) return strings.atLeast(formatValue(f, f.min));
+        if (f.max !== undefined && (compareDecimal(n, f.max) ?? 0) > 0) return strings.atMost(formatValue(f, f.max));
         return "";
       }
+      if (f.type === "date") {
+        if (f.min && text < f.min) return strings.notBefore(formatValue(f, f.min));
+        if (f.max && text > f.max) return strings.notAfter(formatValue(f, f.max));
+        return "";
+      }
+      if (f.link && !linkHref(f, text)) return r.link!;
       const n = [...text].length;
       if (f.minLength && n < f.minLength) return strings.tooShortN(f.minLength);
       if (f.maxLength && n > f.maxLength) return strings.tooLongN(f.maxLength);
@@ -870,7 +951,7 @@ export class YawmsRecord extends HTMLElement {
       if (err) this.errors[f.name] = err;
     }
     if (Object.keys(this.errors).length > 0) {
-      this.say(strings.fixFields, "error");
+      this.problem(strings.fixFields);
       this.render();
       this.focusFirstInvalid();
       return;
@@ -891,7 +972,6 @@ export class YawmsRecord extends HTMLElement {
       this.row = row;
       this.mode = "view";
       this.render();
-      this.say("", ""); // success is the host's to report ("saved"), in the message bar
       this.dispatchEvent(new CustomEvent("saved", { detail: { row, created } }));
       this.titleEl.focus();
     } catch (err) {
@@ -916,7 +996,7 @@ export class YawmsRecord extends HTMLElement {
       if (err) this.errors[f.name] = err;
     }
     if (Object.keys(this.errors).length > 0) {
-      this.say(strings.fixFields, "error");
+      this.problem(strings.fixFields);
       this.render();
       this.focusFirstInvalid();
       return;
@@ -931,7 +1011,7 @@ export class YawmsRecord extends HTMLElement {
     const all = this.selection.length;
     const others = this.selection.filter((r) => r.id !== shown.id);
     const titles = this.cfg.fields.filter((f) => f.name in values).map((f) => fieldTitle(f));
-    if (!window.confirm(strings.saveAllConfirm(all, titles.join(", ")))) return;
+    if (!window.confirm(strings.saveAllConfirm(all, titles.join(", "), this.cfg.keepsHistory))) return;
     this.busy = true;
     this.renderBar();
     let first: Row;
@@ -963,10 +1043,9 @@ export class YawmsRecord extends HTMLElement {
     this.mode = "view";
     this.render();
     // Success is the host's to report ("savedall"), in the message bar.
-    if (failed.length === 0) this.say("", "");
-    else {
+    if (failed.length > 0) {
       const list = failed.map(({ ref, error }) => strings.notSaved(ref.label || ref.id, saveProblem(error))).join(", ");
-      this.say(strings.savedSome(rows.length, all, list), "error");
+      this.problem(strings.savedSome(rows.length, all, list));
     }
     this.dispatchEvent(new CustomEvent("savedall", { detail: { rows, failed } }));
     this.titleEl.focus();
@@ -974,7 +1053,7 @@ export class YawmsRecord extends HTMLElement {
 
   private handleSaveError(err: unknown): void {
     if (!(err instanceof DataError)) {
-      this.say(strings.failed, "error");
+      this.problem(strings.failed);
       return;
     }
     switch (err.code) {
@@ -984,24 +1063,24 @@ export class YawmsRecord extends HTMLElement {
           if (name === "") continue;
           this.errors[name] = strings.reasons[reason] ?? strings.reasons.invalid!;
         }
-        this.say(fields[""] === "rejected" ? strings.rejected : strings.fixFields, "error");
+        this.problem(fields[""] === "rejected" ? strings.rejected : strings.fixFields);
         return;
       }
       case "versionConflict": {
-        this.say(strings.conflict, "error", { label: strings.reload, run: () => void this.reload() });
+        this.problem(strings.conflict, { label: strings.reload, run: () => void this.reload() });
         return;
       }
       case "notFound":
-        this.say(strings.notFound, "error");
+        this.problem(strings.notFound);
         return;
       case "forbidden":
-        this.say(strings.forbidden, "error");
+        this.problem(strings.forbidden);
         return;
       case "network":
-        this.say(strings.network, "error");
+        this.problem(strings.network);
         return;
       default:
-        this.say(strings.failed, "error");
+        this.problem(strings.failed);
     }
   }
 
@@ -1010,7 +1089,7 @@ export class YawmsRecord extends HTMLElement {
   private async deleteRecord(): Promise<void> {
     const row = this.row;
     if (!row || this.busy || this.mode !== "view" || this.asOf) return;
-    if (!window.confirm(strings.deleteConfirm(this.titleText()))) return;
+    if (!window.confirm(strings.deleteConfirm(this.titleText(), this.cfg.keepsHistory))) return;
     this.busy = true;
     this.renderBar();
     try {
@@ -1021,7 +1100,7 @@ export class YawmsRecord extends HTMLElement {
       this.busy = false;
       this.renderBar();
       if (!(err instanceof DataError)) {
-        this.say(strings.deleteFailed, "error");
+        this.problem(strings.deleteFailed);
         return;
       }
       switch (err.code) {
@@ -1029,23 +1108,23 @@ export class YawmsRecord extends HTMLElement {
           const uses = ((err.details.uses ?? []) as Use[]).map((u) => `${u.title} (${u.count})`).join(", ");
           const activeField = this.cfg.fields.find((f) => f.name === "active" && f.type === "bool" && !f.readOnly);
           const offer = this.writable && activeField !== undefined && row.active === true;
-          this.say(strings.inUse(uses), "error", offer ? { label: strings.deactivate, run: () => void this.deactivate() } : undefined);
+          this.problem(strings.inUse(uses), offer ? { label: strings.deactivate, run: () => void this.deactivate() } : undefined);
           return;
         }
         case "versionConflict":
-          this.say(strings.deleteConflict, "error", { label: strings.reload, run: () => void this.reload() });
+          this.problem(strings.deleteConflict, { label: strings.reload, run: () => void this.reload() });
           return;
         case "notFound":
-          this.say(strings.notFound, "error");
+          this.problem(strings.notFound);
           return;
         case "forbidden":
-          this.say(strings.forbidden, "error");
+          this.problem(strings.forbidden);
           return;
         case "network":
-          this.say(strings.network, "error");
+          this.problem(strings.network);
           return;
         default:
-          this.say(strings.deleteFailed, "error");
+          this.problem(strings.deleteFailed);
       }
     }
   }
@@ -1062,7 +1141,6 @@ export class YawmsRecord extends HTMLElement {
       this.history = undefined;
       this.row = saved;
       this.render();
-      this.say("", "");
       this.dispatchEvent(new CustomEvent("saved", { detail: { row: saved, created: false, deactivated: true } }));
     } catch (err) {
       this.busy = false;
@@ -1076,7 +1154,6 @@ export class YawmsRecord extends HTMLElement {
   private setView(view: View): void {
     if (this.mode !== "view" || view === this.view) return;
     this.view = view;
-    this.say("", "");
     this.render();
     if (view === "history") void this.loadHistory();
     this.titleEl.focus();
@@ -1199,7 +1276,7 @@ export class YawmsRecord extends HTMLElement {
       this.cfg.related?.[this.relatedOpen]?.refresh?.();
       this.dispatchEvent(new CustomEvent("reloaded", { detail: { row } }));
     } catch (err) {
-      this.say(err instanceof DataError && err.code === "notFound" ? strings.notFound : strings.loadFailed, "error");
+      this.problem(err instanceof DataError && err.code === "notFound" ? strings.notFound : strings.loadFailed);
     }
   }
 
@@ -1273,20 +1350,9 @@ export class YawmsRecord extends HTMLElement {
     }
   }
 
-  private say(text: string, kind: "" | "ok" | "error", action?: { label: string; run: () => void }): void {
-    if (kind === "error" && text) this.dispatchEvent(new CustomEvent("problem", { detail: { message: text } }));
-    this.message.replaceChildren(text);
-    this.message.hidden = text === "";
-    this.message.className = `rec-message${kind ? ` rec-${kind}` : ""}`;
-    this.message.setAttribute("role", kind === "error" ? "alert" : "status");
-    if (action) {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.className = "link-button";
-      b.textContent = action.label;
-      b.addEventListener("click", action.run);
-      this.message.append(" ", b);
-    }
+  /** Reports a problem to the host ("problem"); the fields show their own. */
+  private problem(text: string, action?: { label: string; run: () => void }): void {
+    this.dispatchEvent(new CustomEvent("problem", { detail: { message: text, ...(action ? { action } : {}) } }));
   }
 
   private focusFirst(): void {
@@ -1306,6 +1372,7 @@ export function recordName(row: Row | undefined, keyField: string, labelField: s
 /** Why saving one of several records failed, in a few words. */
 function saveProblem(err: unknown): string {
   const code = err instanceof DataError ? err.code : "";
+  if (code === "invalid" && Object.values((err as DataError).details.fields ?? {}).includes("transition")) return strings.why.transition!;
   return strings.why[code] ?? strings.why.other!;
 }
 

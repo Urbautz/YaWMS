@@ -34,7 +34,7 @@ import { recordName, type SelectionRef, type YawmsRecord } from "../grid/record.
 import { DataError, type Row } from "../grid/types.ts";
 import { announceChange, forwardMessages, loadListMeta, onRecordChange, remoteSource, reportListError, sessionCodes } from "./listview.ts";
 import { loadMenu } from "./menuload.ts";
-import { messageBar } from "./messagebar.ts";
+import { type MessageAction, messageBar } from "./messagebar.ts";
 import type { View } from "./newtab.ts";
 import { followNotes, noteEvents, noteTabs } from "./notes.ts";
 import { type OpenRelated, relatedTabs } from "./related.ts";
@@ -181,6 +181,7 @@ export function renderRecordTab(panel: HTMLElement, template: HTMLTemplateElemen
       canWrite: meta.canWrite && !deletedAt,
       canDelete: meta.canDelete && !deletedAt,
       canHistory: meta.canHistory,
+      keepsHistory: meta.history,
       navigation: false,
       linkFor: (id) => recordLink(itemId, id),
       scratchpad: (r, withRemark) => void putOnScratchpad(scratchpadObject(meta, r), meta.title, withRemark),
@@ -225,7 +226,8 @@ export function renderRecordTab(panel: HTMLElement, template: HTMLTemplateElemen
 
     rec.addEventListener("close", () => host.close());
     rec.addEventListener("problem", (ev) => {
-      messageBar.error(strings.problem(rec.heading, (ev as CustomEvent<{ message: string }>).detail.message));
+      const { message, action } = (ev as CustomEvent<{ message: string; action?: MessageAction }>).detail;
+      messageBar.error(strings.problem(rec.heading, message), action);
     });
     rec.addEventListener("navigate", (ev) => {
       const { ref } = (ev as CustomEvent<{ ref?: SelectionRef }>).detail;

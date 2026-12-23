@@ -47,3 +47,12 @@ test("clampFrozen and moveItem", () => {
   assert.deepEqual(moveItem(["a", "b", "c", "d"], 3, 0), ["d", "a", "b", "c"]);
   assert.deepEqual(moveItem(["a", "b"], 1, 9), ["a", "b"]);
 });
+
+test("choices, days and amounts", () => {
+  const state: FieldDef = { name: "state", title: "State", type: "choice", ops: [], groupable: true, options: [{ value: "in_use", title: "In use" }] };
+  const expiry: FieldDef = { name: "expiry", title: "Expiry", type: "date", ops: [], groupable: true };
+  const price: FieldDef = { name: "price", title: "Price", type: "number", currency: "EUR", ops: [], groupable: true };
+  assert.equal(aggOf(state, undefined), "distinct");
+  assert.equal(aggText(expiry, "max", { max: "2026-12-24" })?.value, "24.12.2026");
+  assert.match(aggText(price, "sum", { sum: "1234.50" })!.value, /1\.234,50/);
+});

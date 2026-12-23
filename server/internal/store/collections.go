@@ -7,6 +7,7 @@ package store
 // while they work, and runtime state.
 const (
 	CollSchema     = "base.schema"
+	CollCustom     = "base.collection" // individual collections, properties and status values (custom.go)
 	CollConfig     = "base.config"
 	CollUser       = "base.user"
 	CollRole       = "base.role"

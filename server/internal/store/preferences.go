@@ -25,6 +25,9 @@ type Preferences struct {
 	TimeZone           string `bson:"timeZone" json:"timeZone"` // "" = the browser's
 	WeightUnit         string `bson:"weightUnit" json:"weightUnit"`
 	LengthUnit         string `bson:"lengthUnit" json:"lengthUnit"`
+	// VolumeUnit is optional in the schema (added in v13): "" = the browser's
+	// convention.
+	VolumeUnit string `bson:"volumeUnit,omitempty" json:"volumeUnit"`
 	// OpenInSubTab: records opened from a list open in a sub-tab. Optional in
 	// the schema (added in v7), so it is left out while false.
 	OpenInSubTab bool `bson:"openInSubTab,omitempty" json:"openInSubTab"`
@@ -42,6 +45,7 @@ var preferenceChoices = map[string][]string{
 	"timeFormat":         {"24h", "12h"},
 	"weightUnit":         {"mg", "g", "kg", "lb"},
 	"lengthUnit":         {"mm", "cm", "m", "in", "yd"},
+	"volumeUnit":         {"ml", "l", "m³", "gal", "ft³"},
 }
 
 // PreferencesError names the preference that is not allowed.
@@ -71,6 +75,9 @@ func (p Preferences) Check() error {
 		if !slices.Contains(preferenceChoices[field], values[field]) {
 			return &PreferencesError{Field: field}
 		}
+	}
+	if p.VolumeUnit != "" && !slices.Contains(preferenceChoices["volumeUnit"], p.VolumeUnit) {
+		return &PreferencesError{Field: "volumeUnit"}
 	}
 	if p.ThousandsSeparator == p.DecimalSeparator {
 		return &PreferencesError{Field: "thousandsSeparator"}

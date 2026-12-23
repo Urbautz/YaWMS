@@ -1,5 +1,7 @@
 package auth
 
+import "slices"
+
 // The main menu: areas, each with its menu points. Every menu point is a
 // resource for permissions (permission.go): "base.user:write" etc.
 //
@@ -62,6 +64,7 @@ var Menu = []Area{
 			}},
 		{ID: "base.devicetype", Title: "Device types", Icon: "category"},
 		{ID: "base.device", Title: "Devices", Icon: "devices"},
+		{ID: "base.collection", Title: "Collections", Icon: "dataset_linked"},
 		{ID: "base.config", Title: "System configuration", Icon: "tune"},
 	}},
 	{ID: "topology", Title: "Topology", Icon: "account_tree"},
@@ -78,9 +81,9 @@ func (it Item) Rights() []Right {
 	return append(append([]Right(nil), StandardRights...), it.Details...)
 }
 
-// ItemByID returns the menu point with the given id.
-func ItemByID(id string) (Item, bool) {
-	for _, a := range Menu {
+// ItemByID returns the menu point with the given id, of Menu or of the more areas.
+func ItemByID(id string, more ...Area) (Item, bool) {
+	for _, a := range slices.Concat(Menu, more) {
 		for _, it := range a.Items {
 			if it.ID == id {
 				return it, true
@@ -108,10 +111,11 @@ type UserArea struct {
 
 // MenuFor returns the main menu as p sees it: only menu points with read
 // access (any right includes read), each with the rights p holds on it.
-// Areas without visible menu points are left out, except planned ones.
-func MenuFor(p Permissions) []UserArea {
+// Areas without visible menu points are left out, except planned ones. more
+// are areas beside those of Menu: the individual collections.
+func MenuFor(p Permissions, more ...Area) []UserArea {
 	out := []UserArea{}
-	for _, a := range Menu {
+	for _, a := range slices.Concat(Menu, more) {
 		ua := UserArea{ID: a.ID, Title: a.Title, Icon: a.Icon, Items: []UserItem{}, Planned: len(a.Items) == 0}
 		for _, it := range a.Items {
 			if !p.Allows(it.ID, Read) {

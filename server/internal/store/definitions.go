@@ -6,7 +6,6 @@ import (
 	"path"
 	"regexp"
 	"slices"
-	"sort"
 	"strings"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -29,6 +28,8 @@ type fileDef struct {
 	HistoryExclude []string   `bson:"historyExclude"`
 	JSONSchema     bson.D     `bson:"jsonSchema"`
 	Indexes        []indexDef `bson:"indexes"`
+	// Statuses are the rules of the collection's status fields, by field.
+	Statuses map[string]StatusRules `bson:"statuses"`
 }
 
 // typeDef mirrors one file in server/schema/types: a reusable piece of
@@ -58,7 +59,7 @@ type indexDef struct {
 }
 
 var (
-	collectionFileKeys = []string{"name", "version", "changelog", "history", "historyExclude", "jsonSchema", "indexes"}
+	collectionFileKeys = []string{"name", "version", "changelog", "history", "historyExclude", "jsonSchema", "indexes", "statuses"}
 	// The history template has no jsonSchema on purpose: history collections
 	// get no validator, so a later schema change never applies to old entries.
 	templateFileKeys = []string{"version", "changelog", "description", "indexes"}
@@ -158,12 +159,7 @@ func LoadDefinitions(fsys fs.FS) ([]Collection, error) {
 		return nil, fmt.Errorf("the definition of %s is missing", CollSchema)
 	}
 
-	sort.SliceStable(defs, func(i, j int) bool {
-		if defs[i].Name == CollSchema || defs[j].Name == CollSchema {
-			return defs[i].Name == CollSchema
-		}
-		return defs[i].Name < defs[j].Name
-	})
+	sortDefinitions(defs)
 	return defs, nil
 }
 
@@ -325,6 +321,20 @@ func (f fileDef) validate(withSchema bool) error {
 			return fmt.Errorf("historyExclude: field %q is not declared in jsonSchema.properties", x)
 		}
 	}
+	for field, rules := range f.Statuses {
+		if err := rules.validate(); err != nil {
+			return fmt.Errorf("statuses.%s: %w", field, err)
+		}
+		prop, _ := lookup(props, field).(bson.D)
+		enum, _ := lookup(prop, "enum").(bson.A)
+		want := bson.A{}
+		for _, v := range rules.Keys() {
+			want = append(want, v)
+		}
+		if !slices.Equal(enum, want) {
+			return fmt.Errorf("statuses.%s: the values must be the enum of the field in jsonSchema, in the same order", field)
+		}
+	}
 	return nil
 }
 
@@ -335,6 +345,15 @@ func (f fileDef) collection() Collection {
 		Schema:         f.JSONSchema,
 		History:        f.History,
 		HistoryExclude: f.HistoryExclude,
+	}
+	if len(f.Statuses) > 0 {
+		c.Statuses = make(map[string]StatusRules, len(f.Statuses))
+		for field, rules := range f.Statuses {
+			for i := range rules.Values {
+				rules.Values[i].System = true
+			}
+			c.Statuses[field] = rules
+		}
 	}
 	for _, ix := range f.Indexes {
 		o := options.Index().SetName(ix.Name)

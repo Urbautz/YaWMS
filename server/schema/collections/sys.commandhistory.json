@@ -1,10 +1,11 @@
 {
   "name": "sys.commandhistory",
-  "version": 3,
+  "version": 4,
   "changelog": [
     "v1: initial: the commands a user ran in the command bar, newest first",
     "v2: a command is kept in its parts (fn, search, view, filter) instead of as the text typed; the texts are split by the upgrade",
-    "v3: descriptions only: base.view is now sys.view"
+    "v3: descriptions only: base.view is now sys.view",
+    "v4: menu point ids may contain uppercase letters (individual collections, ind.<name>)"
   ],
   "history": false,
   "jsonSchema": {
@@ -23,7 +24,7 @@
           "required": ["fn", "at"],
           "additionalProperties": false,
           "properties": {
-            "fn": { "bsonType": "string", "description": "The function (menu point id), e.g. base.device", "pattern": "^[a-z][a-z0-9]*(\\.[a-z][a-z0-9_-]*)+$", "maxLength": 64 },
+            "fn": { "bsonType": "string", "description": "The function (menu point id), e.g. base.device", "pattern": "^[a-z][a-z0-9]*(\\.[a-zA-Z][a-zA-Z0-9_-]*)+$", "maxLength": 64 },
             "search": { "bsonType": "string", "description": "The search text it opens with", "minLength": 1, "maxLength": 200 },
             "view": { "bsonType": "string", "description": "The saved view it opens with (-v; sys.view name)", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$" },
             "filter": { "bsonType": "string", "description": "The saved filter it opens with (-f; sys.view name)", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$" },

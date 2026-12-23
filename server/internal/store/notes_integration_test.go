@@ -32,7 +32,7 @@ func TestNotes(t *testing.T) {
 	ensure(t, ctx, db, defs)
 	s := New(db, defs)
 	device := func(code string) RecordRef {
-		id, err := s.InsertVersioned(ctx, CollDevice, bson.D{e("code", code), e("name", code), e("deviceType", "WEB"), e("active", true)}, "user:anna")
+		id, err := s.InsertVersioned(ctx, CollDevice, bson.D{e("code", code), e("name", code), e("deviceType", "WEB"), e("status", "parked")}, "user:anna")
 		if err != nil {
 			t.Fatal(err)
 		}

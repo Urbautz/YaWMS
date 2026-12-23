@@ -56,12 +56,17 @@ func runConfig(args []string) int {
 	db := client.Database(cfg.MongoDatabase)
 
 	// Only Dad changes the schema; the CLI works on an up-to-date database only.
-	rep, err := store.CheckSchema(ctx, db, defs)
+	effective, err := store.EffectiveDefinitions(ctx, db, defs)
+	if err != nil {
+		log.Error("individual definitions", "err", err)
+		return exitFailure
+	}
+	rep, err := store.CheckSchema(ctx, db, effective)
 	if err != nil {
 		log.Error("check schema", "err", err)
 		return exitFailure
 	}
-	if !rep.UpToDate() {
+	if !rep.Usable() {
 		log.Error("database schema is not up to date; start `yawms dad` once first")
 		return exitFailure
 	}

@@ -3,6 +3,7 @@
 // request for the server, and the text of a computed value. No DOM.
 
 import { formatCount, formatNumber, formatValue } from "./format.ts";
+import { roundDecimal } from "./prefs.ts";
 import type { AggFn, Aggregates, FieldDef } from "./types.ts";
 
 export const strings = {
@@ -40,6 +41,8 @@ export function aggChoices(f: FieldDef): AggFn[] {
       return ["sum", "avg", "min", "max", "none"];
     case "bool":
       return ["yes", "no", "none"];
+    case "choice":
+      return ["distinct", "none"];
     default:
       return ["distinct", "min", "max", "none"];
   }
@@ -85,11 +88,11 @@ export function aggText(f: FieldDef, fn: AggFn, a: Aggregates | undefined): AggT
     }
     case "sum":
       if (a.sum === undefined || a.sum === null) return undefined;
-      value = formatNumber(a.sum, f.unit);
+      value = f.currency ? formatValue(f, a.sum) : formatNumber(a.sum, f.unit);
       break;
     case "avg":
       if (a.avg === undefined || a.avg === null) return undefined;
-      value = formatNumber(a.avg, f.unit, avgDecimals);
+      value = f.currency ? formatValue(f, roundDecimal(a.avg, avgDecimals) ?? a.avg) : formatNumber(a.avg, f.unit, avgDecimals);
       break;
     case "min":
     case "max":

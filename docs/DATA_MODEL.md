@@ -1,6 +1,8 @@
 # YaWMS – Data Model
 
-> Status: **Draft v0.5** · Last updated: 2026-12-22
+> Status: **Draft v0.6** · Last updated: 2026-12-23
+>
+> v0.6: individual collections (`ind.<name>`), own properties and status values (`base.collection`, §8); status fields with rules (§2.1); `base.device` has a `status` instead of `active`, and choosing a device claims it.
 >
 > v0.5: comments and documents on records (`sys.comment`, `sys.document`, the file store `sys.file`) and the `comment` right. `base.view` is now `sys.view`: `base.` is only for the configuration.
 >
@@ -13,6 +15,7 @@
 
 - **Collection names:** lowercase `<area>.<entity>` in the singular, e.g. `base.user`. Names must never differ only in case (Dad warns about such collections).
 - **Area `base.`:** the configuration (master data): users, roles, devices, companies, … Always versioned.
+- **Area `ind.`:** the collections that admins create (§8). Their names are `ind.<name>`, in lower case: a letter, then letters, digits, `_` or `-`, at most 40 characters (older ones may keep capitals). YaWMS itself never uses this area.
 - **Area `sys.`:** everything else that YaWMS keeps for itself. What users produce while they work (comments, documents, saved views and filters) is versioned like master data. Runtime state (heartbeats, leases, logged-in sessions) changes often, so it is **not versioned** and has no history.
 - **Strict validation:** every collection except the `.history` collections (§2) has a `$jsonSchema` validator with `validationLevel: strict`, `validationAction: error` and `additionalProperties: false`. The database rejects unknown fields and wrong types.
 - **Standard fields on master data:** `_id` (ObjectId), `createdAt`, `updatedAt`, `version`. The store sets these; callers never do.
@@ -31,10 +34,11 @@ Every collection is defined by a JSON file in `server/schema/collections/<name>.
 ```json
 {
   "name": "base.device",                 // must equal the file name
-  "version": 2,                          // raise on every change
-  "changelog": ["v1: initial", "v2: JSON schema file; history enabled"],
+  "version": 3,                          // raise on every change
+  "changelog": ["v1: initial", "v2: …", "v3: status instead of active"],
   "history": true,                       // versioned: changes recorded in base.device.history
   "historyExclude": [],                  // fields never copied into the history (e.g. passwordHash)
+  "statuses": { "status": { … } },       // rules of the status fields (§2.1)
   "jsonSchema": { "bsonType": "object", "required": [ … ], "additionalProperties": false, "properties": { … } },
   "indexes": [
     { "name": "code_unique", "keys": { "code": 1 }, "unique": true }
@@ -56,6 +60,25 @@ Every collection is defined by a JSON file in `server/schema/collections/<name>.
   - every excluded field exists;
   - every type is used, and no reference is left unexpanded;
   - every validator matches the lock file.
+
+### 2.1 Status fields
+
+A status field has a fixed set of values, and rules for which value may follow which. The rules are in the schema file under `statuses`, next to `jsonSchema`:
+
+```json
+"statuses": {
+  "status": {
+    "values": [ { "value": "parked", "title": "Parked" }, { "value": "in_use", "title": "In use" }, … ],
+    "initial": ["parked"],
+    "transitions": { "parked": ["in_use", "defective", "maintenance"], … }
+  }
+}
+```
+
+- `values` must equal the field's `enum`; `initial` holds the values a new document may have (the first one is the default); `transitions` lists, per value, the values it may change to.
+- The **store** checks the rules in every write (`InsertVersioned`, `UpdateVersioned`; `*StatusError`), so lists, jobs and later GraphQL all obey them. Only Dad's upgrades are exempt.
+- A document that has no value yet (the field was added later) may get only an initial value.
+- Admins can add values and transitions of their own (§8). Transitions between two values of YaWMS stay as they are.
 
 ---
 
@@ -134,20 +157,22 @@ History indexes: `docId_version_unique`, `changedAt`, `changedBy_changedAt`, and
 | Collection | Versioned | Schema version |
 |------------|-----------|----------------|
 | `base.schema` | no (managed by Dad) | 2 |
+| `base.collection` | yes | 3 |
 | `base.company` | yes | 2 |
 | `base.config` | yes | 3 |
 | `base.devicetype` | yes | 3 |
-| `base.device` | yes | 2 |
-| `base.role` | yes | 3 |
-| `base.user` | yes, `passwordHash` excluded | 11 |
+| `base.device` | yes | 3 |
+| `base.role` | yes | 4 |
+| `base.user` | yes, `passwordHash` excluded | 13 |
 | `base.warehouse` | yes | 2 |
-| `sys.commandhistory` | no (runtime state) | 3 |
-| `sys.comment` | yes | 1 |
-| `sys.document` | yes | 1 |
+| `sys.commandhistory` | no (runtime state) | 4 |
+| `sys.comment` | yes | 2 |
+| `sys.document` | yes | 2 |
 | `sys.file.files`, `sys.file.chunks` | no (file content, written once) | 1 |
 | `sys.process` | no (runtime state) | 1 |
 | `sys.session` | no (runtime state) | 1 |
-| `sys.view` | yes | 1 |
+| `sys.view` | yes | 2 |
+| `ind.<name>` | yes; history as chosen (§8) | 2 |
 | `<each versioned>.history` | (template `history.json`, no validator) | 3 |
 
 ### 4.1 Type `address`
@@ -245,6 +270,7 @@ A warehouse run by the operator. Any company can have stock in any warehouse, so
 | `timeZone` | IANA name, or `""` | `""` = the browser's. Also the zone of days in list filters and grouping. Existence checked in Go |
 | `weightUnit` | `mg`, `g`, `kg`, `lb` | Weights are shown, filtered and typed in this unit |
 | `lengthUnit` | `mm`, `cm`, `m`, `in`, `yd` | Lengths likewise |
+| `volumeUnit` | `ml`, `l`, `m³`, `gal`, `ft³` | Volumes likewise; optional (v13), missing: the browser's convention |
 | `openInSubTab` | bool, optional (since v7) | Records opened from a list open in a sub-tab instead of the detail panel. Missing = false; not stored while false |
 
 Units only change what the user sees and types: a field keeps its stored unit (e.g. `maxWeightKg` in kg), and typed values are converted to it exactly (1 lb = 0.45359237 kg, 1 in = 0.0254 m). The filter's text expression keeps the stored units.
@@ -261,7 +287,7 @@ The database enforces the shape of `warehouses` and `companies`: either exactly 
 
 #### Permissions
 
-Access is granted per **menu point** of the main menu. The menu is defined in code (`server/internal/auth/menu.go`): areas (Base, Topology, Yard, Inbound, Inventory, Outbound, Workflow), each with menu points such as `base.user`. A permission is
+Access is granted per **menu point** of the main menu. The menu is defined in code (`server/internal/auth/menu.go`): areas (Base, Topology, Yard, Inbound, Inventory, Outbound, Workflow), each with menu points such as `base.user`. The area **Individual** (`ind`) is added to it, with a menu point for every individual collection that is enabled (§8); it shows only when there is one. A permission is
 
 | Form | Meaning |
 |------|---------|
@@ -295,7 +321,23 @@ What counts is the role chosen for the session (`sys.session`), not every role o
 | `name`, `description` | string | `description` optional |
 | `deviceType` | string | Device type code |
 | `serialNumber` | string | optional |
-| `active` | bool | |
+| `status` | string | `parked`, `in_use`, `defective` or `maintenance`; a status field (§2.1) |
+
+A new device is `parked`. `parked` and `in_use` may change to every other status, `defective` only to `maintenance`, and `maintenance` to `defective` or `parked`. The upgrade to v3 set active devices to `parked` and inactive ones to `maintenance`; older history entries keep `active`.
+
+Choosing a device for a session **claims** it (`store.ClaimDevice`): it becomes `in_use`, and `parked` again when the session ends or takes another device, unless somebody changed its status meanwhile. Offered are devices whose status is, or behaves like (§8), `parked` or `in_use`. A device of another user's session that was used within the last hour is refused, whatever its status; after an hour without a request that session is ended and the device is free. The user's own older session with the device ends at once.
+
+### `base.collection`
+What admins add: one document per individual collection, and one per collection of YaWMS that has own properties or status values. Written only by `store.Live.SaveCustom`; see §8.
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `collection` | string | Unique ignoring case, e.g. `ind.pallet` or `base.device`; never changes |
+| `title`, `description`, `icon` | string | Individual collections only: shown in the menu |
+| `active` | bool | `false`: the collection is disabled |
+| `history` | bool | Changes of its documents are kept |
+| `properties` | object[] | Own properties, at most 50: `name`, `title`, `type`, `active`, `required`, `hidden`, optional `index` and `unique`, and the settings of the type (§8) |
+| `statuses` | object[] | Own values and transitions of the status fields of YaWMS: `field`, `values`, `transitions` |
 
 ### `sys.comment`
 A comment on a record of any list. It is added and deleted, never changed. Read and written through the notes API (`server/internal/child/notes.go`, `server/internal/store/notes.go`).
@@ -427,7 +469,9 @@ Dad runs these steps in order (`server/internal/dad`):
 
 `yawms dad -check` runs steps 1–3 and the configuration log, **without changing anything**. It exits with code `1` if the database is newer than the binary.
 
-Only Dad changes the schema. Other commands, such as `yawms config`, and Mum check it and refuse to work on a database that is not up to date (the Children will too, once they use the database).
+The definitions Dad works with are the **effective** ones: the schema files merged with `base.collection` (`store.EffectiveDefinitions`, §8). The merge never fails: whatever makes no sense in a document of `base.collection` is left out, so YaWMS always starts.
+
+Only Dad changes the schema, with one exception: when an admin saves a definition of `base.collection`, the session's Child applies it to that collection at once (validator, indexes, history). If this fails, the definition stays saved, and the next save or Dad's next start applies it. Other commands, such as `yawms config`, and Mum check the schema and refuse to work on a database that is not up to date; definitions of `base.collection` that are not applied yet do not stop them.
 
 ---
 
@@ -447,3 +491,42 @@ Only Dad changes the schema. Other commands, such as `yawms config`, and Mum che
 **Renaming a collection:** rename its file, change its `name`, and enter the former name in `formerNames` (`upgrades.go`). Dad then renames the collection, its history and its record in `base.schema` at the next start; documents, history and indexes stay as they are.
 
 A **new collection** is a new file, normally with `"history": true`. A **new history format** is a change to `history.json`, which applies to all history collections.
+
+---
+
+## 8. Individual collections and properties
+
+Admins (roles with `write` on the menu point `base.collection`, "Collections") adapt YaWMS without a new build. Code: `server/internal/store/custom.go` (definitions, checks, merge), `customize.go` (reading, saving, applying), `server/internal/list/catalog.go` (their lists), `web/src/components/collections.ts` (the screen).
+
+The menu point is a list like the others, with filter, grouping and saved views (`server/internal/list/collections.go`). It is **derived**: the query adds the collections of YaWMS that nobody has added anything to yet, which have no document. The list API only reads it; definitions are saved through `/api/collections/save`, and never deleted.
+
+**Individual collections** (`ind.<name>`) always have `code` (unique, set once) and the standard fields, plus their own properties. A new one starts with the property `name` (text, not required), which lists and references show beside the code; it can be changed and removed like the others, but its name and type stay. Collections from before `base.collection` v2 got it as a required property (`upgradeCustom`). Each one is a full list: filter, grouping, saved views, comments, documents, links, scratchpad, command bar. They are **disabled, never deleted**: a disabled one is gone from the menu and its API answers as for an unknown list, but its documents, history, views and rights stay, and enabling it brings everything back.
+
+**Own properties of collections of YaWMS** are possible for `base.device` and `base.devicetype`, the collections with a list so far. They are stored as `ind_<name>`, so a field that YaWMS adds later cannot collide.
+
+| Type | Settings | Stored as |
+|------|----------|-----------|
+| `text`, `longtext` | min. and max. length (at most 1,000 and 10,000) | string |
+| `int` | min, max, kind of unit | long |
+| `number` | min, max, decimals, kind of unit | decimal |
+| `currency` | currency (ISO 4217, fixed per property), min, max | decimal |
+| `date` | earliest, latest | string `YYYY-MM-DD` (no time zone) |
+| `datetime` | – | date |
+| `bool` | default | bool |
+| `choice` | values, default | string (key) |
+| `status` | values, start values, transitions (§2.1) | string (key) |
+| `reference` | target list, filter | string (code of the target) |
+| `link` | max. length | string (http and https only) |
+
+- **Name and type never change** after the first save; neither do a reference's target and the key of a value.
+- **Units**: a number is a weight, a length or a volume, or has no unit. Its values are stored in kg, m or l and shown, filtered and entered in each user's preferred unit (settings, Units). Like the type, the unit never changes after the first save; units from before stay as they are.
+- **Index and Unique**: a property can get an index (`idx_<field>`), e.g. to filter fast; a reference always has one (`ref_<field>`). The quick search looks in own texts and in indexed properties, except yes/no and date-times: a choice or status by the titles of its values, a number by its digits as stored (in the base unit; a decimal comma counts as a point), a date as `YYYY-MM-DD`, a reference by the code. **Unique** needs the index and makes it unique (`uniq_<field>`, partial: records without a value do not count), so no two records have the same value; a duplicate is refused at the field. It cannot be switched on while records share a value (with their number). Long texts cannot have an index; yes/no, choices and statuses cannot be unique. Switched off, the index is dropped.
+- **Required** means shown and in use: a required property is neither hidden by default nor inactive. A status is required unless the admin unticks it.
+- **Required**, a reference's filter and the limits of decimals and dates are checked when a record is saved, not by the validator: records from before stay valid.
+- **Narrowing** a property (shorter, smaller range, fewer values, another currency) or **deleting** it or a value is refused while documents are in the way, with their number. A property can be set inactive instead: lists and forms no longer show it, its values stay.
+- **References** get an index, a tab with the related list on the target's records, and count when a target record is deleted. A disabled target keeps existing values, but no new ones can be chosen.
+- **Own values of a status field of YaWMS** name the value they **behave like** (e.g. `reserved` like `parked`), so that code such as the login knows how to treat them. Transitions from and to own values are free.
+- **History** is chosen per individual collection (default yes). Without it, nothing is recorded and there is no history right, button or "as of" view, but `version` still protects against overwriting changes. Switched on (again), every document gets a `baseline` entry, and documents deleted meanwhile a `delete` entry, so past states are right from then on.
+- **Rights** are the standard rights on the menu point `ind.<name>`, kept in `base.role` as usual. A new collection has none, except where a wildcard covers it (`*`, `ind.*:read`). The screen shows and changes them for all roles; this also needs `write.permissions` on `base.role`.
+- **Export and import**: the screen saves the definition of a collection as a file (`{"kind": "yawms.collection", "format": 1, "definition"}`, without id and version) and imports such a file through `/api/collections/import`: it replaces the definition of the same collection as it is now, or creates the collection (an individual one in lower case), with all the checks of saving. Rights are not part of it.
+- **Other sessions** see a change with their next request: every process compares `_id` and `version` of the documents of `base.collection` (`store.Live.Current`). An open page gets the new menu when it reloads its tabs.

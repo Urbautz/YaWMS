@@ -26,6 +26,8 @@
 //   - Any right on a menu point includes read on it: nobody can work with
 //     what they cannot see.
 //
+// The resource of an individual collection is its name, e.g. "ind.Pallet:write".
+//
 // Examples: "base.user:write.password" (only set passwords), "base.*:read"
 // (read all of Base), "*:history" (every history), "*" (the ADMIN role).
 package auth
@@ -48,7 +50,7 @@ const (
 // PermissionPattern is the format of one permission. The schema of
 // base.role (server/schema/collections/base.role.json) uses the same pattern;
 // a test keeps them equal.
-const PermissionPattern = `^(\*|(\*|[a-z][a-zA-Z0-9]{0,39}\.(\*|[a-z][a-zA-Z0-9]{0,39})):(\*|[a-z][a-zA-Z0-9]{0,39}(\.[a-z][a-zA-Z0-9]{0,39}){0,3}))$`
+const PermissionPattern = `^(\*|(\*|[a-z][a-zA-Z0-9]{0,39}\.(\*|[a-zA-Z][a-zA-Z0-9_-]{0,39})):(\*|[a-z][a-zA-Z0-9]{0,39}(\.[a-z][a-zA-Z0-9]{0,39}){0,3}))$`
 
 // MaxPermissionLength is the longest permission, in bytes.
 const MaxPermissionLength = 100

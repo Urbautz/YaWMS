@@ -24,8 +24,10 @@ import {
   type Options,
   type Selection,
   devicesFor,
+  freeDevices,
   loadOptions,
   saveSelection,
+  strings as sessionStrings,
   toComboOptions,
 } from "../core/session.ts";
 import { YawmsCombobox } from "./combobox.ts";
@@ -146,11 +148,10 @@ function initWorkplace(): void {
   };
 
   /** Shows the device field, with the role's devices, if the role needs one. */
-  const showDevices = (role: string): number => {
+  const showDevices = (role: string): void => {
     const devices = devicesFor(options, role);
     boxes.device.options = toComboOptions(devices);
     boxes.device.hidden = devices.length === 0;
-    return devices.length;
   };
 
   /** Puts the fields back to the stored choice. */
@@ -190,7 +191,8 @@ function initWorkplace(): void {
     const code = errorCode(res);
     if (code === "invalidSelection") {
       // The choices changed meanwhile (e.g. a device was deactivated).
-      messageBar.error(messages.unavailable[res.body?.field ?? "warehouse"]);
+      const { field, reason, by } = res.body ?? {};
+      messageBar.error(reason === "inUse" ? sessionStrings.inUse(sel.device, by ?? "") : messages.unavailable[field ?? "warehouse"]);
       void load();
     } else if (res.status === 401 || res.status === 403 || code === "passwordChangeRequired") {
       messageBar.error(messages.sessionEnded);
@@ -205,12 +207,18 @@ function initWorkplace(): void {
     const role = boxes.role.value;
     if (field === "role") {
       // The device stays if the new role may operate it too.
-      const count = showDevices(role);
-      if (count === 1) boxes.device.value = boxes.device.options[0]!.value;
+      showDevices(role);
+      const free = freeDevices(options, role);
+      if (free.length === 1) boxes.device.value = free[0]!.code;
       if (role === saved.role && !boxes.device.value) boxes.device.value = saved.device;
     }
     const sel: Selection = { warehouse: boxes.warehouse.value, role, device: boxes.device.value };
-    if (devicesFor(options, role).length === 0) {
+    const taken = options?.devices.find((d) => d.code === sel.device)?.inUseBy;
+    if (taken) {
+      revert();
+      return messageBar.error(sessionStrings.inUse(sel.device, taken));
+    }
+    if (freeDevices(options, role).length === 0) {
       sel.device = "";
     } else if (!sel.device) {
       // The role needs a device: ask for it before saving anything.

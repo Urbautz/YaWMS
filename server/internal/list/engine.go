@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
@@ -17,11 +18,12 @@ import (
 // and deletes only through the store's versioned methods, so every change
 // gets its history entry (delete.go, history.go).
 type Engine struct {
-	s *store.Store
+	s   *store.Store
+	cat *Catalog
 }
 
-// NewEngine returns an Engine on the store's database.
-func NewEngine(s *store.Store) *Engine { return &Engine{s: s} }
+// NewEngine returns an Engine for the lists of cat on the store's database.
+func NewEngine(s *store.Store, cat *Catalog) *Engine { return &Engine{s: s, cat: cat} }
 
 // Query runs a list request. Errors: *FilterError for an invalid request.
 func (en *Engine) Query(ctx context.Context, l *List, q Query) (Result, error) {
@@ -71,6 +73,9 @@ func (en *Engine) Row(ctx context.Context, l *List, id string) (Row, error) {
 	if err != nil {
 		return nil, store.ErrNotFound
 	}
+	if l.Derived {
+		return en.derivedRow(ctx, l, oid)
+	}
 	var d bson.D
 	err = en.s.DB().Collection(l.Collection).FindOne(ctx, bson.D{{Key: "_id", Value: oid}},
 		options.FindOne().SetProjection(l.projection())).Decode(&d)
@@ -83,9 +88,32 @@ func (en *Engine) Row(ctx context.Context, l *List, id string) (Row, error) {
 	return EncodeRow(d), nil
 }
 
+// derivedRow is Row for a list with stages.
+func (en *Engine) derivedRow(ctx context.Context, l *List, id bson.ObjectID) (Row, error) {
+	p := append(slices.Clone(l.stages),
+		bson.D{{Key: "$match", Value: bson.D{{Key: "_id", Value: id}}}},
+		bson.D{{Key: "$project", Value: l.projection()}})
+	cur, err := en.s.DB().Collection(l.Collection).Aggregate(ctx, p)
+	if err != nil {
+		return nil, fmt.Errorf("list %s row %s: %w", l.ID, id.Hex(), err)
+	}
+	var docs []bson.D
+	if err := cur.All(ctx, &docs); err != nil {
+		return nil, fmt.Errorf("list %s row %s: %w", l.ID, id.Hex(), err)
+	}
+	if len(docs) == 0 {
+		return nil, store.ErrNotFound
+	}
+	return EncodeRow(docs[0]), nil
+}
+
 // Save creates or changes a document and returns it as saved. Errors:
-// *ValidationError, store.ErrVersionConflict, store.ErrNotFound.
+// *ValidationError, store.ErrVersionConflict, store.ErrNotFound (also for a
+// derived list, which has nothing to save).
 func (en *Engine) Save(ctx context.Context, l *List, req SaveRequest, actor string) (Row, error) {
+	if l.Derived {
+		return nil, store.ErrNotFound
+	}
 	create := req.ID == ""
 	ch, err := l.Validate(req.Values, create)
 	if err != nil {
@@ -134,17 +162,33 @@ func (en *Engine) checkReferences(ctx context.Context, l *List, set bson.D) erro
 		if !ok || f.RefersTo == "" {
 			continue
 		}
-		target, ok := Get(f.RefersTo)
-		if !ok {
-			return fmt.Errorf("list %s: field %s refers to unknown list %s", l.ID, f.Name, f.RefersTo)
-		}
-		n, err := en.s.DB().Collection(target.Collection).CountDocuments(ctx,
-			bson.D{{Key: target.Key, Value: e.Value}}, options.Count().SetLimit(1))
-		if err != nil {
-			return fmt.Errorf("list %s: check %s: %w", l.ID, f.Name, err)
-		}
-		if n == 0 {
+		target, ok := en.cat.Get(f.RefersTo)
+		if !ok { // a disabled individual collection
 			errs[f.Name] = ReasonNoReference
+			continue
+		}
+		exists := func(filter bson.D) (bool, error) {
+			n, err := en.s.DB().Collection(target.Collection).CountDocuments(ctx, filter, options.Count().SetLimit(1))
+			if err != nil {
+				return false, fmt.Errorf("list %s: check %s: %w", l.ID, f.Name, err)
+			}
+			return n > 0, nil
+		}
+		key := bson.D{{Key: target.Key, Value: e.Value}}
+		found, err := exists(and(key, f.targetFilter))
+		if err != nil {
+			return err
+		}
+		if found {
+			continue
+		}
+		errs[f.Name] = ReasonNoReference
+		if len(f.targetFilter) > 0 {
+			if found, err = exists(key); err != nil {
+				return err
+			} else if found {
+				errs[f.Name] = ReasonFiltered
+			}
 		}
 	}
 	if len(errs) > 0 {
@@ -153,14 +197,79 @@ func (en *Engine) checkReferences(ctx context.Context, l *List, set bson.D) erro
 	return nil
 }
 
+// Target is a document that a reference field may name.
+type Target struct {
+	Code string `json:"code"`
+	Name string `json:"name"`
+}
+
+// maxTargets bounds the documents a targets request returns.
+const maxTargets = 50
+
+// Targets returns the documents that the reference field name of l may get
+// and whose code or name contains search, by code. Documents that are
+// inactive are not offered. Errors: *FilterError if it is no such field.
+func (en *Engine) Targets(ctx context.Context, l *List, name, search string) ([]Target, error) {
+	out := []Target{}
+	f, ok := l.Field(name)
+	if !ok || f.RefersTo == "" || f.ReadOnly {
+		return nil, &FilterError{Path: []int{}, Field: name, Reason: ReasonUnknownField}
+	}
+	target, ok := en.cat.Get(f.RefersTo)
+	if !ok {
+		return out, nil
+	}
+	if len([]rune(search)) > maxSearchLen {
+		return nil, &FilterError{Path: []int{}, Field: name, Reason: ReasonSearch}
+	}
+	var match, active bson.D
+	if search != "" {
+		re := bson.Regex{Pattern: LikePattern(search), Options: "i"}
+		match = bson.D{{Key: "$or", Value: bson.A{bson.D{{Key: target.Key, Value: re}}, bson.D{{Key: target.Label, Value: re}}}}}
+	}
+	if a, ok := target.Field("active"); ok && a.Type == TypeBool {
+		active = bson.D{{Key: "active", Value: bson.D{{Key: "$ne", Value: false}}}}
+	}
+	cur, err := en.s.DB().Collection(target.Collection).Find(ctx, and(f.targetFilter, match, active),
+		options.Find().SetSort(bson.D{{Key: target.Key, Value: 1}}).SetLimit(maxTargets).
+			SetProjection(bson.D{{Key: target.Key, Value: 1}, {Key: target.Label, Value: 1}}))
+	if err != nil {
+		return nil, fmt.Errorf("list %s targets of %s: %w", l.ID, name, err)
+	}
+	var docs []bson.D
+	if err := cur.All(ctx, &docs); err != nil {
+		return nil, fmt.Errorf("list %s targets of %s: %w", l.ID, name, err)
+	}
+	for _, d := range docs {
+		code, _ := lookup(d, target.Key).(string)
+		label, _ := lookup(d, target.Label).(string)
+		out = append(out, Target{Code: code, Name: label})
+	}
+	return out, nil
+}
+
 // writeError maps database errors of a save to what the user can fix.
 func (en *Engine) writeError(l *List, set bson.D, err error) error {
+	var se *store.StatusError
+	if errors.As(err, &se) {
+		reason := ReasonTransition
+		if se.From == "" {
+			reason = ReasonInitial
+		}
+		return &ValidationError{Fields: map[string]string{se.Field: reason}}
+	}
 	if mongo.IsDuplicateKeyError(err) {
+		// The index in the message names the field; else the first unique field written.
 		field := ""
 		for _, u := range l.Unique {
-			if slices.ContainsFunc(set, func(e bson.E) bool { return e.Key == u }) {
+			if strings.Contains(err.Error(), store.UniqueIndexName(u)+" ") {
 				field = u
 				break
+			}
+		}
+		for _, u := range l.Unique {
+			if field == "" && slices.ContainsFunc(set, func(e bson.E) bool { return e.Key == u }) {
+				field = u
 			}
 		}
 		return &ValidationError{Fields: map[string]string{field: ReasonDuplicate}}

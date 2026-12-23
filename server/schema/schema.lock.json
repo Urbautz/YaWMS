@@ -1,4 +1,8 @@
 {
+  "base.collection": {
+    "version": 3,
+    "validatorSha256": "84cc6ce5c489e76b4f34451eef7f8b336f1242a44cbc56becbc87338b2d300a9"
+  },
   "base.company": {
     "version": 2,
     "validatorSha256": "605cd60be7f48c8dc0e2d08f3a3919225f1d815410a65c3f426e223124145a3f"
@@ -8,40 +12,40 @@
     "validatorSha256": "e015ed414c4a48d8093488b33b1541ff922302ea056c9afba8cc7b6390b35c6f"
   },
   "base.device": {
-    "version": 2,
-    "validatorSha256": "4997dc36545799ef976e1ad752c5a794156681d95e36452ee5728f073cc27ad1"
+    "version": 3,
+    "validatorSha256": "2fbc978843042eead519c3f79afdb2e3d8907ef9eba4535047a9db54fa11c95f"
   },
   "base.devicetype": {
     "version": 3,
     "validatorSha256": "658a81821c6ae6d991c3bb322647edcc6d82a6c55a846eadab103e1b6fdb0855"
   },
   "base.role": {
-    "version": 3,
-    "validatorSha256": "bb5034ee31f03478f98c684960065b14a63a8a0720bdad4a6731fb72836215ff"
+    "version": 4,
+    "validatorSha256": "57a508546c53bc72499374a35e1e588809c4eab49a2c08386e9f0236921358b5"
   },
   "base.schema": {
     "version": 2,
     "validatorSha256": "0293fa6315faf257ca399de0d3351bbef3245f2f418b603f3bff96bd42ef75d8"
   },
   "base.user": {
-    "version": 11,
-    "validatorSha256": "31e64195c725fae0e9f3db785c79e3eaa9f9b94dfd880c2d4785f6ccca2305b4"
+    "version": 13,
+    "validatorSha256": "cc8abe9402779d6e6f7e02a9da0b2e750f3bd183fc3f6493653ac4a863bc459d"
   },
   "base.warehouse": {
     "version": 2,
     "validatorSha256": "a184c1826b58513be30a8d7e05655651b9f4da8811d2655c0ec4555b2fa2d589"
   },
   "sys.commandhistory": {
-    "version": 3,
-    "validatorSha256": "4a2a7e6ce34cb67ebbde12918906d9755cd906a17b622ca615ceb711dcc8f8eb"
+    "version": 4,
+    "validatorSha256": "83bb1a0d60e60b4076517f8cfdaf937e237602a62c015b3889f0b09b2555aec2"
   },
   "sys.comment": {
-    "version": 1,
-    "validatorSha256": "3cfdc85da899cbabff0039e41dc96f4632a9b30a75989d4dea8ab0043acc8c31"
+    "version": 2,
+    "validatorSha256": "0293ff91fb55f07351c4df7bc797143eee5afb56b71953783600efee10f25baa"
   },
   "sys.document": {
-    "version": 1,
-    "validatorSha256": "e1a456ddbdbd8bdc50871b7be40f4e983c3f0c44e893892dc8d668f6fc8a4b3e"
+    "version": 2,
+    "validatorSha256": "2ec689558e9b51a6d80e5a0bc788f5e93a1eacadf68dc40cbaf6a3e8e84b19bd"
   },
   "sys.file.chunks": {
     "version": 1,
@@ -60,7 +64,7 @@
     "validatorSha256": "f7a1a4a500823a884d88995df7790e7d62473ff75f7ccad4a90ab5f7881070b6"
   },
   "sys.view": {
-    "version": 1,
-    "validatorSha256": "9347dccc5fa951fae2972df128333274e52ad105988292d0e0dbd0ae968f7cbf"
+    "version": 2,
+    "validatorSha256": "9f0f1d0a23db2f7f0cbdbd4d94e8aa964b18d1c86146c66a055cceead41ff16b"
   }
 }

@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/Urbautz/YaWMS/server/internal/auth"
-	"github.com/Urbautz/YaWMS/server/internal/list"
 	"github.com/Urbautz/YaWMS/server/internal/store"
 )
 
@@ -30,11 +29,13 @@ type scratchpadEntry struct {
 	At        time.Time `json:"at"`
 }
 
-func scratchpadEntries(es []store.ScratchpadEntry) []scratchpadEntry {
+// scratchpadEntries returns es for the browser; areas are the menu areas
+// beside auth.Menu.
+func scratchpadEntries(es []store.ScratchpadEntry, areas []auth.Area) []scratchpadEntry {
 	out := make([]scratchpadEntry, 0, len(es))
 	for _, e := range es {
 		title, icon := e.List, "description"
-		if it, ok := auth.ItemByID(e.List); ok {
+		if it, ok := auth.ItemByID(e.List, areas...); ok {
 			title, icon = it.Title, it.Icon
 		}
 		out = append(out, scratchpadEntry{
@@ -73,15 +74,18 @@ func (h *handler) scratchpad(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	cat, ok := h.catalog(w, r)
+	if !ok {
+		return
+	}
 	st, db := h.snapshot()
 	if req.Op == "add" {
 		// Only objects of a list the role may read.
 		var perms auth.Permissions
-		var ok bool
 		if st, db, perms, ok = h.rolePermissions(w, r); !ok {
 			return
 		}
-		if _, known := list.Get(req.List); !known {
+		if _, known := cat.Get(req.List); !known {
 			writeJSONError(w, http.StatusUnprocessableEntity, "invalidEntry", "field", "list")
 			return
 		}
@@ -127,5 +131,5 @@ func (h *handler) scratchpad(w http.ResponseWriter, r *http.Request) {
 	if req.Op != "" {
 		h.log.Info("scratchpad changed", "user", st.username, "op", req.Op, "list", req.List, "id", req.ID)
 	}
-	writeJSON(w, http.StatusOK, scratchpadResponse{Entries: scratchpadEntries(entries)})
+	writeJSON(w, http.StatusOK, scratchpadResponse{Entries: scratchpadEntries(entries, cat.Menu())})
 }
