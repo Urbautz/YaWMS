@@ -63,7 +63,12 @@ type backend interface {
 	ListValues(ctx context.Context, l *list.List, q list.ValuesQuery) ([]list.Value, error)
 	// ListRow returns the row as it is, or with asOf as it was then.
 	ListRow(ctx context.Context, l *list.List, id, asOf string) (list.Row, error)
-	ListSave(ctx context.Context, l *list.List, req list.SaveRequest, actor string) (list.Row, error)
+	// ListSave also returns the secret of a new record, if its list makes one.
+	ListSave(ctx context.Context, l *list.List, req list.SaveRequest, actor string) (list.Row, string, error)
+	// ListAction returns the record afterwards, and the action's secret if any.
+	ListAction(ctx context.Context, l *list.List, action string, req list.ActionRequest, actor string) (list.Row, string, error)
+	// ListVisible returns store.ErrNotFound if the companies of ctx may not see the record.
+	ListVisible(ctx context.Context, l *list.List, id string) error
 	ListDelete(ctx context.Context, l *list.List, req list.DeleteRequest, actor string) error
 	ListHistory(ctx context.Context, l *list.List, id string) (list.HistoryResult, error)
 	// ListTargets returns the records a reference field may name.
@@ -329,12 +334,28 @@ func (b *dbBackend) ListHistory(ctx context.Context, l *list.List, id string) (l
 	return en.History(ctx, l, id)
 }
 
-func (b *dbBackend) ListSave(ctx context.Context, l *list.List, req list.SaveRequest, actor string) (list.Row, error) {
+func (b *dbBackend) ListSave(ctx context.Context, l *list.List, req list.SaveRequest, actor string) (list.Row, string, error) {
 	en, err := b.engine(ctx)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	return en.Save(ctx, l, req, actor)
+}
+
+func (b *dbBackend) ListVisible(ctx context.Context, l *list.List, id string) error {
+	en, err := b.engine(ctx)
+	if err != nil {
+		return err
+	}
+	return en.Visible(ctx, l, id)
+}
+
+func (b *dbBackend) ListAction(ctx context.Context, l *list.List, action string, req list.ActionRequest, actor string) (list.Row, string, error) {
+	en, err := b.engine(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	return en.Action(ctx, l, action, req, actor)
 }
 
 func (b *dbBackend) CountNotes(ctx context.Context, r store.RecordRef) (comments, documents int64, err error) {

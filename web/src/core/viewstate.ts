@@ -51,6 +51,11 @@ export interface ListState extends ViewState {
    * apply the named view and filter (-v, -f), or else the defaults.
    */
   request?: { view?: string; filter?: string };
+  /**
+   * The company the filter was preset with (session.ts presetCompany), ""
+   * for none (Any); absent: not preset yet.
+   */
+  company?: string;
 }
 
 /** A saved name: like the server's pattern, no spaces (the command bar names it). */

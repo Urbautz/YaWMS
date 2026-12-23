@@ -31,13 +31,16 @@ type Session struct {
 	Warehouse          *CodeName     `bson:"warehouse,omitempty"`
 	Role               *CodeName     `bson:"role,omitempty"`
 	Device             *CodeName     `bson:"device,omitempty"`
-	SelectedAt         *time.Time    `bson:"selectedAt,omitempty"`
-	Host               string        `bson:"host"`
-	RemoteAddr         string        `bson:"remoteAddr"`
-	UserAgent          string        `bson:"userAgent,omitempty"`
-	CreatedAt          time.Time     `bson:"createdAt"`
-	LastSeenAt         time.Time     `bson:"lastSeenAt"`
-	ExpiresAt          time.Time     `bson:"expiresAt"`
+	// Company is the company chosen; code AnyCompany (with no name) for any
+	// of the user's. nil: chosen before companies were, counts as any.
+	Company    *CodeName  `bson:"company,omitempty"`
+	SelectedAt *time.Time `bson:"selectedAt,omitempty"`
+	Host       string     `bson:"host"`
+	RemoteAddr string     `bson:"remoteAddr"`
+	UserAgent  string     `bson:"userAgent,omitempty"`
+	CreatedAt  time.Time  `bson:"createdAt"`
+	LastSeenAt time.Time  `bson:"lastSeenAt"`
+	ExpiresAt  time.Time  `bson:"expiresAt"`
 }
 
 // CodeName names a master data document by its code, with the name it had
@@ -52,7 +55,14 @@ type Selection struct {
 	Warehouse CodeName
 	Role      CodeName
 	Device    *CodeName // nil: no device
+	// Company is the company the user works for; code AnyCompany (name ""):
+	// all the user may work for.
+	Company CodeName
 }
+
+// AnyCompany reports whether the user works for any of the user's
+// companies, not for one.
+func (s Selection) AnyCompany() bool { return s.Company.Code == "" || s.Company.Code == AnyCompany }
 
 // HashSessionToken returns the _id under which a session token is stored.
 // Only the hash is stored, so read access to the database does not reveal
@@ -128,7 +138,11 @@ func SetSessionPasswordChanged(ctx context.Context, db *mongo.Database, sessionI
 
 // SetSessionSelection records the session's warehouse, role and device.
 func SetSessionSelection(ctx context.Context, db *mongo.Database, sessionID string, sel Selection) error {
-	set := bson.D{e("warehouse", sel.Warehouse), e("role", sel.Role), e("selectedAt", nowMillis())}
+	company := sel.Company
+	if company.Code == "" {
+		company = CodeName{Code: AnyCompany}
+	}
+	set := bson.D{e("warehouse", sel.Warehouse), e("role", sel.Role), e("company", company), e("selectedAt", nowMillis())}
 	update := bson.D{}
 	if sel.Device != nil {
 		set = append(set, e("device", *sel.Device))

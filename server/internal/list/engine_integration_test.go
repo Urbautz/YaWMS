@@ -195,7 +195,7 @@ func TestEngineSave(t *testing.T) {
 		return m
 	}
 
-	row, err := en.Save(ctx, l, SaveRequest{Values: vals(`{"code":"REACH","name":"Reach truck","maxWeightKg":"1400.5"}`)}, "user:test")
+	row, err := saveRow(ctx, en, l, SaveRequest{Values: vals(`{"code":"REACH","name":"Reach truck","maxWeightKg":"1400.5"}`)}, "user:test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,14 +205,14 @@ func TestEngineSave(t *testing.T) {
 	id := row["id"].(string)
 
 	// Duplicate code.
-	_, err = en.Save(ctx, l, SaveRequest{Values: vals(`{"code":"REACH","name":"Again"}`)}, "user:test")
+	_, err = saveRow(ctx, en, l, SaveRequest{Values: vals(`{"code":"REACH","name":"Again"}`)}, "user:test")
 	var ve *ValidationError
 	if !errors.As(err, &ve) || ve.Fields["code"] != ReasonDuplicate {
 		t.Errorf("duplicate: %v", err)
 	}
 
 	// Change: set name, clear the weight.
-	row, err = en.Save(ctx, l, SaveRequest{ID: id, Version: 1, Values: vals(`{"name":"Reach","maxWeightKg":null}`)}, "user:test")
+	row, err = saveRow(ctx, en, l, SaveRequest{ID: id, Version: 1, Values: vals(`{"name":"Reach","maxWeightKg":null}`)}, "user:test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,30 +220,30 @@ func TestEngineSave(t *testing.T) {
 		t.Errorf("changed = %v", row)
 	}
 	// Stale version.
-	if _, err := en.Save(ctx, l, SaveRequest{ID: id, Version: 1, Values: vals(`{"name":"Late"}`)}, "user:test"); !errors.Is(err, store.ErrVersionConflict) {
+	if _, err := saveRow(ctx, en, l, SaveRequest{ID: id, Version: 1, Values: vals(`{"name":"Late"}`)}, "user:test"); !errors.Is(err, store.ErrVersionConflict) {
 		t.Errorf("stale save: %v", err)
 	}
 	// No change: same version back, also checked.
-	if row, err = en.Save(ctx, l, SaveRequest{ID: id, Version: 2, Values: vals(`{}`)}, "user:test"); err != nil || row["version"] != int64(2) {
+	if row, err = saveRow(ctx, en, l, SaveRequest{ID: id, Version: 2, Values: vals(`{}`)}, "user:test"); err != nil || row["version"] != int64(2) {
 		t.Errorf("empty save: %v %v", row, err)
 	}
-	if _, err := en.Save(ctx, l, SaveRequest{ID: id, Version: 1, Values: vals(`{}`)}, "user:test"); !errors.Is(err, store.ErrVersionConflict) {
+	if _, err := saveRow(ctx, en, l, SaveRequest{ID: id, Version: 1, Values: vals(`{}`)}, "user:test"); !errors.Is(err, store.ErrVersionConflict) {
 		t.Errorf("empty stale save: %v", err)
 	}
-	if _, err := en.Save(ctx, l, SaveRequest{ID: bson.NewObjectID().Hex(), Version: 1, Values: vals(`{"name":"x"}`)}, "user:test"); !errors.Is(err, store.ErrNotFound) {
+	if _, err := saveRow(ctx, en, l, SaveRequest{ID: bson.NewObjectID().Hex(), Version: 1, Values: vals(`{"name":"x"}`)}, "user:test"); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("unknown id: %v", err)
 	}
 
 	// A device must name an existing device type (RefersTo).
 	devices, _ := testCatalog(t).Get("base.device")
-	if _, err := en.Save(ctx, devices, SaveRequest{Values: vals(`{"code":"FL-9","name":"Forklift 9","deviceType":"NOPE"}`)}, "user:test"); !errors.As(err, &ve) || ve.Fields["deviceType"] != ReasonNoReference {
+	if _, err := saveRow(ctx, en, devices, SaveRequest{Values: vals(`{"code":"FL-9","name":"Forklift 9","deviceType":"NOPE"}`)}, "user:test"); !errors.As(err, &ve) || ve.Fields["deviceType"] != ReasonNoReference {
 		t.Errorf("device of an unknown type: %v", err)
 	}
-	dev, err := en.Save(ctx, devices, SaveRequest{Values: vals(`{"code":"FL-9","name":"Forklift 9","deviceType":"REACH"}`)}, "user:test")
+	dev, err := saveRow(ctx, en, devices, SaveRequest{Values: vals(`{"code":"FL-9","name":"Forklift 9","deviceType":"REACH"}`)}, "user:test")
 	if err != nil || dev["deviceType"] != "REACH" {
 		t.Fatalf("device: %v %v", dev, err)
 	}
-	if _, err := en.Save(ctx, devices, SaveRequest{ID: dev["id"].(string), Version: 1, Values: vals(`{"deviceType":"NOPE"}`)}, "user:test"); !errors.As(err, &ve) || ve.Fields["deviceType"] != ReasonNoReference {
+	if _, err := saveRow(ctx, en, devices, SaveRequest{ID: dev["id"].(string), Version: 1, Values: vals(`{"deviceType":"NOPE"}`)}, "user:test"); !errors.As(err, &ve) || ve.Fields["deviceType"] != ReasonNoReference {
 		t.Errorf("device changed to an unknown type: %v", err)
 	}
 
@@ -283,13 +283,13 @@ func TestEngineDeleteAndHistory(t *testing.T) {
 	}
 
 	before := tick()
-	row, err := en.Save(ctx, l, SaveRequest{Values: vals(`{"code":"TEMP","name":"Temporary"}`)}, "user:test")
+	row, err := saveRow(ctx, en, l, SaveRequest{Values: vals(`{"code":"TEMP","name":"Temporary"}`)}, "user:test")
 	if err != nil {
 		t.Fatal(err)
 	}
 	id := row["id"].(string)
 	created := tick()
-	if _, err := en.Save(ctx, l, SaveRequest{ID: id, Version: 1, Values: vals(`{"name":"Renamed"}`)}, "user:test"); err != nil {
+	if _, err := saveRow(ctx, en, l, SaveRequest{ID: id, Version: 1, Values: vals(`{"name":"Renamed"}`)}, "user:test"); err != nil {
 		t.Fatal(err)
 	}
 	renamed := tick()
@@ -373,4 +373,10 @@ func TestEngineDeleteAndHistory(t *testing.T) {
 	if _, err := en.Query(ctx, l, Query{AsOf: "2026-13-01"}); !errors.As(err, &fe) || fe.Reason != ReasonAsOf {
 		t.Errorf("bad asOf: %v", err)
 	}
+}
+
+// saveRow is Engine.Save without the secret.
+func saveRow(ctx context.Context, en *Engine, l *List, req SaveRequest, actor string) (Row, error) {
+	row, _, err := en.Save(ctx, l, req, actor)
+	return row, err
 }

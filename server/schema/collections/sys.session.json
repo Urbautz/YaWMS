@@ -1,8 +1,9 @@
 {
   "name": "sys.session",
-  "version": 1,
+  "version": 2,
   "changelog": [
-    "v1: initial: logged-in browser sessions with the user's current warehouse, role and device"
+    "v1: initial: logged-in browser sessions with the user's current warehouse, role and device",
+    "v2: optional company: the company the user works for, or \"*\" for any of the user's companies"
   ],
   "history": false,
   "jsonSchema": {
@@ -20,7 +21,8 @@
       "warehouse": { "bsonType": "object", "description": "Warehouse the user works in (base.warehouse); missing until chosen", "required": ["code", "name"], "additionalProperties": false, "properties": { "code": { "bsonType": "string", "description": "Warehouse code", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" }, "name": { "bsonType": "string", "description": "Warehouse name when chosen", "minLength": 1, "maxLength": 100 } } },
       "role": { "bsonType": "object", "description": "Role the user works in (base.role); missing until chosen", "required": ["code", "name"], "additionalProperties": false, "properties": { "code": { "bsonType": "string", "description": "Role code", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" }, "name": { "bsonType": "string", "description": "Role name when chosen", "minLength": 1, "maxLength": 100 } } },
       "device": { "bsonType": "object", "description": "Device the user operates (base.device); missing if none was chosen", "required": ["code", "name"], "additionalProperties": false, "properties": { "code": { "bsonType": "string", "description": "Device code", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" }, "name": { "bsonType": "string", "description": "Device name when chosen", "minLength": 1, "maxLength": 100 } } },
-      "selectedAt": { "bsonType": "date", "description": "When warehouse, role and device were last chosen" },
+      "company": { "bsonType": "object", "description": "Company the user works for (base.company), or code \"*\" (no name) for any of the user's companies; missing until chosen, or chosen before v2 (counts as any)", "required": ["code", "name"], "additionalProperties": false, "properties": { "code": { "bsonType": "string", "description": "Company code, or \"*\"", "pattern": "^(\\*|[A-Z0-9][A-Z0-9_.-]{0,31})$" }, "name": { "bsonType": "string", "description": "Company name when chosen; \"\" for \"*\"", "maxLength": 100 } } },
+      "selectedAt": { "bsonType": "date", "description": "When warehouse, role, company and device were last chosen" },
       "host": { "bsonType": "string", "description": "Host of the Mum that created the session", "minLength": 1, "maxLength": 255 },
       "remoteAddr": { "bsonType": "string", "description": "Client address at login", "maxLength": 100 },
       "userAgent": { "bsonType": "string", "description": "Browser at login (User-Agent, truncated)", "maxLength": 500 },

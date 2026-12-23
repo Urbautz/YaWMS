@@ -1,6 +1,6 @@
 {
   "name": "base.user",
-  "version": 13,
+  "version": 14,
   "changelog": [
     "v1: initial",
     "v2: optional mustChangePassword (set for the bootstrapped admin user)",
@@ -14,7 +14,8 @@
     "v10: optional listDefaults: the saved view and filter (base.view) each list opens with for the user",
     "v11: descriptions only: base.view is now sys.view",
     "v12: menu point ids may contain uppercase letters (individual collections, ind.<name>)",
-    "v13: optional preferences.volumeUnit: the unit volumes are shown and entered in"
+    "v13: optional preferences.volumeUnit: the unit volumes are shown and entered in",
+    "v14: optional lastSelection.company: the company chosen at the last login, or \"*\" for any"
   ],
   "history": true,
   "historyExclude": ["passwordHash"],
@@ -66,6 +67,7 @@
           "warehouse": { "bsonType": "string", "description": "Warehouse code (base.warehouse)", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
           "role": { "bsonType": "string", "description": "Role code (base.role)", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
           "device": { "bsonType": "string", "description": "Device code (base.device); omitted if no device was chosen", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
+          "company": { "bsonType": "string", "description": "Company code (base.company), or \"*\" for any of the user's companies; omitted if chosen before v14", "pattern": "^(\\*|[A-Z0-9][A-Z0-9_.-]{0,31})$" },
           "at": { "bsonType": "date", "description": "When it was chosen" }
         }
       },

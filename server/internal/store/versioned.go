@@ -36,6 +36,8 @@ var (
 	ErrVersionConflict = errors.New("document was changed by someone else in the meantime (version conflict)")
 	// ErrInvalidRight: no such right on a collection (SetCollectionRights).
 	ErrInvalidRight = errors.New("invalid right")
+	// ErrLockedRole: the ADMIN role cannot be changed (SetCollectionRights).
+	ErrLockedRole   = errors.New("the ADMIN role cannot be changed")
 	ErrNotVersioned = errors.New("collection is not versioned")
 )
 

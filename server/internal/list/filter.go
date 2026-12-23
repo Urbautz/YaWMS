@@ -22,7 +22,7 @@ import (
 //	            {"field": "description", "op": "empty"}
 //
 // Operators and the types they apply to: spec.go (opsByType). Values:
-//   - code, string, text: a JSON string. like/notLike: case-insensitive,
+//   - code, string, text, codes: a JSON string (of codes: one value of the list). like/notLike: case-insensitive,
 //     "*" is any number of characters and "?" exactly one; without either,
 //     the value may occur anywhere ("contains").
 //   - number, int: a JSON number or a string with a decimal number.
@@ -188,6 +188,9 @@ func (c *compiler) condition(f *Field, n *Node) (bson.D, string) {
 		if isText(f.Type) {
 			empty = append(empty, "")
 		}
+		if f.Type == TypeCodes {
+			empty = append(empty, bson.A{})
+		}
 		if n.Op == OpEmpty {
 			return op("$in", empty), ""
 		}
@@ -338,7 +341,7 @@ func parseValue(f *Field, raw json.RawMessage) (any, string) {
 		return nil, ""
 	}
 	switch f.Type {
-	case TypeCode, TypeString, TypeText, TypeChoice:
+	case TypeCode, TypeString, TypeText, TypeChoice, TypeCodes:
 		return stringValue(raw)
 	case TypeDate:
 		s, reason := stringValue(raw)

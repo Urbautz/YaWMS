@@ -2,7 +2,7 @@
 // values, by the user's preferences (prefs.ts): separators, date and time
 // format, time zone, and weights and lengths in the preferred units.
 
-import type { Choice, FieldDef, Scalar } from "./types.ts";
+import { allCodes, type Choice, type FieldDef, type Scalar } from "./types.ts";
 import {
   decimalInput,
   displayUnit,
@@ -23,7 +23,13 @@ export const strings = {
   yes: "Yes",
   no: "No",
   empty: "(empty)",
+  all: "All",
 } as const;
+
+/** One value of a codes field as text: "*" is All. */
+export function codeText(code: string): string {
+  return code === allCodes ? strings.all : code;
+}
 
 /** A number as text with the preferred separators, and with unit (converted to the preferred one) if given; at most maxFrac decimals. */
 export function formatNumber(v: unknown, unit = "", maxFrac = 6): string {
@@ -89,6 +95,8 @@ export function formatValue(f: FieldDef, v: unknown): string {
       return f.currency ? formatCurrency(v, f.currency) : formatNumber(v, f.unit);
     case "choice":
       return choiceOf(f, v)?.title ?? String(v);
+    case "codes":
+      return Array.isArray(v) ? v.map((c) => codeText(String(c))).join(", ") : String(v);
     case "date":
       return formatDay(String(v));
     case "datetime": {

@@ -55,6 +55,9 @@ type Query struct {
 	// AsOf, an RFC 3339 time, asks for the documents as they were then,
 	// rebuilt from the history (history.go); empty: as they are now.
 	AsOf string `json:"asOf,omitempty"`
+	// scope limits the documents beyond the request: the companies of the
+	// session (scope.go). Set by the Engine.
+	scope bson.D
 }
 
 // GroupMode reports whether the request is for groups.
@@ -137,7 +140,7 @@ func (l *List) Compile(q Query) (*Compiled, error) {
 	}
 	limit = min(limit, maxLimit)
 
-	out.Pipeline = append(append(asOf, l.stages...), bson.D{{Key: "$match", Value: and(append([]bson.D{match, search}, path...)...)}})
+	out.Pipeline = append(append(asOf, l.stages...), bson.D{{Key: "$match", Value: and(append([]bson.D{q.scope, match, search}, path...)...)}})
 
 	var facet bson.D
 	if q.GroupMode() {
@@ -249,7 +252,12 @@ const (
 	AggNo       AggFn = "no"       // yes/no: how many are no
 )
 
-// prefix is the key of the function's accumulator: <prefix><field>.
+// key is the key of the function's accumulator of the field: <prefix><field>,
+// with the dots of embedded fields (address.locality) as "~": keys of $group
+// cannot have dots.
+func (fn AggFn) key(f *Field) string { return fn.prefix() + strings.ReplaceAll(f.Name, ".", "~") }
+
+// prefix is the start of the key of the function's accumulators.
 func (fn AggFn) prefix() string {
 	switch fn {
 	case AggDistinct:
@@ -270,8 +278,12 @@ func (fn AggFn) prefix() string {
 	return ""
 }
 
-// allowsAgg reports whether fn applies to the field's type.
+// allowsAgg reports whether fn applies to the field's type. Lists of codes
+// have none.
 func (f *Field) allowsAgg(fn AggFn) bool {
+	if f.Type == TypeCodes {
+		return false
+	}
 	switch fn {
 	case AggDistinct:
 		return true
@@ -287,6 +299,9 @@ func (f *Field) allowsAgg(fn AggFn) bool {
 
 // defaultAggs are the functions of a field named without one.
 func (f *Field) defaultAggs() []AggFn {
+	if f.Type == TypeCodes {
+		return nil
+	}
 	if f.summable() {
 		return []AggFn{AggDistinct, AggSum}
 	}
@@ -306,7 +321,7 @@ func (l *List) aggregateFields(specs []string) ([]Agg, error) {
 	var out []Agg
 	if specs == nil {
 		for i := range l.Fields {
-			if f := &l.Fields[i]; !f.Hidden {
+			if f := &l.Fields[i]; !f.Hidden && len(f.defaultAggs()) > 0 {
 				out = append(out, Agg{Field: f, Fns: f.defaultAggs()})
 			}
 		}
@@ -367,7 +382,7 @@ func accumulators(aggs []Agg) bson.D {
 					bson.D{{Key: "$eq", Value: bson.A{ref, fn == AggYes}}}, 1, 0,
 				}}}}}
 			}
-			d = append(d, bson.E{Key: fn.prefix() + a.Field.Name, Value: acc})
+			d = append(d, bson.E{Key: fn.key(a.Field), Value: acc})
 		}
 	}
 	return d
@@ -379,7 +394,7 @@ func sizes(aggs []Agg) bson.D {
 	d := bson.D{{Key: "count", Value: 1}}
 	for _, a := range aggs {
 		for _, fn := range a.Fns {
-			key := fn.prefix() + a.Field.Name
+			key := fn.key(a.Field)
 			if fn == AggDistinct {
 				d = append(d, bson.E{Key: key, Value: bson.D{{Key: "$size", Value: "$" + key}}})
 			} else {
@@ -443,13 +458,16 @@ type ValuesQuery struct {
 	Limit    int    `json:"limit,omitempty"`
 	TimeZone string `json:"timeZone,omitempty"`
 	AsOf     string `json:"asOf,omitempty"`
+	scope    bson.D // as Query.scope
 }
 
 // CompileValues builds the pipeline of a values request: [{_id: value,
-// count}]. With AsOf it runs on the history collection, like Compile.
+// count}]. With AsOf it runs on the history collection, like Compile. The
+// values of a codes field are its single codes, each with the number of
+// documents that have it.
 func (l *List) CompileValues(q ValuesQuery) (bson.A, *Field, error) {
 	f, ok := l.Field(q.Field)
-	if !ok || !f.Groupable() {
+	if !ok || !f.Groupable() && f.Type != TypeCodes {
 		return nil, nil, &FilterError{Path: []int{}, Field: q.Field, Reason: ReasonUnknownField}
 	}
 	loc, err := location(q.TimeZone)
@@ -466,7 +484,7 @@ func (l *List) CompileValues(q ValuesQuery) (bson.A, *Field, error) {
 		return nil, nil, err
 	}
 	var prefix bson.D
-	if q.Prefix != "" && isText(f.Type) {
+	if q.Prefix != "" && (isText(f.Type) || f.Type == TypeCodes) {
 		p, reason := stringValue(mustJSON(q.Prefix))
 		if reason != "" {
 			return nil, nil, &FilterError{Path: []int{}, Field: f.Name, Reason: reason}
@@ -481,8 +499,14 @@ func (l *List) CompileValues(q ValuesQuery) (bson.A, *Field, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	return append(append(asOf, l.stages...),
-		bson.D{{Key: "$match", Value: and(match, search, prefix)}},
+	p := append(append(asOf, l.stages...), bson.D{{Key: "$match", Value: and(q.scope, match, search)}})
+	if f.Type == TypeCodes {
+		p = append(p, bson.D{{Key: "$unwind", Value: "$" + f.Name}})
+	}
+	if len(prefix) > 0 {
+		p = append(p, bson.D{{Key: "$match", Value: prefix}})
+	}
+	return append(p,
 		bson.D{{Key: "$group", Value: bson.D{{Key: "_id", Value: c.groupKeyExpr(f)}, {Key: "count", Value: bson.D{{Key: "$sum", Value: 1}}}}}},
 		bson.D{{Key: "$sort", Value: bson.D{{Key: "_id", Value: 1}}}},
 		bson.D{{Key: "$limit", Value: limit}},

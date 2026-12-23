@@ -46,7 +46,8 @@ func (e *InUseError) Error() string {
 // the history keeps the last state of all of them.
 // A document that other documents still refer to is not deleted.
 //
-// Errors: *InUseError, store.ErrVersionConflict, store.ErrNotFound.
+// Errors: *InUseError, store.ErrVersionConflict, store.ErrNotFound, ErrLocked,
+// ErrLastAdmin.
 //
 // The reference check runs just before the delete, not in its transaction:
 // a reference added in between is not caught. That is acceptable for
@@ -61,16 +62,31 @@ func (en *Engine) Delete(ctx context.Context, l *List, req DeleteRequest, actor 
 		return store.ErrNotFound
 	}
 	var doc bson.D
+	fields := bson.D{{Key: l.Key, Value: 1}, {Key: "version", Value: 1}}
+	if f := l.scopeField(); f != "" && f != l.Key {
+		fields = append(fields, bson.E{Key: f, Value: 1})
+	}
 	err = en.s.DB().Collection(l.Collection).FindOne(ctx, bson.D{{Key: "_id", Value: oid}},
-		options.FindOne().SetProjection(bson.D{{Key: l.Key, Value: 1}, {Key: "version", Value: 1}})).Decode(&doc)
+		options.FindOne().SetProjection(fields)).Decode(&doc)
 	if errors.Is(err, mongo.ErrNoDocuments) {
 		return store.ErrNotFound
 	}
 	if err != nil {
 		return fmt.Errorf("list %s delete %s: %w", l.ID, req.ID, err)
 	}
+	if !l.inScope(ctx, l.encode(doc)) {
+		return store.ErrNotFound
+	}
 	if toInt64(lookup(doc, "version")) != req.Version {
 		return store.ErrVersionConflict
+	}
+	if err := en.checkLocks(ctx, l, oid, true); err != nil {
+		return err
+	}
+	if l.guard != nil {
+		if err := l.guard(ctx, en.s.DB(), oid, nil, true); err != nil {
+			return err
+		}
 	}
 	if key := lookup(doc, l.Key); key != nil {
 		var uses []Use

@@ -232,7 +232,7 @@ export function fieldMap(fields: readonly FieldDef[]): Map<string, FieldDef> {
 export function valueText(f: FieldDef | undefined, v: Scalar | undefined): string {
   if (v === undefined) return "";
   if (!f) return String(v);
-  if (f.type === "code" || f.type === "string" || f.type === "text") return v === null || v === "" ? formatKey(f, v) : `"${v}"`;
+  if (f.type === "code" || f.type === "string" || f.type === "text" || f.type === "codes") return v === null || v === "" ? formatKey(f, v) : `"${v}"`;
   return formatKey(f, v);
 }
 

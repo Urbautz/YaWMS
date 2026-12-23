@@ -53,3 +53,20 @@ func TestVerifyInvalidHash(t *testing.T) {
 		}
 	}
 }
+
+func TestCode(t *testing.T) {
+	seen := map[string]bool{}
+	for range 50 {
+		c, err := Code(6)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(c) != 6 || strings.Trim(c, "0123456789") != "" {
+			t.Fatalf("Code(6) = %q", c)
+		}
+		seen[c] = true
+	}
+	if len(seen) < 45 {
+		t.Errorf("only %d different codes of 50", len(seen))
+	}
+}

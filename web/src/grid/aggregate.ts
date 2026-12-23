@@ -43,6 +43,8 @@ export function aggChoices(f: FieldDef): AggFn[] {
       return ["yes", "no", "none"];
     case "choice":
       return ["distinct", "none"];
+    case "codes":
+      return ["none"];
     default:
       return ["distinct", "min", "max", "none"];
   }

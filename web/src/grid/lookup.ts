@@ -9,6 +9,7 @@
 //   attachChoices  a choice or status field: its values by title. Leaving
 //                  the input takes the value whose title was typed, else the
 //                  value goes back; an empty input means no value.
+//   attachMultiple a codes field: one value after the other.
 
 import type { Target } from "./types.ts";
 
@@ -69,6 +70,24 @@ export function attachChoices(box: HTMLElement, input: HTMLInputElement, options
     (o) => {
       input.value = o.label;
       pick(o.value);
+    },
+    strings.noValues,
+  );
+}
+
+/**
+ * Adds suggestions to the input of a list of values (a codes field): load
+ * gives them for the typed text, add gets the one taken. The input is
+ * emptied for the next value.
+ */
+export function attachMultiple(box: HTMLElement, input: HTMLInputElement, load: (search: string, signal: AbortSignal) => Promise<Suggestion[]>, add: (value: string) => void): void {
+  attachSuggestions(
+    box,
+    input,
+    load,
+    (s) => {
+      input.value = "";
+      add(s.value);
     },
     strings.noValues,
   );

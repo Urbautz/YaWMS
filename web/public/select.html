@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <!--
-  "Choose your workplace": warehouse, role and, if the role operates devices,
-  device. Shown after login (preselected with the last choice) and on
+  "Choose your workplace": warehouse, role, company (or any of the user's)
+  and, if the role operates devices, device. Shown after login (preselected with the last choice) and on
   /select. Go html/template, filled by the session's Child: .Name and, if a
   choice was made in this session, .Warehouse. The options come from
   GET /api/session/options (select.ts).
@@ -27,6 +27,11 @@
       <div class="field">
         <label for="role">Role</label>
         <yawms-combobox id="role-box" input-id="role" placeholder="Type to search"></yawms-combobox>
+      </div>
+
+      <div class="field">
+        <label for="company">Company</label>
+        <yawms-combobox id="company-box" input-id="company" placeholder="Type to search"></yawms-combobox>
       </div>
 
       <div class="field" id="device-field" hidden>

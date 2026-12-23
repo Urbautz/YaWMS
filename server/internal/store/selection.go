@@ -16,7 +16,8 @@ import (
 )
 
 // What a logged-in user works with: after login the user chooses a
-// warehouse and a role, and a device if the role operates devices. The
+// warehouse, a role and a company (or any of the user's companies), and a
+// device if the role operates devices. The
 // choice is recorded in the session (sys.session) and, as the next login's
 // preselection, in the user (base.user lastSelection).
 
@@ -29,6 +30,7 @@ type User struct {
 	MustChangePassword bool              `bson:"mustChangePassword,omitempty"`
 	Roles              []string          `bson:"roles"`
 	Warehouses         []string          `bson:"warehouses"`
+	Companies          []string          `bson:"companies"`
 	LastSelection      *LastSelection    `bson:"lastSelection,omitempty"`
 	Preferences        *Preferences      `bson:"preferences,omitempty"`
 	Favorites          []string          `bson:"favorites,omitempty"`
@@ -40,11 +42,18 @@ type User struct {
 
 // LastSelection is base.user lastSelection.
 type LastSelection struct {
-	Warehouse string    `bson:"warehouse"`
-	Role      string    `bson:"role"`
-	Device    string    `bson:"device,omitempty"`
-	At        time.Time `bson:"at"`
+	Warehouse string `bson:"warehouse"`
+	Role      string `bson:"role"`
+	Device    string `bson:"device,omitempty"`
+	// Company is a company code, or AnyCompany; "": not chosen yet (before
+	// companies were chosen), which counts as AnyCompany.
+	Company string    `bson:"company,omitempty"`
+	At      time.Time `bson:"at"`
 }
+
+// AnyCompany as the chosen company: the user works for all of the companies
+// the user may work for, not for one of them.
+const AnyCompany = AccessAll
 
 // FindUserByID reads a user, or returns ErrNotFound.
 func FindUserByID(ctx context.Context, db *mongo.Database, id bson.ObjectID) (User, error) {
@@ -79,6 +88,7 @@ type DeviceOption struct {
 // SelectionOptions are the choices a user has after login.
 type SelectionOptions struct {
 	Warehouses []CodeName     `json:"warehouses"` // active warehouses the user may work in
+	Companies  []CodeName     `json:"companies"`  // active companies the user may work for (AnyCompany is always possible too)
 	Roles      []RoleOption   `json:"roles"`      // the user's roles
 	Devices    []DeviceOption `json:"devices"`    // parked devices and those in use, of active types that any of the roles may operate
 }
@@ -95,6 +105,13 @@ func (s *Store) SelectionOptions(ctx context.Context, u User, sessionID string) 
 		whFilter = append(whFilter, e("code", bson.D{e("$in", nonNil(u.Warehouses))}))
 	}
 	if err := findAll(ctx, db, CollWarehouse, whFilter, byCode.SetProjection(bson.D{e("code", 1), e("name", 1)}), &o.Warehouses); err != nil {
+		return o, err
+	}
+	coFilter := bson.D{e("active", true)}
+	if !slices.Equal(u.Companies, []string{AccessAll}) {
+		coFilter = append(coFilter, e("code", bson.D{e("$in", nonNil(u.Companies))}))
+	}
+	if err := findAll(ctx, db, CollCompany, coFilter, byCode, &o.Companies); err != nil {
 		return o, err
 	}
 
@@ -147,7 +164,7 @@ func (s *Store) SelectionOptions(ctx context.Context, u User, sessionID string) 
 			}
 		}
 	}
-	o.Warehouses, o.Roles, o.Devices = nonNil(o.Warehouses), nonNil(o.Roles), nonNil(o.Devices)
+	o.Warehouses, o.Companies, o.Roles, o.Devices = nonNil(o.Warehouses), nonNil(o.Companies), nonNil(o.Roles), nonNil(o.Devices)
 	return o, nil
 }
 
@@ -210,7 +227,7 @@ func (o SelectionOptions) DevicesFor(role string) []DeviceOption {
 
 // SelectionError says which choice is not allowed.
 type SelectionError struct {
-	Field  string // "warehouse", "role" or "device"
+	Field  string // "warehouse", "role", "device" or "company"
 	Reason string // "invalid" (not one of the options), "required" or "inUse"
 	By     string // inUse: the user who has the device
 }
@@ -251,6 +268,19 @@ func (o SelectionOptions) Resolve(warehouse, role, device string) (Selection, er
 	return sel, nil
 }
 
+// Company checks the chosen company: one of the options, or AnyCompany (also
+// for "": nothing chosen).
+func (o SelectionOptions) Company(code string) (CodeName, error) {
+	if code == "" || code == AnyCompany {
+		return CodeName{Code: AnyCompany}, nil
+	}
+	i := slices.IndexFunc(o.Companies, func(c CodeName) bool { return c.Code == code })
+	if i < 0 {
+		return CodeName{}, &SelectionError{Field: "company", Reason: "invalid"}
+	}
+	return o.Companies[i], nil
+}
+
 func reason(code string) string {
 	if code == "" {
 		return "required"
@@ -261,12 +291,15 @@ func reason(code string) string {
 // SaveLastSelection records sel as the user's lastSelection (versioned, with
 // history), unless it is the same as the stored one.
 func (s *Store) SaveLastSelection(ctx context.Context, userID bson.ObjectID, sel Selection, actor string) error {
-	last := LastSelection{Warehouse: sel.Warehouse.Code, Role: sel.Role.Code, At: nowMillis()}
+	last := LastSelection{Warehouse: sel.Warehouse.Code, Role: sel.Role.Code, Company: sel.Company.Code, At: nowMillis()}
+	if last.Company == "" {
+		last.Company = AnyCompany
+	}
 	if sel.Device != nil {
 		last.Device = sel.Device.Code
 	}
 	return s.updateUser(ctx, userID, actor, func(u User) (bson.D, error) {
-		if p := u.LastSelection; p != nil && p.Warehouse == last.Warehouse && p.Role == last.Role && p.Device == last.Device {
+		if p := u.LastSelection; p != nil && p.Warehouse == last.Warehouse && p.Role == last.Role && p.Device == last.Device && p.Company == last.Company {
 			return nil, nil
 		}
 		return bson.D{e("lastSelection", last)}, nil

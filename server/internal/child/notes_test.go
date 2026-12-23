@@ -222,6 +222,8 @@ func TestNotesAPI(t *testing.T) {
 	upload("max.pdf", append([]byte("%PDF-"), make([]byte, document.MaxSize-5)...), http.StatusCreated, `"size":26214400`)
 	c.expect("POST", "/api/notes/base.device/"+noRecord.Hex()+"/comments", `{"text":"x"}`, http.StatusNotFound, `"notFound"`)
 	c.expect("GET", "/api/notes/base.nope/"+rec+"/count", "", http.StatusNotFound, `"unknownList"`)
+	// Of a company the user may not work for: not there.
+	c.expect("GET", "/api/notes/base.device/"+hiddenRecord+"/comments", "", http.StatusNotFound, `"notFound"`)
 	c.expect("GET", "/api/notes/base.device/x/count", "", http.StatusNotFound, `"notFound"`)
 	c.expect("GET", "/api/notes/base.devicetype/"+rec+"/comments", "", http.StatusForbidden, `"forbidden"`)
 	c.expect("GET", base+"/comments/"+comment, "", http.StatusNotFound)

@@ -1,6 +1,7 @@
 package child
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -21,7 +22,7 @@ import (
 // A logged-in session (docs/PROCESS_MODEL.md §5). Its pages:
 //
 //	GET /          password.html while the password must be changed,
-//	               else select.html until warehouse and role are chosen,
+//	               else select.html until warehouse, role and company are chosen,
 //	               else home.html: the app, with the main menu
 //	GET /select    select.html, to choose again
 //	GET /password  password.html, to change the password voluntarily
@@ -33,8 +34,10 @@ import (
 //	POST /api/password           {"currentPassword", "newPassword"} → 204
 //	                             422 {"error": "wrongPassword"} | {"error": "tooShort"|"tooLong"|"unchanged", "minLength"}
 //	                             429 {"error": "tooManyAttempts"}: after maxWrongPasswords wrong current passwords
-//	GET  /api/session/options    → {"warehouses", "roles", "devices", "selected": {"warehouse", "role", "device"}}
-//	POST /api/session/selection  {"warehouse", "role", "device"} → 204
+//	GET  /api/session/options    → {"warehouses", "companies", "roles", "devices",
+//	                             "selected": {"warehouse", "role", "device", "company"}}; company "*": any of
+//	                             the user's companies (also offered when "companies" is empty)
+//	POST /api/session/selection  {"warehouse", "role", "device", "company"} → 204; company "" counts as "*"
 //	                             422 {"error": "invalidSelection", "field", "reason", "by"}; reason "inUse": another
 //	                             user (by) works with the device. A device in "devices" has "inUseBy" then.
 //	GET  /api/menu               → {"role", "areas": [{"id", "title", "icon", "planned",
@@ -96,7 +99,10 @@ func loadSessionState(ctx context.Context, db backend, m proc.Message) (*session
 		mustChangePassword: s.MustChangePassword,
 	}
 	if s.Warehouse != nil && s.Role != nil {
-		st.selection = &store.Selection{Warehouse: *s.Warehouse, Role: *s.Role, Device: s.Device}
+		st.selection = &store.Selection{Warehouse: *s.Warehouse, Role: *s.Role, Device: s.Device, Company: store.CodeName{Code: store.AnyCompany}}
+		if s.Company != nil {
+			st.selection.Company = *s.Company
+		}
 	}
 	return st, nil
 }
@@ -166,6 +172,7 @@ type pageData struct {
 	Warehouse   *store.CodeName
 	Role        *store.CodeName
 	Device      *store.CodeName
+	Company     *store.CodeName // code store.AnyCompany: any
 	// Preferences (home.html) are the user's settings; nil: not saved yet,
 	// or not readable (the page then uses the browser's conventions).
 	Preferences *store.Preferences
@@ -213,7 +220,7 @@ func (h *handler) page(w http.ResponseWriter, r *http.Request, want string) {
 		name = "select.html"
 	}
 	if sel := st.selection; sel != nil {
-		data.Warehouse, data.Role, data.Device = &sel.Warehouse, &sel.Role, sel.Device
+		data.Warehouse, data.Role, data.Device, data.Company = &sel.Warehouse, &sel.Role, sel.Device, &sel.Company
 	}
 	if name == "home.html" {
 		ctx, cancel := context.WithTimeout(r.Context(), apiTimeout)
@@ -291,11 +298,13 @@ func (h *handler) changePassword(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// selectionCodes is a choice of warehouse, role and device, by code.
+// selectionCodes is a choice of warehouse, role, device and company, by
+// code; company store.AnyCompany: any.
 type selectionCodes struct {
 	Warehouse string `json:"warehouse"`
 	Role      string `json:"role"`
 	Device    string `json:"device"`
+	Company   string `json:"company"`
 }
 
 type optionsResponse struct {
@@ -315,13 +324,13 @@ func (h *handler) options(w http.ResponseWriter, r *http.Request) {
 	res := optionsResponse{SelectionOptions: opts.options}
 	switch {
 	case st.selection != nil:
-		res.Selected = selectionCodes{Warehouse: st.selection.Warehouse.Code, Role: st.selection.Role.Code}
+		res.Selected = selectionCodes{Warehouse: st.selection.Warehouse.Code, Role: st.selection.Role.Code, Company: st.selection.Company.Code}
 		if st.selection.Device != nil {
 			res.Selected.Device = st.selection.Device.Code
 		}
 	case opts.user.LastSelection != nil:
 		l := opts.user.LastSelection
-		res.Selected = selectionCodes{Warehouse: l.Warehouse, Role: l.Role, Device: l.Device}
+		res.Selected = selectionCodes{Warehouse: l.Warehouse, Role: l.Role, Device: l.Device, Company: cmp.Or(l.Company, store.AnyCompany)}
 	}
 	writeJSON(w, http.StatusOK, res)
 }
@@ -336,6 +345,9 @@ func (h *handler) saveSelection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sel, err := opts.options.Resolve(req.Warehouse, req.Role, req.Device)
+	if err == nil {
+		sel.Company, err = opts.options.Company(req.Company)
+	}
 	var invalid *store.SelectionError
 	if errors.As(err, &invalid) {
 		writeSelectionError(w, invalid)
@@ -362,7 +374,7 @@ func (h *handler) saveSelection(w http.ResponseWriter, r *http.Request) {
 	if sel.Device != nil {
 		device = sel.Device.Code
 	}
-	h.log.Info("selection", "user", st.username, "warehouse", sel.Warehouse.Code, "role", sel.Role.Code, "device", device)
+	h.log.Info("selection", "user", st.username, "warehouse", sel.Warehouse.Code, "role", sel.Role.Code, "device", device, "company", sel.Company.Code)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -505,14 +517,21 @@ func (h *handler) favorites(w http.ResponseWriter, r *http.Request) {
 // requests that need a finished login (password changed, selection made).
 // It answers the request itself and returns false if that is not possible.
 func (h *handler) rolePermissions(w http.ResponseWriter, r *http.Request) (sessionState, backend, auth.Permissions, bool) {
+	st, db, perms, _, ok := h.roleAccess(w, r)
+	return st, db, perms, ok
+}
+
+// roleAccess is rolePermissions, also with the companies the user may work
+// for (base.user companies, read anew for every request; list.WithCompanies).
+func (h *handler) roleAccess(w http.ResponseWriter, r *http.Request) (sessionState, backend, auth.Permissions, []string, bool) {
 	st, db := h.snapshot()
 	switch {
 	case st.mustChangePassword:
 		writeJSONError(w, http.StatusConflict, "passwordChangeRequired")
-		return st, db, auth.Permissions{}, false
+		return st, db, auth.Permissions{}, nil, false
 	case st.selection == nil:
 		writeJSONError(w, http.StatusConflict, "selectionRequired")
-		return st, db, auth.Permissions{}, false
+		return st, db, auth.Permissions{}, nil, false
 	}
 	role := st.selection.Role.Code
 	ctx, cancel := context.WithTimeout(r.Context(), apiTimeout)
@@ -520,7 +539,7 @@ func (h *handler) rolePermissions(w http.ResponseWriter, r *http.Request) (sessi
 	u, err := db.User(ctx, st.userID)
 	if err == nil && !u.Active {
 		writeJSONError(w, http.StatusForbidden, "userInactive")
-		return st, db, auth.Permissions{}, false
+		return st, db, auth.Permissions{}, nil, false
 	}
 	var perms []string
 	if err == nil && slices.Contains(u.Roles, role) {
@@ -532,9 +551,9 @@ func (h *handler) rolePermissions(w http.ResponseWriter, r *http.Request) (sessi
 	if err != nil {
 		h.log.Error("cannot read the permissions", "user", st.username, "role", role, "err", err)
 		writeJSONError(w, http.StatusServiceUnavailable, "unavailable")
-		return st, db, auth.Permissions{}, false
+		return st, db, auth.Permissions{}, nil, false
 	}
-	return st, db, auth.NewPermissions(perms), true
+	return st, db, auth.NewPermissions(perms), append([]string{}, u.Companies...), true
 }
 
 type userOptions struct {

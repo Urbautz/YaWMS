@@ -4,7 +4,8 @@
 //
 // The shapes match the server's list API (server/internal/list).
 
-export type FieldType = "code" | "string" | "text" | "number" | "int" | "bool" | "datetime" | "date" | "choice";
+/** codes: a list of codes (e.g. a user's roles); in a filter, eq means "contains". */
+export type FieldType = "code" | "string" | "text" | "number" | "int" | "bool" | "datetime" | "date" | "choice" | "codes";
 
 export type Op =
   | "eq"
@@ -23,6 +24,12 @@ export type Op =
 
 /** A single value: text, number (decimals may come as strings), bool or null (no value). */
 export type Scalar = string | number | boolean | null;
+
+/** A value of a record's field: a list of codes for codes fields. */
+export type FieldValue = Scalar | string[];
+
+/** The value of a codes field that stands for all (also those added later). */
+export const allCodes = "*";
 
 /** A value of a choice field. */
 export interface Choice {
@@ -67,7 +74,13 @@ export interface FieldDef {
   currency?: string;
   /** The text is a web address. */
   link?: boolean;
-  /** The values of a choice, in order. */
+  /** Text is stored in lower case (usernames). */
+  lowercase?: boolean;
+  /** codes: may be ["*"], all. */
+  all?: boolean;
+  /** The part of the record the field belongs to, e.g. "Address": a heading over its fields in the form. */
+  group?: string;
+  /** The values of a choice, in order; of a codes field, the values offered. */
   options?: Choice[];
   /** Status fields: the values of a new record, and those each value may change to. */
   initial?: string[];
@@ -107,7 +120,15 @@ export interface ListMeta {
   defaultSort: SortKey[];
   search: string[];
   limits: Limits;
+  /** May change records, maybe only some fields (the others come read-only). */
   canWrite: boolean;
+  /** May create records; absent: as canWrite. */
+  canCreate?: boolean;
+  /**
+   * The field (a company code) of the company a record belongs to: the
+   * company chosen in the session presets the filter, and a new record.
+   */
+  companyField?: string;
   canDelete: boolean;
   /** May see the history of records and the list as of a past time. */
   canHistory: boolean;
@@ -117,6 +138,27 @@ export interface ListMeta {
   canComment: boolean;
   /** Lists whose records refer to this list's records (only those the role may read). */
   related?: Relation[];
+  /** Records that cannot be changed or deleted. */
+  locks?: Lock[];
+  /** What can be done with a record besides changing and deleting it (only what the role may do). */
+  actions?: RecordAction[];
+}
+
+/** The records whose field has one of values cannot be changed (unless deleteOnly) or deleted. */
+export interface Lock {
+  field: string;
+  values: Scalar[];
+  deleteOnly?: boolean;
+}
+
+/** Something that can be done with a record, e.g. set a user's password. */
+export interface RecordAction {
+  name: string;
+  title: string;
+  /** Material icon. */
+  icon: string;
+  /** Asked before it runs; %s is the record's name. */
+  confirm?: string;
 }
 
 /** A list of records that refer to a record by its key: the records of list with field = the key. */
@@ -218,7 +260,13 @@ export interface SaveRequest {
   /** Absent for a new record. */
   id?: string;
   version?: number;
-  values: Record<string, Scalar>;
+  values: Record<string, FieldValue>;
+}
+
+/** A record as saved, or after an action; secret: to show once, e.g. a temporary password. */
+export interface SaveResult {
+  row: Row;
+  secret?: string;
 }
 
 /**
@@ -231,7 +279,9 @@ export interface DataSource {
   values(field: string, filter: FilterGroup | undefined, search: string, prefix: string, signal: AbortSignal, asOf?: string): Promise<ValueCount[]>;
   /** The record now, or with asOf as it was then. */
   row(id: string, asOf?: string): Promise<Row>;
-  save(req: SaveRequest): Promise<Row>;
+  save(req: SaveRequest): Promise<SaveResult>;
+  /** Runs the action name on record id, if it is still at version; rejects like save (also "locked"). */
+  action?(name: string, id: string, version: number): Promise<SaveResult>;
   /** Deletes a record that is still at version; rejects with "inUse" (details.uses) if others refer to it. */
   delete(id: string, version: number): Promise<void>;
   history(id: string): Promise<HistoryResult>;

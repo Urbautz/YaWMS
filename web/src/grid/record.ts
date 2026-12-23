@@ -35,6 +35,15 @@
 // to reload the record. Unsaved changes are never dropped silently: closing
 // or moving to another record asks first.
 //
+// Records that a lock names (config locks, e.g. the ADMIN role) cannot be
+// changed or deleted. The "⋯" button (config actions) offers what else can be
+// done with the record, e.g. Set password; a secret that a save or an action
+// gives (a temporary password) is shown once, in a dialog.
+//
+// Lists of codes (codes fields, e.g. a user's roles) are shown and edited as
+// chips; fields of one part of the record (group, e.g. the address) get a
+// heading.
+//
 // Keyboard: Ctrl+S saves, Escape cancels editing (or closes the panel),
 // Alt+ArrowUp / Alt+ArrowDown go to the previous / next record.
 //
@@ -48,11 +57,26 @@
 // host's message bar, e.g. "Link copied:" with the link).
 
 import { copyText } from "./clipboard.ts";
-import { choiceOf, fieldTitle, formatTime, formatValue, fromLocalInput, isNumeric, linkHref, numberInput, parseNumberInput, toLocalInput } from "./format.ts";
-import { attachChoices, attachLookup, type Suggestion } from "./lookup.ts";
+import { choiceOf, codeText, fieldTitle, formatTime, formatValue, fromLocalInput, isNumeric, linkHref, numberInput, parseNumberInput, toLocalInput } from "./format.ts";
+import { attachChoices, attachLookup, attachMultiple, type Suggestion } from "./lookup.ts";
 import { icon, iconButton, type MenuEntry, openMenu } from "./popup.ts";
 import { compareDecimal } from "./prefs.ts";
-import { type Choice, DataError, type DataSource, type FieldDef, type HistoryEntry, type HistoryResult, type Row, type Scalar, type Use } from "./types.ts";
+import { showSecret } from "./secret.ts";
+import {
+  allCodes,
+  type Choice,
+  DataError,
+  type DataSource,
+  type FieldDef,
+  type FieldValue,
+  type HistoryEntry,
+  type HistoryResult,
+  type Lock,
+  type RecordAction,
+  type Row,
+  type Scalar,
+  type Use,
+} from "./types.ts";
 
 export const strings = {
   newRecord: (list: string) => `New: ${list}`,
@@ -74,6 +98,7 @@ export const strings = {
     transition: "status change not allowed",
     notFound: "no longer there",
     forbidden: "not allowed",
+    locked: "cannot be changed",
     network: "no connection",
     other: "failed",
   } as Record<string, string>,
@@ -99,6 +124,14 @@ export const strings = {
   conflict: "Someone else changed this record after you opened it. Reload it to see the current state; your changes are not saved.",
   notFound: "This record no longer exists.",
   forbidden: "Your role may not change this record.",
+  locked: "This record cannot be changed.",
+  lockedDelete: "This record cannot be deleted.",
+  lastAdminDelete: "The last administrator cannot be deleted.",
+  more: "More",
+  actionDone: (title: string, name: string) => `${title}: ${name}.`,
+  actionFailed: "That did not work. Try again.",
+  initialSecret: "Initial password",
+  remove: (code: string) => `Remove ${code}`,
   failed: "The record could not be saved. Try again.",
   loadFailed: "The record could not be loaded.",
   network: "Cannot reach the server. Check your connection and try again.",
@@ -125,6 +158,7 @@ export const strings = {
     tooLarge: "Too large.",
     link: "Enter a web address starting with https:// or http://.",
     filtered: "This record cannot be chosen here.",
+    lastAdmin: "At least one active user must keep the ADMIN role and a warehouse.",
   } as Record<string, string>,
   tooShortN: (n: number) => `At least ${n} characters.`,
   tooLongN: (n: number) => `At most ${n} characters.`,
@@ -184,6 +218,10 @@ export interface RecordConfig {
   related?: RelatedTab[];
   /** Events of things that belong to record id, for its history, e.g. comments added and deleted. */
   events?(id: string): Promise<{ events: RecordEvent[]; more: boolean }>;
+  /** Records that cannot be changed or deleted. */
+  locks?: Lock[];
+  /** What else can be done with a record (the "⋯" menu); the source runs them. */
+  actions?: RecordAction[];
 }
 
 /** Something that belongs to the record was added or deleted. */
@@ -240,9 +278,9 @@ export class YawmsRecord extends HTMLElement {
   private row: Row | undefined;
   private mode: Mode = "view";
   /** The values being edited; numbers as the text of their input (preferred unit and decimal mark). */
-  private values: Record<string, Scalar> = {};
+  private values: Record<string, FieldValue> = {};
   /** The values as editing started, in the same form. */
-  private initial: Record<string, Scalar> = {};
+  private initial: Record<string, FieldValue> = {};
   private errors: Record<string, string> = {};
   private busy = false;
   private view: View = "fields";
@@ -303,7 +341,7 @@ export class YawmsRecord extends HTMLElement {
   /** Whether there are unsaved changes. */
   get dirty(): boolean {
     if (this.mode === "view") return false;
-    if (this.mode === "create") return Object.entries(this.values).some(([k, v]) => v !== null && v !== "" && v !== this.initial[k]);
+    if (this.mode === "create") return Object.entries(this.values).some(([k, v]) => v !== null && v !== "" && !sameValue(v, this.initial[k] ?? null));
     return Object.keys(this.changed()).length > 0;
   }
 
@@ -344,15 +382,22 @@ export class YawmsRecord extends HTMLElement {
 
   /** Whether the shown record may be changed. */
   private get writable(): boolean {
-    return this.cfg.canWrite && this.asOf === undefined;
+    return this.cfg.canWrite && this.asOf === undefined && !this.lockedBy(false);
+  }
+
+  /** Whether a lock keeps the shown record from being changed, or with deleting from being deleted. */
+  private lockedBy(deleting: boolean): boolean {
+    const row = this.row;
+    if (!row || this.mode === "create") return false;
+    return (this.cfg.locks ?? []).some((l) => (deleting || !l.deleteOnly) && l.values.includes(toScalar(row[l.field])));
   }
 
   /** Opens an empty record in create mode; preset: values to start with, e.g. the device type in a list of its devices. */
-  create(preset: Record<string, Scalar> = {}): void {
+  create(preset: Record<string, FieldValue> = {}): void {
     this.row = undefined;
     this.view = "fields";
     this.mode = "create";
-    this.startValues((f) => preset[f.name] ?? f.default ?? (f.type === "bool" ? false : null));
+    this.startValues((f) => toValue(f, preset[f.name] ?? f.default ?? (f.type === "bool" ? false : null)));
     this.errors = {};
     this.render();
     this.focusFirst();
@@ -363,9 +408,9 @@ export class YawmsRecord extends HTMLElement {
    * except the fields in clear (e.g. the code, which must be new) and status
    * fields, which start anew; preset wins over both, like in create.
    */
-  createCopy(row: Row, preset: Record<string, Scalar> = {}, clear: readonly string[] = []): void {
-    const values: Record<string, Scalar> = {};
-    for (const f of this.cfg.fields) if (!f.readOnly && !f.initial && !clear.includes(f.name)) values[f.name] = toScalar(row[f.name]);
+  createCopy(row: Row, preset: Record<string, FieldValue> = {}, clear: readonly string[] = []): void {
+    const values: Record<string, FieldValue> = {};
+    for (const f of this.cfg.fields) if (!f.readOnly && !f.initial && !clear.includes(f.name)) values[f.name] = toValue(f, row[f.name]);
     this.create({ ...values, ...preset });
   }
 
@@ -375,7 +420,7 @@ export class YawmsRecord extends HTMLElement {
     this.view = "fields";
     this.mode = "edit";
     const row = this.row;
-    this.startValues((f) => toScalar(row[f.name]));
+    this.startValues((f) => toValue(f, row[f.name]));
     this.errors = {};
     this.render();
     this.focusFirst();
@@ -435,11 +480,11 @@ export class YawmsRecord extends HTMLElement {
   }
 
   /** Sets the values being edited from value(f); numbers become the text of their input. */
-  private startValues(value: (f: FieldDef) => Scalar): void {
+  private startValues(value: (f: FieldDef) => FieldValue): void {
     this.values = {};
     for (const f of this.editable()) {
       const v = value(f);
-      this.values[f.name] = isNumeric(f) && v !== null ? numberInput(f, v) : v;
+      this.values[f.name] = isNumeric(f) && v !== null && !Array.isArray(v) ? numberInput(f, v) : v;
     }
     this.initial = { ...this.values };
   }
@@ -462,8 +507,18 @@ export class YawmsRecord extends HTMLElement {
     }
     const dl = document.createElement("div");
     dl.className = "rec-fields";
+    let group: string | undefined;
     for (const f of this.cfg.fields) {
       if (this.mode === "create" && f.readOnly) continue;
+      if (f.group !== group) {
+        // A heading over the fields of a group, a line after them.
+        const h = document.createElement(f.group ? "h3" : "div");
+        h.className = "rec-group";
+        if (f.group) h.textContent = f.group;
+        else h.setAttribute("role", "separator");
+        dl.append(h);
+      }
+      group = f.group;
       dl.append(this.fieldEl(f));
     }
     // An invisible submit button lets Enter in a text field save.
@@ -556,7 +611,7 @@ export class YawmsRecord extends HTMLElement {
         edit.addEventListener("click", () => this.edit());
         tools.append(edit);
       }
-      if (this.cfg.canDelete && !this.asOf) {
+      if (this.cfg.canDelete && !this.asOf && !this.lockedBy(true)) {
         const del = iconButton("delete", strings.delete, "g-icon-button rec-boxed rec-delete");
         del.disabled = this.busy;
         del.addEventListener("click", () => void this.deleteRecord());
@@ -568,6 +623,21 @@ export class YawmsRecord extends HTMLElement {
         const row = this.row;
         share.addEventListener("click", () => this.openShare(share, row));
         tools.append(share);
+      }
+      const actions = this.cfg.actions ?? [];
+      if (actions.length > 0 && this.row && !this.asOf && !this.lockedBy(false) && this.cfg.source.action) {
+        const more = iconButton("more_horiz", strings.more, "g-icon-button rec-boxed rec-more");
+        more.setAttribute("aria-haspopup", "menu");
+        more.disabled = this.busy;
+        const row = this.row;
+        more.addEventListener("click", () =>
+          openMenu(
+            more,
+            actions.map((a) => ({ label: a.title, icon: a.icon, run: () => void this.runAction(a, row) })),
+            strings.more,
+          ),
+        );
+        tools.append(more);
       }
       if (this.cfg.popOut && this.row && !this.asOf) {
         const out = iconButton("open_in_new", strings.popOut, "g-icon-button rec-boxed rec-popout");
@@ -740,6 +810,13 @@ export class YawmsRecord extends HTMLElement {
       out.className = "rec-value";
       if (f.type === "bool") {
         out.append(icon(v ? "check_circle" : "radio_button_unchecked", `icon-sm ${v ? "g-true" : "g-false"}`), document.createTextNode(v ? strings.yes : strings.no));
+      } else if (f.type === "codes") {
+        const codes = toCodes(v);
+        if (codes.length === 0) {
+          out.textContent = "—";
+          out.classList.add("rec-none");
+        } else out.append(...codes.map((c) => codeChip(f, c)));
+        out.classList.add("rec-chips");
       } else {
         const text = formatValue(f, v);
         const href = linkHref(f, v);
@@ -782,7 +859,7 @@ export class YawmsRecord extends HTMLElement {
       if (f.maxLength) ta.maxLength = f.maxLength;
       ta.addEventListener("input", () => this.setValue(f, ta.value, wrap, help));
       control = ta;
-    } else if (f.type === "choice") {
+    } else if (f.type === "choice" || f.type === "codes") {
       const input = document.createElement("input");
       input.type = "text";
       input.autocomplete = "off";
@@ -812,9 +889,9 @@ export class YawmsRecord extends HTMLElement {
       if (f.type === "number" || f.type === "int") input.inputMode = "decimal";
       if (f.type === "code") input.classList.add("rec-code");
       input.addEventListener("input", () => {
-        if (f.type === "code") {
+        if (f.type === "code" || f.lowercase) {
           const pos = input.selectionStart;
-          input.value = input.value.toUpperCase();
+          input.value = f.lowercase ? input.value.toLowerCase() : input.value.toUpperCase();
           input.setSelectionRange(pos, pos);
         }
         this.setValue(f, input.value, wrap, help);
@@ -835,7 +912,9 @@ export class YawmsRecord extends HTMLElement {
     box.className = "rec-input";
     box.append(control);
     const { targets } = this.cfg.source;
-    if (f.type === "choice" && control instanceof HTMLInputElement) {
+    if (f.type === "codes" && control instanceof HTMLInputElement) {
+      this.codesEditor(f, box, control, wrap, help);
+    } else if (f.type === "choice" && control instanceof HTMLInputElement) {
       attachChoices(
         box,
         control,
@@ -859,6 +938,92 @@ export class YawmsRecord extends HTMLElement {
   }
 
   /**
+   * Makes input the editor of the codes field f in box: the codes as chips
+   * (× or Backspace in the empty input removes one), and the input to add one,
+   * with suggestions (the records it may name, or the values offered; All
+   * if the field allows it). Enter or leaving the input adds what was typed.
+   */
+  private codesEditor(f: FieldDef, box: HTMLElement, input: HTMLInputElement, wrap: HTMLElement, help: HTMLElement): void {
+    box.classList.add("rec-codes-edit");
+    const chips = document.createElement("span");
+    chips.className = "rec-chips";
+    const upper = f.refersTo !== undefined;
+    const codes = () => toCodes(this.values[f.name]);
+    const set = (next: string[]) => {
+      this.setValue(f, next, wrap, help);
+      renderChips();
+    };
+    const add = (raw: string) => {
+      const c = upper ? raw.trim().toUpperCase() : raw.trim();
+      if (c === "") return;
+      // All stands alone: it replaces the codes, and a code replaces it.
+      if (c === allCodes) set([allCodes]);
+      else if (!codes().includes(c)) set([...codes().filter((x) => x !== allCodes), c]);
+    };
+    const renderChips = () => {
+      chips.replaceChildren(
+        ...codes().map((c) => {
+          const chip = codeChip(f, c);
+          const x = document.createElement("button");
+          x.type = "button";
+          x.className = "rec-chip-x";
+          x.tabIndex = -1;
+          x.setAttribute("aria-label", strings.remove(codeText(c)));
+          x.title = strings.remove(codeText(c));
+          x.append(icon("close", "icon-sm"));
+          x.addEventListener("click", () => {
+            set(codes().filter((y) => y !== c));
+            input.focus();
+          });
+          chip.append(x);
+          return chip;
+        }),
+      );
+    };
+    input.addEventListener("input", () => {
+      if (!upper) return;
+      const pos = input.selectionStart;
+      input.value = input.value.toUpperCase();
+      input.setSelectionRange(pos, pos);
+    });
+    input.addEventListener("keydown", (ev) => {
+      if (ev.defaultPrevented || ev.altKey || ev.ctrlKey || ev.metaKey) return;
+      if (ev.key === "Enter" && input.value.trim() !== "") {
+        ev.preventDefault(); // not a save: the code is added
+        add(input.value);
+        input.value = "";
+      } else if (ev.key === "Backspace" && input.value === "" && codes().length > 0) {
+        set(codes().slice(0, -1));
+      }
+    });
+    input.addEventListener("change", () => {
+      add(input.value);
+      input.value = "";
+    });
+    const { targets } = this.cfg.source;
+    attachMultiple(
+      box,
+      input,
+      async (search, signal) => {
+        const have = codes();
+        const all: Suggestion[] = f.all && (search === "" || codeText(allCodes).toLowerCase().includes(search.toLowerCase())) ? [{ value: allCodes, label: codeText(allCodes) }] : [];
+        let found: Suggestion[];
+        if (f.refersTo && targets) found = (await targets(f.name, search, signal)).map((t) => ({ value: t.code, label: t.code, hint: t.name }));
+        else {
+          const s = search.toLowerCase();
+          found = (f.options ?? [])
+            .filter((o) => s === "" || o.value.toLowerCase().includes(s) || o.title.toLowerCase().includes(s))
+            .map((o) => ({ value: o.value, label: o.value, hint: o.title }));
+        }
+        return [...all, ...found].map((x) => (have.includes(x.value) ? { ...x, disabled: true } : x));
+      },
+      add,
+    );
+    renderChips();
+    box.prepend(chips);
+  }
+
+  /**
    * The values of the choice field f: those it cannot get greyed out (for a
    * status, those its saved value may not change to). Inactive values only
    * while the record has one.
@@ -874,7 +1039,7 @@ export class YawmsRecord extends HTMLElement {
   }
 
   /** Records an edit and checks it at once (shown when the field had an error, or on save). */
-  private setValue(f: FieldDef, v: Scalar, wrap: HTMLElement, help: HTMLElement): void {
+  private setValue(f: FieldDef, v: FieldValue, wrap: HTMLElement, help: HTMLElement): void {
     this.values[f.name] = v;
     if (this.errors[f.name] !== undefined) {
       const err = this.check(f, this.values[f.name] ?? null);
@@ -891,8 +1056,16 @@ export class YawmsRecord extends HTMLElement {
   }
 
   /** The client-side check of one value: "" if fine, else the message. */
-  private check(f: FieldDef, v: Scalar): string {
+  private check(f: FieldDef, v: FieldValue): string {
     const r = strings.reasons;
+    if (Array.isArray(v)) {
+      for (const c of v) {
+        if (c === allCodes && f.all) continue;
+        if (f.maxLength && [...c].length > f.maxLength) return `${codeText(c)}: ${strings.tooLongN(f.maxLength)}`;
+        if (f.pattern && !new RegExp(f.pattern).test(c)) return `${codeText(c)}: ${r.pattern!}`;
+      }
+      return "";
+    }
     const text = typeof v === "string" ? (f.type === "text" ? v : v.trim()) : v;
     if (text === null || text === "" || (typeof text === "string" && text.trim() === "")) return f.required ? r.required! : "";
     if (typeof text === "string") {
@@ -921,10 +1094,14 @@ export class YawmsRecord extends HTMLElement {
   }
 
   /** The values that differ from the record (edit) or are set (create), ready to send. */
-  private changed(): Record<string, Scalar> {
-    const out: Record<string, Scalar> = {};
+  private changed(): Record<string, FieldValue> {
+    const out: Record<string, FieldValue> = {};
     for (const f of this.editable()) {
       let v = this.values[f.name] ?? null;
+      if (Array.isArray(v)) {
+        if (this.mode === "create" || !sameValue(v, toValue(f, this.row?.[f.name]))) out[f.name] = v;
+        continue;
+      }
       if (typeof v === "string" && f.type !== "text") v = v.trim();
       if (v === "") v = null;
       if (isNumeric(f) && typeof v === "string") {
@@ -966,7 +1143,7 @@ export class YawmsRecord extends HTMLElement {
     this.busy = true;
     this.renderBar();
     try {
-      const row = await this.cfg.source.save(created ? { values } : { id: this.row!.id, version: this.row!.version ?? 0, values });
+      const { row, secret } = await this.cfg.source.save(created ? { values } : { id: this.row!.id, version: this.row!.version ?? 0, values });
       this.busy = false;
       this.history = undefined;
       this.row = row;
@@ -974,6 +1151,7 @@ export class YawmsRecord extends HTMLElement {
       this.render();
       this.dispatchEvent(new CustomEvent("saved", { detail: { row, created } }));
       this.titleEl.focus();
+      if (secret) await showSecret(strings.initialSecret, this.titleText(), secret);
     } catch (err) {
       this.busy = false;
       this.handleSaveError(err);
@@ -1016,7 +1194,7 @@ export class YawmsRecord extends HTMLElement {
     this.renderBar();
     let first: Row;
     try {
-      first = await this.cfg.source.save({ id: shown.id, version: shown.version ?? 0, values });
+      first = (await this.cfg.source.save({ id: shown.id, version: shown.version ?? 0, values })).row;
     } catch (err) {
       this.busy = false;
       this.handleSaveError(err);
@@ -1030,7 +1208,7 @@ export class YawmsRecord extends HTMLElement {
     for (const ref of others) {
       try {
         const version = ref.version ?? (await this.cfg.source.row(ref.id)).version ?? 0;
-        const row = await this.cfg.source.save({ id: ref.id, version, values });
+        const { row } = await this.cfg.source.save({ id: ref.id, version, values });
         rows.push(row);
         this.noteVersion(row);
       } catch (error) {
@@ -1076,11 +1254,41 @@ export class YawmsRecord extends HTMLElement {
       case "forbidden":
         this.problem(strings.forbidden);
         return;
+      case "locked":
+        this.problem(strings.locked);
+        return;
       case "network":
         this.problem(strings.network);
         return;
       default:
         this.problem(strings.failed);
+    }
+  }
+
+  // --- actions ---
+
+  /** Runs action a on row (after its question, if it has one), and shows the secret it gives. */
+  private async runAction(a: RecordAction, row: Row): Promise<void> {
+    const run = this.cfg.source.action;
+    if (!run || this.busy || this.mode !== "view") return;
+    const name = this.titleText();
+    if (a.confirm && !window.confirm(a.confirm.replace("%s", name))) return;
+    this.busy = true;
+    this.renderBar();
+    try {
+      const { row: saved, secret } = await run(a.name, row.id, row.version ?? 0);
+      this.busy = false;
+      this.history = undefined;
+      this.show(saved);
+      this.dispatchEvent(new CustomEvent("saved", { detail: { row: saved, created: false, message: strings.actionDone(a.title, name) } }));
+      if (secret) await showSecret(a.title, name, secret);
+    } catch (err) {
+      this.busy = false;
+      this.renderBar();
+      if (err instanceof DataError && err.code === "versionConflict") this.problem(strings.conflict, { label: strings.reload, run: () => void this.reload() });
+      else if (err instanceof DataError && (err.code === "forbidden" || err.code === "locked" || err.code === "notFound" || err.code === "network"))
+        this.problem(err.code === "forbidden" ? strings.forbidden : err.code === "locked" ? strings.locked : err.code === "notFound" ? strings.notFound : strings.network);
+      else this.problem(strings.actionFailed);
     }
   }
 
@@ -1114,6 +1322,12 @@ export class YawmsRecord extends HTMLElement {
         case "versionConflict":
           this.problem(strings.deleteConflict, { label: strings.reload, run: () => void this.reload() });
           return;
+        case "locked":
+          this.problem(strings.lockedDelete);
+          return;
+        case "lastAdmin":
+          this.problem(strings.lastAdminDelete);
+          return;
         case "notFound":
           this.problem(strings.notFound);
           return;
@@ -1136,7 +1350,7 @@ export class YawmsRecord extends HTMLElement {
     this.busy = true;
     this.renderBar();
     try {
-      const saved = await this.cfg.source.save({ id: row.id, version: row.version ?? 0, values: { active: false } });
+      const { row: saved } = await this.cfg.source.save({ id: row.id, version: row.version ?? 0, values: { active: false } });
       this.busy = false;
       this.history = undefined;
       this.row = saved;
@@ -1430,6 +1644,35 @@ function appendChange(dl: HTMLElement, title: string, before: string | undefined
   ins.textContent = now || "—";
   dd.append(ins);
   dl.append(dt, dd);
+}
+
+/** One code of a codes field as a chip; its title (of the values offered), if any, as tooltip. */
+function codeChip(f: FieldDef, code: string): HTMLElement {
+  const chip = document.createElement("span");
+  chip.className = "rec-chip";
+  const text = document.createElement("span");
+  text.textContent = codeText(code);
+  chip.append(text);
+  const title = f.options?.find((o) => o.value === code)?.title;
+  if (title) chip.title = title;
+  return chip;
+}
+
+/** The codes of a value: [] for none; a single code (e.g. preset from a related list) as a list of one. */
+function toCodes(v: unknown): string[] {
+  if (Array.isArray(v)) return v.map(String);
+  return v === undefined || v === null || v === "" ? [] : [String(v)];
+}
+
+/** A value of field f as the record form keeps it: codes as a list, the rest as a scalar. */
+function toValue(f: FieldDef, v: unknown): FieldValue {
+  return f.type === "codes" ? toCodes(v) : toScalar(v);
+}
+
+/** Whether two values of the form are the same (lists: the same codes in the same order). */
+function sameValue(a: FieldValue, b: FieldValue): boolean {
+  if (Array.isArray(a) || Array.isArray(b)) return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((x, i) => x === b[i]);
+  return a === b;
 }
 
 function toScalar(v: unknown): Scalar {

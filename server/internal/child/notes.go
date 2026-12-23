@@ -14,6 +14,7 @@ import (
 
 	"github.com/Urbautz/YaWMS/server/internal/auth"
 	"github.com/Urbautz/YaWMS/server/internal/document"
+	"github.com/Urbautz/YaWMS/server/internal/list"
 	"github.com/Urbautz/YaWMS/server/internal/store"
 )
 
@@ -141,7 +142,7 @@ func (h *handler) serveNotes(w http.ResponseWriter, r *http.Request, rest string
 		}
 	}
 
-	st, db, perms, ok := h.rolePermissions(w, r)
+	st, db, perms, companies, ok := h.roleAccess(w, r)
 	if !ok {
 		return
 	}
@@ -172,8 +173,12 @@ func (h *handler) serveNotes(w http.ResponseWriter, r *http.Request, rest string
 	if what == "documents" && (action == "add" || action == "open") {
 		timeout = transferTimeout
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), timeout)
+	ctx, cancel := context.WithTimeout(list.WithCompanies(r.Context(), companies), timeout)
 	defer cancel()
+	// Only of records the user may see (a company of the user's).
+	if h.noteError(w, st, rec, db.ListVisible(ctx, l, rec.ID.Hex())) {
+		return
+	}
 
 	switch action {
 	case "count":

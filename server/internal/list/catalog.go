@@ -77,14 +77,23 @@ func NewCatalog(defs []store.Collection, custom []store.CustomCollection) *Catal
 		}
 	}
 	c.addReferences()
+	for _, l := range c.lists {
+		l.findCompanyField()
+	}
 	c.collections = collectionsList()
+	if f, ok := c.lists[store.CollRole].Field("permissions"); ok {
+		f.Options = permissionOptions(slices.Concat(auth.Menu, c.Menu()))
+	}
 	return c
 }
 
 // addProperties adds the active properties of doc that d, the merged
-// definition, has, before the fields managed by the store.
+// definition, has, before the fields managed by the store (createdAt …).
 func (l *List) addProperties(doc store.CustomCollection, d store.Collection) {
-	at := slices.IndexFunc(l.Fields, func(f Field) bool { return f.ReadOnly })
+	at := slices.IndexFunc(l.Fields, func(f Field) bool { return f.Name == createdAtField.Name })
+	if at < 0 {
+		at = len(l.Fields)
+	}
 	props, _ := lookup(d.Schema, "properties").(bson.D)
 	for _, p := range doc.Properties {
 		name := store.FieldName(doc.Collection, p.Name)
@@ -101,6 +110,24 @@ func (l *List) addProperties(doc store.CustomCollection, d store.Collection) {
 			(p.Index || p.Type == store.PropReference) && t != TypeBool && t != TypeDateTime {
 			l.Search = append(l.Search, name)
 		}
+	}
+}
+
+// findCompanyField makes the reference to base.company the CompanyField of a
+// list that has none and exactly one such field (an own property): the
+// company its records belong to. With two or more it is not clear which.
+func (l *List) findCompanyField() {
+	if l.CompanyField != "" || l.Collection == store.CollCompany {
+		return
+	}
+	var found []string
+	for _, f := range l.Fields {
+		if f.RefersTo == store.CollCompany && f.Type == TypeCode {
+			found = append(found, f.Name)
+		}
+	}
+	if len(found) == 1 {
+		l.CompanyField = found[0]
 	}
 }
 

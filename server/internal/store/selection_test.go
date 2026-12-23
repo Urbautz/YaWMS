@@ -503,3 +503,17 @@ func TestDeviceUpgradeV3(t *testing.T) {
 		}
 	}
 }
+
+// TestSelectionCompany: one of the user's companies, or any ("*" or none chosen).
+func TestSelectionCompany(t *testing.T) {
+	o := SelectionOptions{Companies: []CodeName{{Code: "ACME", Name: "Acme"}}}
+	for code, want := range map[string]CodeName{"": {Code: AnyCompany}, "*": {Code: AnyCompany}, "ACME": {Code: "ACME", Name: "Acme"}} {
+		if got, err := o.Company(code); err != nil || got != want {
+			t.Errorf("Company(%q) = %+v, %v; want %+v", code, got, err, want)
+		}
+	}
+	var se *SelectionError
+	if _, err := o.Company("BETA"); !errors.As(err, &se) || se.Field != "company" || se.Reason != "invalid" {
+		t.Errorf("Company(BETA): %v", err)
+	}
+}

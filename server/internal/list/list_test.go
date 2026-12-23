@@ -382,9 +382,55 @@ func TestEncode(t *testing.T) {
 	}
 }
 
+// schemaProp is a property of a collection's $jsonSchema as a list sees it:
+// properties of embedded objects (the address) under their dotted name.
+type schemaProp struct {
+	name     string
+	schema   bson.D
+	required bool
+}
+
+// schemaProps returns the properties of sch, a $jsonSchema object; prefix
+// is the dotted path of an embedded one, required whether it is required.
+func schemaProps(sch bson.D, prefix string, required bool) []schemaProp {
+	props, _ := lookup(sch, "properties").(bson.D)
+	var req []any
+	if r, ok := lookup(sch, "required").(bson.A); ok {
+		req = r
+	}
+	var out []schemaProp
+	for _, p := range props {
+		ps := p.Value.(bson.D)
+		name := prefix + p.Key
+		isReq := required && slices.Contains(req, any(p.Key))
+		if _, nested := lookup(ps, "properties").(bson.D); nested && prefix == "" && p.Key == "address" {
+			out = append(out, schemaProps(ps, name+".", isReq)...)
+			continue
+		}
+		out = append(out, schemaProp{name: name, schema: ps, required: isReq})
+	}
+	return out
+}
+
+// itemSchema is the schema of the values of an array property: its items,
+// or those of the alternative with a pattern (["*"] or codes).
+func itemSchema(ps bson.D) bson.D {
+	if items, ok := lookup(ps, "items").(bson.D); ok {
+		return items
+	}
+	alts, _ := lookup(ps, "oneOf").(bson.A)
+	for _, a := range alts {
+		if items, ok := lookup(a.(bson.D), "items").(bson.D); ok && lookup(items, "pattern") != nil {
+			return items
+		}
+	}
+	return nil
+}
+
 // TestListsMatchSchema keeps each list's fields in step with its
-// collection's $jsonSchema: every schema property is a field (so a new one
-// is not forgotten), and required fields, patterns and lengths agree.
+// collection's $jsonSchema: every schema property is a field or omitted on
+// purpose (so a new one is not forgotten), and required fields, patterns and
+// lengths agree; for codes fields those of the values.
 func TestListsMatchSchema(t *testing.T) {
 	defs, err := store.LoadDefinitions(schema.FS)
 	if err != nil {
@@ -399,26 +445,32 @@ func TestListsMatchSchema(t *testing.T) {
 			t.Errorf("%s: collection %s missing", id, l.Collection)
 			continue
 		}
-		sch := defs[i].Schema
-		props, _ := lookup(sch, "properties").(bson.D)
-		var required []string
-		if r, ok := lookup(sch, "required").(bson.A); ok {
-			for _, x := range r {
-				required = append(required, x.(string))
-			}
-		}
+		props := schemaProps(defs[i].Schema, "", true)
 		for _, p := range props {
-			if p.Key == "_id" {
+			if p.name == "_id" || slices.Contains(l.Omitted, p.name) {
 				continue
 			}
-			f, ok := l.Field(p.Key)
+			f, ok := l.Field(p.name)
 			if !ok {
-				t.Errorf("%s: schema property %s is not a field of the list", id, p.Key)
+				t.Errorf("%s: schema property %s is not a field of the list", id, p.name)
 				continue
 			}
-			ps := p.Value.(bson.D)
-			if want := slices.Contains(required, p.Key); want != f.Required && !f.ReadOnly {
-				t.Errorf("%s.%s: Required = %v, schema says %v", id, f.Name, f.Required, want)
+			ps := p.schema
+			// Lists of codes always have a value ([] by default). Embedded
+			// fields may be required where the schema needs one of them
+			// (street or addressLines).
+			always := f.Required || f.Type == TypeCodes && f.Default != nil
+			if p.required != always && !f.ReadOnly && !(always && strings.Contains(f.Name, ".")) {
+				t.Errorf("%s.%s: Required = %v, schema says %v", id, f.Name, f.Required, p.required)
+			}
+			if f.Type == TypeCodes {
+				if lookup(ps, "bsonType") != "array" {
+					t.Errorf("%s.%s: codes, but the schema has no array", id, f.Name)
+				}
+				if ps = itemSchema(ps); ps == nil {
+					t.Errorf("%s.%s: no item schema", id, f.Name)
+					continue
+				}
 			}
 			if pat, _ := lookup(ps, "pattern").(string); pat != f.Pattern {
 				t.Errorf("%s.%s: Pattern = %q, schema %q", id, f.Name, f.Pattern, pat)
@@ -440,13 +492,23 @@ func TestListsMatchSchema(t *testing.T) {
 			}
 		}
 		for _, f := range l.Fields {
-			if lookup(props, f.Name) == nil {
+			if !slices.ContainsFunc(props, func(p schemaProp) bool { return p.name == f.Name }) {
 				t.Errorf("%s: field %s is not in the schema", id, f.Name)
+			}
+		}
+		for _, n := range l.Omitted {
+			if !slices.ContainsFunc(props, func(p schemaProp) bool { return p.name == n }) {
+				t.Errorf("%s: omitted %s is not in the schema", id, n)
 			}
 		}
 		for _, n := range append(append([]string{l.Key, l.Label}, l.Search...), l.Unique...) {
 			if _, ok := l.Field(n); !ok {
 				t.Errorf("%s: %s is not a field", id, n)
+			}
+		}
+		for _, lk := range l.Locks {
+			if _, ok := l.Field(lk.Field); !ok {
+				t.Errorf("%s: lock on %s, which is not a field", id, lk.Field)
 			}
 		}
 	}
@@ -492,7 +554,7 @@ func TestReferences(t *testing.T) {
 		}
 	}
 	m := cat.lists["base.devicetype"].Meta()
-	if want := []Relation{{List: "base.device", Field: "deviceType", Title: "Devices"}}; !slices.Equal(m.Related, want) {
+	if want := []Relation{{List: "base.device", Field: "deviceType", Title: "Devices"}, {List: "base.role", Field: "allowedDeviceTypes", Title: "Roles"}}; !slices.Equal(m.Related, want) {
 		t.Errorf("related = %+v, want %+v", m.Related, want)
 	}
 }

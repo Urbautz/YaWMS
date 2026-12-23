@@ -1,5 +1,6 @@
-// "Choose your workplace" (select.html): warehouse, role and, if the role
-// operates devices, device, each a find-as-you-type combobox.
+// "Choose your workplace" (select.html): warehouse, role, company (or Any:
+// all of the user's) and, if the role operates devices, device, each a
+// find-as-you-type combobox.
 //
 // GET /api/session/options gives the choices and the preselection (this
 // session's choice, else the user's last one); POST /api/session/selection
@@ -10,6 +11,8 @@ import { errorCode, wireSignOut } from "../core/api.ts";
 import { withRecordLink } from "../core/deeplink.ts";
 import { byId } from "../core/dom.ts";
 import {
+  anyCompany,
+  companyOptions,
   type DeviceOption,
   type Field,
   type Options,
@@ -23,11 +26,17 @@ import {
 
 /** All user-visible strings of this page's script, ready for the i18n catalog. */
 const messages = {
-  required: { warehouse: "Please choose a warehouse.", role: "Please choose a role.", device: "Please choose a device." },
+  required: {
+    warehouse: "Please choose a warehouse.",
+    role: "Please choose a role.",
+    device: "Please choose a device.",
+    company: "Please choose a company.",
+  },
   invalid: {
     warehouse: "This warehouse is not available to you any more.",
     role: "This role is not available to you any more.",
     device: "This device is not available for the chosen role any more.",
+    company: "This company is not available to you any more.",
   },
   noWarehouses: "No warehouse is assigned to you. Please ask an administrator.",
   noRoles: "No role is assigned to you. Please ask an administrator.",
@@ -43,6 +52,7 @@ const boxes: Record<Field, YawmsCombobox> = {
   warehouse: byId("warehouse-box", YawmsCombobox),
   role: byId("role-box", YawmsCombobox),
   device: byId("device-box", YawmsCombobox),
+  company: byId("company-box", YawmsCombobox),
 };
 const deviceField = byId("device-field", HTMLElement);
 const deviceHint = byId("device-hint", HTMLElement);
@@ -95,8 +105,11 @@ async function load(): Promise<void> {
 
   boxes.warehouse.options = toOptions(options.warehouses);
   boxes.role.options = toOptions(options.roles);
+  boxes.company.options = companyOptions(options);
   // Preselect: this session's choice, the last one, or the only one.
   const { selected } = options;
+  boxes.company.value = selected.company || (options.companies.length === 1 ? options.companies[0]!.code : anyCompany);
+  if (!boxes.company.value) boxes.company.value = anyCompany; // the last one is gone
   boxes.warehouse.value = selected.warehouse || (options.warehouses.length === 1 ? options.warehouses[0]!.code : "");
   boxes.role.value = selected.role || (options.roles.length === 1 ? options.roles[0]!.code : "");
   updateDevices();
@@ -107,7 +120,7 @@ async function load(): Promise<void> {
   if (options.roles.length === 0) return show(messages.noRoles);
   submit.disabled = false;
   // Focus the first field still to fill, else the button.
-  const empty = (["warehouse", "role", "device"] as const).find(
+  const empty = (["warehouse", "role", "company", "device"] as const).find(
     (f) => !boxes[f].value && !(f === "device" && (deviceField.hidden || boxes.device.disabled)),
   );
   if (empty) boxes[empty].input.focus();
@@ -134,6 +147,7 @@ boxes.role.addEventListener("change", () => {
 });
 boxes.warehouse.addEventListener("change", clear);
 boxes.device.addEventListener("change", clear);
+boxes.company.addEventListener("change", clear);
 
 form.addEventListener("submit", (ev) => {
   ev.preventDefault();
@@ -145,6 +159,7 @@ async function save(): Promise<void> {
   const needsDevice = freeDevices(options, boxes.role.value).length > 0;
   if (!boxes.warehouse.value) return show(messages.required.warehouse, "warehouse");
   if (!boxes.role.value) return show(messages.required.role, "role");
+  if (!boxes.company.value) return show(messages.required.company, "company");
   if (needsDevice && !boxes.device.value) return show(messages.required.device, "device");
   const chosen = devicesFor(boxes.role.value).find((d) => d.code === boxes.device.value);
   if (chosen?.inUseBy) return show(sessionStrings.inUse(chosen.code, chosen.inUseBy), "device");
@@ -157,6 +172,7 @@ async function save(): Promise<void> {
       warehouse: boxes.warehouse.value,
       role: boxes.role.value,
       device: chosen?.code ?? "",
+      company: boxes.company.value,
     });
   } catch {
     setBusy(false);

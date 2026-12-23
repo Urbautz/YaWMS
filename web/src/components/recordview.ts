@@ -197,6 +197,8 @@ export function renderRecordTab(panel: HTMLElement, template: HTMLTemplateElemen
             ],
           }),
       events: noteEvents(meta.id),
+      locks: meta.locks ?? [],
+      actions: meta.actions ?? [],
     });
     followNotes(rec, meta.id);
     const state = (host.state ?? {}) as RecordState;

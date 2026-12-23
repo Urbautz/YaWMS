@@ -93,6 +93,7 @@ const defaultWidths: Record<FieldDef["type"], number> = {
   datetime: 150,
   date: 110,
   choice: 120,
+  codes: 200,
 };
 const minWidth = 48;
 const checkWidth = 34;
@@ -856,7 +857,7 @@ export class YawmsGrid extends HTMLElement {
           a.tabIndex = -1;
           c.append(a);
         } else c.textContent = text;
-        if (f.type === "string" || f.type === "text") c.title = text;
+        if (f.type === "string" || f.type === "text" || f.type === "codes") c.title = text;
       }
       cells.push(c);
     });

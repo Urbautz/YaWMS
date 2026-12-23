@@ -258,6 +258,8 @@ func (h *handler) collectionRights(w http.ResponseWriter, r *http.Request, coll 
 		writeJSONError(w, http.StatusNotFound, "notFound")
 	case errors.Is(err, store.ErrInvalidRight):
 		writeJSONError(w, http.StatusBadRequest, "malformed")
+	case errors.Is(err, store.ErrLockedRole):
+		writeJSONError(w, http.StatusConflict, "locked")
 	case err != nil:
 		h.log.Error("cannot read or change the rights", "user", st.username, "collection", coll, "err", err)
 		writeJSONError(w, http.StatusServiceUnavailable, "unavailable")

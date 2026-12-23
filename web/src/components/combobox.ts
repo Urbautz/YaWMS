@@ -18,8 +18,11 @@
 // Optional attributes:
 //   icon="warehouse"        a Material Icons name shown before the text
 //   label="Warehouse"       the input's accessible name, where no <label> points to it
+//   show="code"             the field shows only the chosen code (the list, and the
+//                           field's tooltip, show code and name)
 //   initial-value="WH1"     the choice to show until .options are set (e.g. rendered
 //   initial-label="…"       by the server, so the field is not empty while options load)
+//   initial-short="…"       and the text shown instead of its code (ComboOption.short)
 
 import { fold, matchesAll } from "../core/text.ts";
 
@@ -28,6 +31,8 @@ export interface ComboOption {
   value: string;
   /** The name, e.g. "Warehouse 1". */
   label: string;
+  /** What is shown instead of the code, e.g. "Any" for "*". */
+  short?: string;
 }
 
 /** User-visible strings, ready for the i18n catalog. */
@@ -118,7 +123,8 @@ export class YawmsCombobox extends HTMLElement {
 
     const initial = this.getAttribute("initial-value");
     if (initial && this.#options.length === 0) {
-      this.#options = [{ value: initial, label: this.getAttribute("initial-label") ?? "" }];
+      const short = this.getAttribute("initial-short");
+      this.#options = [{ value: initial, label: this.getAttribute("initial-label") ?? "", ...(short ? { short } : {}) }];
       this.#value = initial;
     }
     this.#showValue();
@@ -165,25 +171,31 @@ export class YawmsCombobox extends HTMLElement {
   }
 
   #text(o: ComboOption): string {
-    return `${o.value} · ${o.label}`;
+    const code = o.short ?? o.value;
+    return o.label ? `${code} · ${o.label}` : code;
+  }
+
+  /** What the field shows for o: its code and name, or with show="code" the code. */
+  #shownText(o: ComboOption): string {
+    return this.getAttribute("show") === "code" ? (o.short ?? o.value) : this.#text(o);
   }
 
   #showValue(): void {
     if (!this.#input) return;
     const opt = this.#options.find((o) => o.value === this.#value);
-    this.#input.value = opt ? this.#text(opt) : "";
-    this.#input.title = this.#input.value; // the full text, where the field cuts it off
+    this.#input.value = opt ? this.#shownText(opt) : "";
+    this.#input.title = opt ? this.#text(opt) : ""; // the full text, where the field cuts it off or shows the code only
   }
 
   #matches(query: string): ComboOption[] {
-    return this.#options.filter((o) => matchesAll(query, o.value, o.label));
+    return this.#options.filter((o) => matchesAll(query, o.short ?? o.value, o.label));
   }
 
   #open(query: string): void {
     if (this.#input.disabled) return;
     // The text of the current choice shows everything, not just itself.
     const current = this.#options.find((o) => o.value === this.#value);
-    this.#shown = current && query === this.#text(current) ? this.#options : this.#matches(query);
+    this.#shown = current && query === this.#shownText(current) ? this.#options : this.#matches(query);
     const selected = this.#shown.findIndex((o) => o.value === this.#value);
     this.#active = selected >= 0 ? selected : this.#shown.length > 0 ? 0 : -1;
     this.#render();
@@ -216,7 +228,7 @@ export class YawmsCombobox extends HTMLElement {
       li.setAttribute("aria-selected", String(o.value === this.#value));
       const code = document.createElement("span");
       code.className = "combo-code";
-      code.textContent = o.value;
+      code.textContent = o.short ?? o.value;
       const name = document.createElement("span");
       name.className = "combo-name";
       name.textContent = o.label;
@@ -279,7 +291,7 @@ export class YawmsCombobox extends HTMLElement {
   #commit(): void {
     const text = fold(this.#input.value.trim());
     const exact = this.#options.find(
-      (o) => fold(o.value) === text || fold(o.label) === text || fold(this.#text(o)) === text,
+      (o) => fold(o.value) === text || fold(o.label) === text || fold(this.#text(o)) === text || fold(this.#shownText(o)) === text,
     );
     const only = this.#matches(this.#input.value);
     const opt = exact ?? (text !== "" && only.length === 1 ? only[0] : undefined);

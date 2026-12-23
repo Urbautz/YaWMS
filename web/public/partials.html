@@ -64,11 +64,14 @@
   </div>
 
   <div class="menu-context" role="group" aria-label="Workplace">
-    <yawms-combobox id="menu-warehouse" input-id="menu-warehouse-input" icon="warehouse" label="Warehouse"
+    <yawms-combobox id="menu-warehouse" input-id="menu-warehouse-input" icon="warehouse" label="Warehouse" show="code"
       {{- with .Warehouse}} initial-value="{{.Code}}" initial-label="{{.Name}}"{{end}}></yawms-combobox>
-    <yawms-combobox id="menu-role" input-id="menu-role-input" icon="badge" label="Role"
+    <yawms-combobox id="menu-role" input-id="menu-role-input" icon="badge" label="Role" show="code"
       {{- with .Role}} initial-value="{{.Code}}" initial-label="{{.Name}}"{{end}}></yawms-combobox>
-    <yawms-combobox id="menu-device" input-id="menu-device-input" icon="devices" label="Device"
+    <!-- company "*": any of the user's companies (menu.ts shows it as "Any") -->
+    <yawms-combobox id="menu-company" input-id="menu-company-input" icon="domain" label="Company" show="code"
+      {{- with .Company}} initial-value="{{.Code}}"{{if eq .Code "*"}} initial-label="All your companies" initial-short="Any"{{else}} initial-label="{{.Name}}"{{end}}{{end}}></yawms-combobox>
+    <yawms-combobox id="menu-device" input-id="menu-device-input" icon="devices" label="Device" show="code"
       {{- with .Device}} initial-value="{{.Code}}" initial-label="{{.Name}}"{{else}} hidden{{end}}></yawms-combobox>
   </div>
 

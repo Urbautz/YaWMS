@@ -59,6 +59,7 @@
 import { api, errorCode } from "../core/api.ts";
 import { recordLink } from "../core/deeplink.ts";
 import { recordCommand } from "../core/history.ts";
+import { chosenCompany } from "../core/session.ts";
 import { applyPart, type ListState, refOf, type SavedKind, type SavedView } from "../core/viewstate.ts";
 import "../grid/filterbar.ts";
 import "../grid/grid.ts";
@@ -70,7 +71,7 @@ import { effectiveTimeZone, formatDecimal, preferences } from "../grid/prefs.ts"
 import { copyText } from "../grid/clipboard.ts";
 import { iconButton, type MenuEntry, openMenu, separator } from "../grid/popup.ts";
 import { recordName, type SelectionRef, type YawmsRecord } from "../grid/record.ts";
-import { DataError, type DataSource, type FilterGroup, type HistoryResult, type ListMeta, type Row, type Scalar, type Target, type Use } from "../grid/types.ts";
+import { DataError, type DataSource, type FilterGroup, type HistoryResult, type ListMeta, type Row, type SaveResult, type Scalar, type Target, type Use } from "../grid/types.ts";
 import { type MessageAction, messageBar } from "./messagebar.ts";
 import { followNotes, noteEvents, noteTabs } from "./notes.ts";
 import { type OpenRelated, relatedTabs, type Scope, scopedFields, scopedLimits, scopedSource, scopeTitle } from "./related.ts";
@@ -107,6 +108,8 @@ const strings = {
   deletedN: (n: number) => `${n} deleted.`,
   notDeleted: (name: string, why: string) => `${name} not deleted: ${why}`,
   inUse: (uses: string) => `still used by ${uses}.`,
+  locked: "it cannot be deleted.",
+  lastAdmin: "it is the last administrator.",
   changedMeanwhile: "changed by someone else meanwhile; refresh and check it.",
   deleteFailed: "the server refused.",
   asOfReadOnly: "The list shows a past state: nothing can be created, changed or deleted.",
@@ -200,7 +203,8 @@ export function remoteSource(id: string): DataSource {
       need(await call<{ values: [] }>("POST", `${base}/values`, { field, filter, search, prefix, timeZone, ...(asOf ? { asOf } : {}) }, signal)).values,
     row: async (rowId, asOf) =>
       need(await call<{ row: Row }>("GET", `${base}/row/${encodeURIComponent(rowId)}${asOf ? `?asOf=${encodeURIComponent(asOf)}` : ""}`)).row,
-    save: async (req) => need(await call<{ row: Row }>("POST", `${base}/save`, req)).row,
+    save: async (req) => need(await call<SaveResult>("POST", `${base}/save`, req)),
+    action: async (name, rowId, version) => need(await call<SaveResult>("POST", `${base}/action/${encodeURIComponent(name)}`, { id: rowId, version })),
     delete: async (id, version) => {
       await call("POST", `${base}/delete`, { id, version });
     },
@@ -355,6 +359,8 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
   view.addEventListener("click", () => openSelected(false));
   toolbar.append(view);
   const canWrite = host.panel ? host.panel.canWrite : meta.canWrite;
+  // Some roles may change only some fields (e.g. assign roles): not create.
+  const canCreate = canWrite && meta.canCreate !== false;
   const editHint = host.panel ? strings.edit : strings.editHint;
   let edit: HTMLButtonElement | undefined;
   if (canWrite) {
@@ -364,7 +370,7 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
     toolbar.append(edit);
   }
   let add: HTMLButtonElement | undefined;
-  if (canWrite) {
+  if (canCreate) {
     add = iconButton("add", strings.newHint, "g-button lv-new", strings.newRecord);
     add.addEventListener("click", () => newRecord());
     toolbar.append(add);
@@ -484,6 +490,8 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
         }),
       ],
       events: noteEvents(meta.id),
+      locks: meta.locks ?? [],
+      actions: meta.actions ?? [],
     });
     followNotes(form, meta.id);
     forwardMessages(form);
@@ -584,7 +592,8 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
   function newRecord(from?: Row): void {
     if (state.asOf || !record.confirmDiscard()) return;
     openPanel();
-    const preset = scope ? { [scope.field]: scope.value } : {};
+    const company = meta.companyField && chosenCompany();
+    const preset = { ...(company ? { [meta.companyField!]: company } : {}), ...(scope ? { [scope.field]: scope.value } : {}) };
     if (from) record.createCopy?.(from, preset, [meta.key]);
     else record.create(preset);
   }
@@ -808,7 +817,7 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
       { label: strings.view, icon: "visibility", run: () => openRow(row, false) },
     ];
     if (canWrite) entries.push({ label: strings.edit, icon: "edit", disabled: past, run: () => openRow(row, true) });
-    if (meta.canWrite) entries.push({ label: strings.newAsCopy, icon: "file_copy", disabled: past, run: () => newRecord(row) });
+    if (meta.canWrite && meta.canCreate !== false) entries.push({ label: strings.newAsCopy, icon: "file_copy", disabled: past, run: () => newRecord(row) });
     if (meta.canDelete) entries.push({ label: strings.deleteRows(n), icon: "delete", disabled: past, run: () => void deleteSelected() });
     if (!host.panel) {
       entries.push(
@@ -919,6 +928,8 @@ function deleteProblem(err: unknown): string {
   if (err instanceof DataError) {
     if (err.code === "inUse") return strings.inUse(((err.details.uses ?? []) as Use[]).map((u) => `${u.title} (${u.count})`).join(", "));
     if (err.code === "versionConflict") return strings.changedMeanwhile;
+    if (err.code === "locked") return strings.locked;
+    if (err.code === "lastAdmin") return strings.lastAdmin;
     if (err.code === "network") return strings.network;
   }
   return strings.deleteFailed;

@@ -975,7 +975,7 @@ export class YawmsFilterBar extends HTMLElement {
       const u = f.currency ?? fieldUnit(f);
       if (u) input.setAttribute("aria-label", `${label} (${u})`);
     }
-    const upper = f.type === "code" && op !== "like" && op !== "notLike";
+    const upper = (f.type === "code" || (f.type === "codes" && f.refersTo !== undefined)) && op !== "like" && op !== "notLike";
     input.addEventListener("input", () => {
       if (upper) {
         const pos = input.selectionStart;
@@ -1242,6 +1242,8 @@ export class YawmsFilterBar extends HTMLElement {
         return parseNumberInput(f, t) ?? t;
       case "code":
         return t.toUpperCase();
+      case "codes":
+        return f.refersTo ? t.toUpperCase() : t;
       case "choice":
         return f.options?.find((o) => o.title.toLowerCase() === t.toLowerCase())?.value ?? t;
       default:

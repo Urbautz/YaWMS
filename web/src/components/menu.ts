@@ -3,7 +3,9 @@
 //
 //   logo and name   link to the home page
 //   command bar     opens a function, with a search text (commandbar.ts)
-//   workplace       warehouse, role and device: find-as-you-type comboboxes.
+//   workplace       warehouse, role, company and device: find-as-you-type
+//                   comboboxes that show the codes (the list and the tooltip
+//                   the names too). Company "Any": all of the user's.
 //                   A change is saved at once (POST /api/session/selection).
 //                   Switching to a role that operates devices asks for the
 //                   device first; the device field is shown only for such roles.
@@ -20,9 +22,12 @@
 import { errorCode, wireSignOut } from "../core/api.ts";
 import { byId } from "../core/dom.ts";
 import {
+  anyCompany,
+  companyOptions,
   type Field,
   type Options,
   type Selection,
+  setCurrentSelection,
   devicesFor,
   freeDevices,
   loadOptions,
@@ -45,7 +50,9 @@ const messages = {
     warehouse: "Your warehouse is no longer available to you. Please choose another one.",
     role: "Your role is no longer assigned to you. Please choose another one.",
     device: "Your device is no longer available. Please choose another one.",
+    company: "Your company is no longer available to you. Please choose another one.",
   },
+  any: "Any",
   loadFailed: "The workplace choices could not be loaded. Reload the page to try again.",
   saveFailed: "The change could not be saved. Please try again.",
   sessionEnded: "Your session has ended. Please sign in again.",
@@ -135,15 +142,22 @@ function initWorkplace(): void {
     warehouse: byId("menu-warehouse", YawmsCombobox),
     role: byId("menu-role", YawmsCombobox),
     device: byId("menu-device", YawmsCombobox),
+    company: byId("menu-company", YawmsCombobox),
   };
   const fields = Object.keys(boxes) as Field[];
   let options: Options | undefined;
-  /** The choice stored in the session. */
-  let saved: Selection = { warehouse: boxes.warehouse.value, role: boxes.role.value, device: boxes.device.value };
+  /** The choice stored in the session (the page shows it before the options load). */
+  let saved: Selection = {
+    warehouse: boxes.warehouse.value,
+    role: boxes.role.value,
+    device: boxes.device.value,
+    company: boxes.company.value || anyCompany,
+  };
+  setCurrentSelection(saved);
   let busy = false;
 
   const nameOf = (field: Field, code: string): string => {
-    const list = field === "warehouse" ? options?.warehouses : field === "role" ? options?.roles : options?.devices;
+    const list = { warehouse: options?.warehouses, role: options?.roles, device: options?.devices, company: options?.companies }[field];
     return list?.find((o) => o.code === code)?.name ?? code;
   };
 
@@ -160,6 +174,7 @@ function initWorkplace(): void {
     boxes.role.value = saved.role;
     showDevices(saved.role);
     boxes.device.value = saved.device;
+    boxes.company.value = saved.company;
     for (const f of fields) boxes[f].input.removeAttribute("aria-invalid");
   };
 
@@ -181,8 +196,10 @@ function initWorkplace(): void {
     setBusy(false);
     if (res.ok) {
       saved = sel;
+      setCurrentSelection(sel);
       for (const f of fields) boxes[f].input.removeAttribute("aria-invalid");
-      const where = [sel.warehouse, sel.role, sel.device].filter(Boolean).join(" · ");
+      const company = sel.company === anyCompany ? messages.any : sel.company;
+      const where = [sel.warehouse, sel.role, company, sel.device].filter(Boolean).join(" · ");
       messageBar.ok(messages.saved(where));
       document.dispatchEvent(new CustomEvent<Selection>("yawms:selection", { detail: sel }));
       return;
@@ -212,7 +229,7 @@ function initWorkplace(): void {
       if (free.length === 1) boxes.device.value = free[0]!.code;
       if (role === saved.role && !boxes.device.value) boxes.device.value = saved.device;
     }
-    const sel: Selection = { warehouse: boxes.warehouse.value, role, device: boxes.device.value };
+    const sel: Selection = { warehouse: boxes.warehouse.value, role, device: boxes.device.value, company: boxes.company.value || anyCompany };
     const taken = options?.devices.find((d) => d.code === sel.device)?.inUseBy;
     if (taken) {
       revert();
@@ -233,7 +250,7 @@ function initWorkplace(): void {
       boxes.device.openList();
       return;
     }
-    if (sel.warehouse === saved.warehouse && sel.role === saved.role && sel.device === saved.device) {
+    if (sel.warehouse === saved.warehouse && sel.role === saved.role && sel.device === saved.device && sel.company === saved.company) {
       for (const f of fields) boxes[f].input.removeAttribute("aria-invalid");
       messageBar.clearAction(); // nothing to cancel any more
       return;
@@ -258,9 +275,11 @@ function initWorkplace(): void {
       return messageBar.error(messages.loadFailed);
     }
     options = res.body;
-    saved = options.selected;
+    saved = { ...options.selected, company: options.selected.company || anyCompany };
+    setCurrentSelection(saved);
     boxes.warehouse.options = toComboOptions(options.warehouses);
     boxes.role.options = toComboOptions(options.roles);
+    boxes.company.options = companyOptions(options);
     revert();
     // Something chosen earlier that is gone now: ask for a new choice.
     const gone = fields.find((f) => saved[f] !== "" && boxes[f].value === "");

@@ -13,6 +13,8 @@ import (
 	"unicode/utf8"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
+
+	"github.com/Urbautz/YaWMS/server/internal/store"
 )
 
 // SaveRequest creates a document (no ID) or changes one (ID and the Version
@@ -146,6 +148,9 @@ func compiledPattern(p string) *regexp.Regexp {
 // parseInput decodes and checks one value of a save. empty reports "no
 // value" (null, or a blank text).
 func (f *Field) parseInput(raw json.RawMessage) (v any, empty bool, reason string) {
+	if f.Type == TypeCodes {
+		return f.parseCodes(raw)
+	}
 	if isNull(raw) {
 		return nil, true, ""
 	}
@@ -157,6 +162,9 @@ func (f *Field) parseInput(raw json.RawMessage) (v any, empty bool, reason strin
 		}
 		if f.Type != TypeText {
 			s = strings.TrimSpace(s)
+		}
+		if f.Lowercase {
+			s = strings.ToLower(s)
 		}
 		if strings.TrimSpace(s) == "" {
 			return nil, true, ""
@@ -171,6 +179,11 @@ func (f *Field) parseInput(raw json.RawMessage) (v any, empty bool, reason strin
 			return nil, false, ReasonPattern
 		case f.Link && !linkRE.MatchString(s):
 			return nil, false, ReasonLink
+		}
+		if f.check != nil {
+			if reason := f.check(s); reason != "" {
+				return nil, false, reason
+			}
 		}
 		return s, false, ""
 
@@ -243,6 +256,37 @@ func (f *Field) parseInput(raw json.RawMessage) (v any, empty bool, reason strin
 		return t.UTC().Truncate(time.Millisecond), false, ""
 	}
 	return nil, false, ReasonInvalid
+}
+
+// parseCodes decodes the values of a codes field: a JSON array of texts,
+// each checked like a code; blanks and repeats are dropped. null is no
+// values ([]), never "empty": the field is always there.
+func (f *Field) parseCodes(raw json.RawMessage) (v any, empty bool, reason string) {
+	var in []string // null: none
+	if err := json.Unmarshal(raw, &in); err != nil {
+		return nil, false, ReasonInvalid
+	}
+	if len(in) > maxValues {
+		return nil, false, ReasonTooLongText
+	}
+	out := bson.A{}
+	for _, s := range in {
+		if s = strings.TrimSpace(s); s == "" || slices.Contains(out, any(s)) {
+			continue
+		}
+		switch {
+		case s == store.AccessAll && f.All:
+		case f.MaxLength > 0 && utf8.RuneCountInString(s) > f.MaxLength:
+			return nil, false, ReasonTooLongText
+		case f.Pattern != "" && !compiledPattern(f.Pattern).MatchString(s):
+			return nil, false, ReasonPattern
+		}
+		out = append(out, s)
+	}
+	if len(out) > 1 && slices.Contains(out, any(store.AccessAll)) && f.All {
+		return nil, false, ReasonInvalid // "*" stands alone
+	}
+	return out, false, ""
 }
 
 // linkRE is what a link field takes: a web address, never another scheme

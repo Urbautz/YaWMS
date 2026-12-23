@@ -232,11 +232,13 @@ func newFake() *fakeBackend {
 	return &fakeBackend{
 		session: store.Session{SessionID: "s1", UserID: uid, Username: "anna", DisplayName: "Anna <Admin>", MustChangePassword: true},
 		user: store.User{ID: uid, Username: "anna", DisplayName: "Anna <Admin>", MustChangePassword: true, Active: true,
-			LastSelection: &store.LastSelection{Warehouse: "WH2", Role: "PICK", Device: "FL-1"}},
+			Companies:     []string{store.AccessAll},
+			LastSelection: &store.LastSelection{Warehouse: "WH2", Role: "PICK", Device: "FL-1", Company: "ACME"}},
 		password:  "initial-pw",
 		minLength: 5,
 		options: store.SelectionOptions{
 			Warehouses: []store.CodeName{{Code: "WH1", Name: "Lager München"}, {Code: "WH2", Name: "Lager Wien"}},
+			Companies:  []store.CodeName{{Code: "ACME", Name: "Acme Corp"}},
 			Roles: []store.RoleOption{
 				{Code: "ADMIN", Name: "Administrator", DeviceTypes: []string{}},
 				{Code: "PICK", Name: "Picker", DeviceTypes: []string{"FORKLIFT"}},
@@ -379,8 +381,8 @@ func TestSessionFlow(t *testing.T) {
 	if err := json.Unmarshal([]byte(c.expect("GET", "/api/session/options", "", http.StatusOK)), &opts); err != nil {
 		t.Fatal(err)
 	}
-	if len(opts.Warehouses) != 2 || len(opts.Roles) != 2 || len(opts.Devices) != 1 ||
-		opts.Selected != (selectionCodes{Warehouse: "WH2", Role: "PICK", Device: "FL-1"}) {
+	if len(opts.Warehouses) != 2 || len(opts.Companies) != 1 || len(opts.Roles) != 2 || len(opts.Devices) != 1 ||
+		opts.Selected != (selectionCodes{Warehouse: "WH2", Role: "PICK", Device: "FL-1", Company: "ACME"}) {
 		t.Errorf("options = %+v", opts)
 	}
 	for _, bad := range []struct{ body, field, reason string }{
@@ -390,6 +392,7 @@ func TestSessionFlow(t *testing.T) {
 		{`{"warehouse":"WH1","role":"PICK"}`, "device", "required"},
 		{`{"warehouse":"WH1","role":"PICK","device":"FL-9"}`, "device", "invalid"},
 		{`{"warehouse":"WH1","role":"ADMIN","device":"FL-1"}`, "device", "invalid"},
+		{`{"warehouse":"WH1","role":"ADMIN","company":"BETA"}`, "company", "invalid"},
 	} {
 		c.expect("POST", "/api/session/selection", bad.body, http.StatusUnprocessableEntity,
 			`"invalidSelection"`, `"field":"`+bad.field+`"`, `"reason":"`+bad.reason+`"`)
@@ -397,17 +400,20 @@ func TestSessionFlow(t *testing.T) {
 	if f.saved != nil {
 		t.Fatalf("invalid choice saved: %+v", f.saved)
 	}
-	c.expect("POST", "/api/session/selection", `{"warehouse":"WH1","role":"PICK","device":"FL-1"}`, http.StatusNoContent)
+	c.expect("POST", "/api/session/selection", `{"warehouse":"WH1","role":"PICK","device":"FL-1","company":"ACME"}`, http.StatusNoContent)
 	want := store.Selection{Warehouse: store.CodeName{Code: "WH1", Name: "Lager München"},
-		Role: store.CodeName{Code: "PICK", Name: "Picker"}, Device: &store.CodeName{Code: "FL-1", Name: "Forklift 1"}}
-	if f.saved == nil || f.saved.Warehouse != want.Warehouse || f.saved.Role != want.Role || *f.saved.Device != *want.Device {
+		Role: store.CodeName{Code: "PICK", Name: "Picker"}, Device: &store.CodeName{Code: "FL-1", Name: "Forklift 1"},
+		Company: store.CodeName{Code: "ACME", Name: "Acme Corp"}}
+	if f.saved == nil || f.saved.Warehouse != want.Warehouse || f.saved.Role != want.Role || *f.saved.Device != *want.Device ||
+		f.saved.Company != want.Company {
 		t.Errorf("saved %+v, want %+v", f.saved, want)
 	}
 
 	// 3. Home: the app with the main menu, showing the choice; the menu
 	// changes it (POST /api/session/selection) and offers /password.
 	body := c.expect("GET", "/", "", http.StatusOK, "Anna &lt;Admin&gt;", `id="main-menu"`, `/assets/app.css`, `/assets/home.js`,
-		`id="menu-warehouse" input-id="menu-warehouse-input" icon="warehouse" label="Warehouse" initial-value="WH1" initial-label="Lager München">`,
+		`id="menu-warehouse" input-id="menu-warehouse-input" icon="warehouse" label="Warehouse" show="code" initial-value="WH1" initial-label="Lager München">`,
+		`id="menu-company" input-id="menu-company-input" icon="domain" label="Company" show="code" initial-value="ACME" initial-label="Acme Corp">`,
 		`initial-value="PICK" initial-label="Picker">`, `initial-value="FL-1" initial-label="Forklift 1">`,
 		`<p class="menu-popup-user">anna</p>`, `href="/password"`, `id="logout"`,
 		// tab rail, work area, message bar, and the start page of a new tab
@@ -418,14 +424,16 @@ func TestSessionFlow(t *testing.T) {
 	// Changing the password voluntarily: the same page, with Cancel.
 	c.expect("GET", "/password", "", http.StatusOK, "Change your password", `data-required="false"`, `href="/">Cancel`, "Signed in as Anna &lt;Admin&gt;")
 	c.expect("GET", "/select", "", http.StatusOK, "Choose your workplace", `href="/">Cancel`)
-	c.expect("GET", "/api/session/options", "", http.StatusOK, `"selected":{"warehouse":"WH1","role":"PICK","device":"FL-1"}`)
+	c.expect("GET", "/api/session/options", "", http.StatusOK, `"selected":{"warehouse":"WH1","role":"PICK","device":"FL-1","company":"ACME"}`)
+	// No company: any.
 	c.expect("POST", "/api/session/selection", `{"warehouse":"WH2","role":"ADMIN"}`, http.StatusNoContent)
-	if f.saved.Device != nil {
-		t.Errorf("device kept for a role without devices: %+v", f.saved.Device)
+	if f.saved.Device != nil || f.saved.Company != (store.CodeName{Code: store.AnyCompany}) {
+		t.Errorf("device kept for a role without devices, or not any company: %+v", f.saved)
 	}
 	c.expect("GET", "/", "", http.StatusOK, `initial-value="WH2" initial-label="Lager Wien">`, `initial-value="ADMIN" initial-label="Administrator">`,
+		`initial-value="*" initial-label="All your companies" initial-short="Any">`,
 		// a role without devices: the device field starts hidden
-		`id="menu-device" input-id="menu-device-input" icon="devices" label="Device" hidden>`)
+		`id="menu-device" input-id="menu-device-input" icon="devices" label="Device" show="code" hidden>`)
 	c.expect("POST", "/api/password", `{"currentPassword":"äöüßx","newPassword":"again-pw"}`, http.StatusNoContent)
 	c.expect("GET", "/", "", http.StatusOK, `id="tablist"`) // a voluntary change leaves the choice as it is
 

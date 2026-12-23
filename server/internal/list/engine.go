@@ -27,6 +27,7 @@ func NewEngine(s *store.Store, cat *Catalog) *Engine { return &Engine{s: s, cat:
 
 // Query runs a list request. Errors: *FilterError for an invalid request.
 func (en *Engine) Query(ctx context.Context, l *List, q Query) (Result, error) {
+	q.scope = l.scopeFilter(ctx)
 	c, err := l.Compile(q)
 	if err != nil {
 		return Result{}, err
@@ -47,6 +48,7 @@ func (en *Engine) Query(ctx context.Context, l *List, q Query) (Result, error) {
 
 // Values returns the distinct values of a field with their counts.
 func (en *Engine) Values(ctx context.Context, l *List, q ValuesQuery) ([]Value, error) {
+	q.scope = l.scopeFilter(ctx)
 	p, f, err := l.CompileValues(q)
 	if err != nil {
 		return nil, err
@@ -67,8 +69,18 @@ func (en *Engine) Values(ctx context.Context, l *List, q ValuesQuery) ([]Value, 
 	return out, nil
 }
 
-// Row returns one document by its id (hex). Errors: store.ErrNotFound.
+// Row returns one document by its id (hex). Errors: store.ErrNotFound, also
+// for a document of a company that ctx may not see (scope.go).
 func (en *Engine) Row(ctx context.Context, l *List, id string) (Row, error) {
+	row, err := en.row(ctx, l, id)
+	if err == nil && !l.inScope(ctx, row) {
+		return nil, store.ErrNotFound
+	}
+	return row, err
+}
+
+// row is Row without the scope.
+func (en *Engine) row(ctx context.Context, l *List, id string) (Row, error) {
 	oid, err := bson.ObjectIDFromHex(id)
 	if err != nil {
 		return nil, store.ErrNotFound
@@ -85,7 +97,7 @@ func (en *Engine) Row(ctx context.Context, l *List, id string) (Row, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list %s row %s: %w", l.ID, id, err)
 	}
-	return EncodeRow(d), nil
+	return l.encode(d), nil
 }
 
 // derivedRow is Row for a list with stages.
@@ -104,57 +116,137 @@ func (en *Engine) derivedRow(ctx context.Context, l *List, id bson.ObjectID) (Ro
 	if len(docs) == 0 {
 		return nil, store.ErrNotFound
 	}
-	return EncodeRow(docs[0]), nil
+	return l.encode(docs[0]), nil
 }
 
-// Save creates or changes a document and returns it as saved. Errors:
+// ErrLocked: the document is locked (List.Locks) against the change or the
+// delete.
+var ErrLocked = errors.New("the record is locked")
+
+// Save creates or changes a document and returns it as saved, with the
+// secret of a new document, if its list has one (List.onCreate). Errors:
 // *ValidationError, store.ErrVersionConflict, store.ErrNotFound (also for a
-// derived list, which has nothing to save).
-func (en *Engine) Save(ctx context.Context, l *List, req SaveRequest, actor string) (Row, error) {
+// derived list, which has nothing to save), ErrLocked.
+func (en *Engine) Save(ctx context.Context, l *List, req SaveRequest, actor string) (Row, string, error) {
 	if l.Derived {
-		return nil, store.ErrNotFound
+		return nil, "", store.ErrNotFound
 	}
 	create := req.ID == ""
 	ch, err := l.Validate(req.Values, create)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if err := en.checkReferences(ctx, l, ch.Set); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if create {
-		id, err := en.s.InsertVersioned(ctx, l.Collection, ch.Set, actor)
-		if err != nil {
-			return nil, en.writeError(l, ch.Set, err)
+		set, secret := ch.Set, ""
+		if l.onCreate != nil {
+			more, s, err := l.onCreate()
+			if err != nil {
+				return nil, "", err
+			}
+			set, secret = append(slices.Clone(set), more...), s
 		}
-		return en.Row(ctx, l, id.(bson.ObjectID).Hex())
+		id, err := en.s.InsertVersioned(ctx, l.Collection, nest(set), actor)
+		if err != nil {
+			return nil, "", en.writeError(l, ch.Set, err)
+		}
+		// Not limited to ctx's companies: a new company is not yet one of them.
+		row, err := en.row(ctx, l, id.(bson.ObjectID).Hex())
+		return row, secret, err
 	}
 
 	oid, err := bson.ObjectIDFromHex(req.ID)
 	if err != nil {
-		return nil, store.ErrNotFound
+		return nil, "", store.ErrNotFound
+	}
+	// Only a document ctx may see; unchanged: it must still be the version
+	// the client edited.
+	row, err := en.Row(ctx, l, req.ID)
+	if err != nil {
+		return nil, "", err
 	}
 	if len(ch.Set) == 0 && len(ch.Unset) == 0 {
-		// Nothing changed: no new version. The document must still be the
-		// version the client edited.
-		row, err := en.Row(ctx, l, req.ID)
-		if err != nil {
-			return nil, err
-		}
 		if v, _ := row["version"].(int64); v != req.Version {
-			return nil, store.ErrVersionConflict
+			return nil, "", store.ErrVersionConflict
 		}
-		return row, nil
+		return row, "", nil
+	}
+	if err := en.checkLocks(ctx, l, oid, false); err != nil {
+		return nil, "", err
+	}
+	if l.guard != nil {
+		if err := l.guard(ctx, en.s.DB(), oid, ch.Set, false); err != nil {
+			return nil, "", err
+		}
 	}
 	if _, err := en.s.UpdateVersionedUnset(ctx, l.Collection, oid, req.Version, ch.Set, ch.Unset, actor); err != nil {
-		return nil, en.writeError(l, ch.Set, err)
+		return nil, "", en.writeError(l, ch.Set, err)
 	}
-	return en.Row(ctx, l, req.ID)
+	row, err = en.Row(ctx, l, req.ID)
+	return row, "", err
+}
+
+// checkLocks returns ErrLocked if the document id is locked against a
+// change, or with deleting against its delete. The fields of locks never
+// change through the list (keys, read-only fields), so this need not run in
+// the transaction of the write.
+func (en *Engine) checkLocks(ctx context.Context, l *List, id bson.ObjectID, deleting bool) error {
+	var or bson.A
+	for _, lk := range l.Locks {
+		if deleting || !lk.DeleteOnly {
+			or = append(or, bson.D{{Key: lk.Field, Value: bson.D{{Key: "$in", Value: lk.Values}}}})
+		}
+	}
+	if len(or) == 0 {
+		return nil
+	}
+	n, err := en.s.DB().Collection(l.Collection).CountDocuments(ctx,
+		bson.D{{Key: "_id", Value: id}, {Key: "$or", Value: or}}, options.Count().SetLimit(1))
+	if err != nil {
+		return fmt.Errorf("list %s: check locks of %s: %w", l.ID, id.Hex(), err)
+	}
+	if n > 0 {
+		return ErrLocked
+	}
+	return nil
+}
+
+// ActionRequest runs an action on the document ID, if it is still at Version.
+type ActionRequest struct {
+	ID      string `json:"id"`
+	Version int64  `json:"version"`
+}
+
+// Action runs the action name on a document and returns the document
+// afterwards, with the secret the action gave, if any. Errors:
+// store.ErrNotFound (also for an unknown action), store.ErrVersionConflict,
+// ErrLocked.
+func (en *Engine) Action(ctx context.Context, l *List, name string, req ActionRequest, actor string) (Row, string, error) {
+	a, ok := l.Action(name)
+	oid, err := bson.ObjectIDFromHex(req.ID)
+	if !ok || err != nil {
+		return nil, "", store.ErrNotFound
+	}
+	if _, err := en.Row(ctx, l, req.ID); err != nil {
+		return nil, "", err
+	}
+	if err := en.checkLocks(ctx, l, oid, false); err != nil {
+		return nil, "", err
+	}
+	secret, err := a.run(ctx, en.s, oid, req.Version, actor)
+	if err != nil {
+		return nil, "", err
+	}
+	row, err := en.Row(ctx, l, req.ID)
+	return row, secret, err
 }
 
 // checkReferences refuses values of RefersTo fields that name no document
-// of the list referred to. Like the reference check of Delete, it runs
-// before the write, not in its transaction (see there).
+// of the list referred to (in a codes field: every one of its codes, but
+// "*"). Like the reference check of Delete, it runs before the write, not in
+// its transaction (see there).
 func (en *Engine) checkReferences(ctx context.Context, l *List, set bson.D) error {
 	errs := map[string]string{}
 	for _, e := range set {
@@ -163,19 +255,33 @@ func (en *Engine) checkReferences(ctx context.Context, l *List, set bson.D) erro
 			continue
 		}
 		target, ok := en.cat.Get(f.RefersTo)
+		codes := bson.A{e.Value}
+		if f.Type == TypeCodes {
+			given := codeList(e.Value)
+			codes = slices.DeleteFunc(slices.Clone(given), func(c any) bool { return c == store.AccessAll && f.All })
+			if len(codes) < len(given) && ok && !target.mayAll(ctx) {
+				errs[f.Name] = ReasonFiltered // all of them: only who may see all
+				continue
+			}
+			if len(codes) == 0 {
+				continue
+			}
+		}
 		if !ok { // a disabled individual collection
 			errs[f.Name] = ReasonNoReference
 			continue
 		}
+		// exists: every code names a document (codes are unique).
 		exists := func(filter bson.D) (bool, error) {
-			n, err := en.s.DB().Collection(target.Collection).CountDocuments(ctx, filter, options.Count().SetLimit(1))
+			n, err := en.s.DB().Collection(target.Collection).CountDocuments(ctx, filter)
 			if err != nil {
 				return false, fmt.Errorf("list %s: check %s: %w", l.ID, f.Name, err)
 			}
-			return n > 0, nil
+			return n >= int64(len(codes)), nil
 		}
-		key := bson.D{{Key: target.Key, Value: e.Value}}
-		found, err := exists(and(key, f.targetFilter))
+		key := bson.D{{Key: target.Key, Value: bson.D{{Key: "$in", Value: codes}}}}
+		scope := target.scopeFilter(ctx)
+		found, err := exists(and(key, f.targetFilter, scope))
 		if err != nil {
 			return err
 		}
@@ -183,7 +289,7 @@ func (en *Engine) checkReferences(ctx context.Context, l *List, set bson.D) erro
 			continue
 		}
 		errs[f.Name] = ReasonNoReference
-		if len(f.targetFilter) > 0 {
+		if len(f.targetFilter) > 0 || len(scope) > 0 {
 			if found, err = exists(key); err != nil {
 				return err
 			} else if found {
@@ -195,6 +301,21 @@ func (en *Engine) checkReferences(ctx context.Context, l *List, set bson.D) erro
 		return &ValidationError{Fields: errs}
 	}
 	return nil
+}
+
+// codeList returns the values of a codes field, parsed (bson.A) or its
+// default ([]string), as a new slice.
+func codeList(v any) bson.A {
+	out := bson.A{}
+	switch x := v.(type) {
+	case bson.A:
+		out = append(out, x...)
+	case []string:
+		for _, s := range x {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // Target is a document that a reference field may name.
@@ -230,7 +351,7 @@ func (en *Engine) Targets(ctx context.Context, l *List, name, search string) ([]
 	if a, ok := target.Field("active"); ok && a.Type == TypeBool {
 		active = bson.D{{Key: "active", Value: bson.D{{Key: "$ne", Value: false}}}}
 	}
-	cur, err := en.s.DB().Collection(target.Collection).Find(ctx, and(f.targetFilter, match, active),
+	cur, err := en.s.DB().Collection(target.Collection).Find(ctx, and(f.targetFilter, target.scopeFilter(ctx), match, active),
 		options.Find().SetSort(bson.D{{Key: target.Key, Value: 1}}).SetLimit(maxTargets).
 			SetProjection(bson.D{{Key: target.Key, Value: 1}, {Key: target.Label, Value: 1}}))
 	if err != nil {

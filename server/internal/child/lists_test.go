@@ -2,8 +2,10 @@ package child
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/Urbautz/YaWMS/server/internal/list"
@@ -54,6 +56,8 @@ func (f *fakeBackend) ListDelete(_ context.Context, _ *list.List, req list.Delet
 	switch {
 	case req.ID == "r2":
 		return &list.InUseError{Uses: []list.Use{{Title: "Devices", Count: 3}}}
+	case req.ID == "r4":
+		return list.ErrLastAdmin
 	case req.ID != "r1":
 		return store.ErrNotFound
 	case req.Version != 1:
@@ -71,22 +75,54 @@ func (f *fakeBackend) ListHistory(_ context.Context, _ *list.List, id string) (l
 	return list.HistoryResult{Entries: []list.HistoryEntry{{Version: 1, Op: "create", ChangedBy: "system:dad", Row: list.Row{"id": "r1"}}}}, nil
 }
 
-func (f *fakeBackend) ListSave(_ context.Context, l *list.List, req list.SaveRequest, actor string) (list.Row, error) {
+// ListSave: a new user gets a secret.
+func (f *fakeBackend) ListSave(_ context.Context, l *list.List, req list.SaveRequest, actor string) (list.Row, string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.fail != nil {
-		return nil, f.fail
+		return nil, "", f.fail
 	}
 	if req.ID != "" && req.Version != 1 {
-		return nil, store.ErrVersionConflict
+		return nil, "", store.ErrVersionConflict
 	}
 	if _, err := l.Validate(req.Values, req.ID == ""); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	f.listSaves = append(f.listSaves, req)
 	f.actor = actor
-	return list.Row{"id": "r1", "version": 2}, nil
+	secret := ""
+	if req.ID == "" && l.ID == "base.user" {
+		secret = "123456"
+	}
+	return list.Row{"id": "r1", "version": 2}, secret, nil
 }
+
+// ListAction: setPassword on r1 at version 1; r3 is locked.
+func (f *fakeBackend) ListAction(_ context.Context, l *list.List, action string, req list.ActionRequest, actor string) (list.Row, string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	switch {
+	case req.ID == "r3":
+		return nil, "", list.ErrLocked
+	case req.ID != "r1":
+		return nil, "", store.ErrNotFound
+	case req.Version != 1:
+		return nil, "", store.ErrVersionConflict
+	}
+	f.actor = actor
+	return list.Row{"id": "r1", "version": 2}, "654321", nil
+}
+
+// ListVisible: every record, but "hidden" (of another company).
+func (f *fakeBackend) ListVisible(_ context.Context, _ *list.List, id string) error {
+	if id == hiddenRecord {
+		return store.ErrNotFound
+	}
+	return nil
+}
+
+// hiddenRecord is a record id that ListVisible refuses.
+const hiddenRecord = "65a000000000000000000099"
 
 // TestListAPI: routing, permissions of the session's role, and error answers.
 func TestListAPI(t *testing.T) {
@@ -150,7 +186,7 @@ func TestListAPI(t *testing.T) {
 	// Admin: save, with validation and version errors.
 	c.expect("POST", "/api/session/selection", `{"warehouse":"WH1","role":"ADMIN"}`, http.StatusNoContent)
 	c.expect("GET", base+"/meta", "", http.StatusOK, `"canWrite":true`, `"canDelete":true`, `"canHistory":true`,
-		`"related":[{"list":"base.device","field":"deviceType","title":"Devices"}]`)
+		`"related":[{"list":"base.device","field":"deviceType","title":"Devices"},{"list":"base.role","field":"allowedDeviceTypes","title":"Roles"}]`)
 	c.expect("POST", base+"/save", `{"values":{"code":"REACH","name":"Reach truck"}}`, http.StatusOK, `"row":{`)
 	if len(f.listSaves) != 1 || f.actor != "user:anna" {
 		t.Errorf("saves = %+v, actor %q", f.listSaves, f.actor)
@@ -160,6 +196,7 @@ func TestListAPI(t *testing.T) {
 	c.expect("POST", base+"/save", `{"id":"r1","version":3,"values":{"name":"x"}}`, http.StatusConflict, `"versionConflict"`)
 	c.expect("POST", base+"/delete", `{"id":"r2","version":1}`, http.StatusConflict, `"inUse"`, `"uses":[{"title":"Devices","count":3}]`)
 	c.expect("POST", base+"/delete", `{"id":"r1","version":2}`, http.StatusConflict, `"versionConflict"`)
+	c.expect("POST", base+"/delete", `{"id":"r4","version":1}`, http.StatusConflict, `"lastAdmin"`)
 	c.expect("POST", base+"/delete", `{"id":"r1","version":1}`, http.StatusNoContent)
 	c.expect("GET", base+"/delete", "", http.StatusMethodNotAllowed)
 	if len(f.listDeletes) != 1 {
@@ -170,4 +207,64 @@ func TestListAPI(t *testing.T) {
 	f.fail = errors.New("down")
 	f.mu.Unlock()
 	c.expect("POST", base+"/query", `{}`, http.StatusServiceUnavailable, `"unavailable"`)
+}
+
+// TestListRights: detailed rights on single fields and actions (base.user).
+func TestListRights(t *testing.T) {
+	f := newFake()
+	f.user.Roles = []string{"PICK"}
+	f.roles = map[string][]string{"PICK": {"base.user:write.access"}}
+	useBackend(t, f, nil)
+	c := startChild(t)
+	c.bindUser(f)
+	c.expect("POST", "/api/password", `{"currentPassword":"initial-pw","newPassword":"new-pw-1"}`, http.StatusNoContent)
+	c.expect("POST", "/api/session/selection", `{"warehouse":"WH1","role":"PICK","device":"FL-1"}`, http.StatusNoContent)
+
+	const base = "/api/list/base.user"
+	// write.access: the access fields, nothing else; no actions.
+	meta := c.expect("GET", base+"/meta", "", http.StatusOK, `"canWrite":true`, `"canCreate":false`, `"actions":[]`,
+		`"locks":[{"field":"username","values":["admin"],"deleteOnly":true}]`)
+	var m struct {
+		Fields []struct {
+			Name     string `json:"name"`
+			ReadOnly bool   `json:"readOnly"`
+		} `json:"fields"`
+	}
+	if err := json.Unmarshal([]byte(meta), &m); err != nil {
+		t.Fatal(err)
+	}
+	readOnly := map[string]bool{}
+	for _, f := range m.Fields {
+		readOnly[f.Name] = f.ReadOnly
+	}
+	if !readOnly["displayName"] || !readOnly["active"] || readOnly["roles"] || readOnly["warehouses"] || readOnly["companies"] {
+		t.Errorf("read-only with write.access: %v", readOnly)
+	}
+	c.expect("POST", base+"/save", `{"id":"r1","version":1,"values":{"roles":["PICK"],"warehouses":["*"]}}`, http.StatusOK, `"row":{`)
+	c.expect("POST", base+"/save", `{"id":"r1","version":1,"values":{"roles":["PICK"],"displayName":"X"}}`, http.StatusForbidden)
+	c.expect("POST", base+"/save", `{"values":{"username":"bob"}}`, http.StatusForbidden)
+	c.expect("POST", base+"/action/setPassword", `{"id":"r1","version":1}`, http.StatusForbidden)
+
+	// write.password: the action, with its secret; no saves.
+	f.mu.Lock()
+	f.roles["PICK"] = []string{"base.user:write.password"}
+	f.mu.Unlock()
+	c.expect("GET", base+"/meta", "", http.StatusOK, `"canWrite":false`, `"actions":[{"name":"setPassword","title":"Set password","icon":"password"`)
+	c.expect("POST", base+"/save", `{"id":"r1","version":1,"values":{"roles":["PICK"]}}`, http.StatusForbidden)
+	c.expect("POST", base+"/action/setPassword", `{"id":"r1","version":1}`, http.StatusOK, `"row":{`, `"secret":"654321"`)
+	c.expect("POST", base+"/action/setPassword", `{"id":"r1","version":3}`, http.StatusConflict, `"versionConflict"`)
+	c.expect("POST", base+"/action/setPassword", `{"id":"r3","version":1}`, http.StatusConflict, `"locked"`)
+	c.expect("POST", base+"/action/nope", `{"id":"r1","version":1}`, http.StatusNotFound)
+	c.expect("GET", base+"/action/setPassword", "", http.StatusMethodNotAllowed)
+
+	// write: a new user comes with its temporary password.
+	f.mu.Lock()
+	f.roles["PICK"] = []string{"base.user:write"}
+	f.mu.Unlock()
+	c.expect("GET", base+"/meta", "", http.StatusOK, `"canWrite":true`, `"canCreate":true`)
+	c.expect("POST", base+"/save", `{"values":{"username":"bob","roles":["PICK"]}}`, http.StatusOK, `"secret":"123456"`)
+	c.expect("POST", base+"/save", `{"id":"r1","version":1,"values":{"displayName":"Bob"}}`, http.StatusOK)
+	if strings.Contains(c.expect("POST", base+"/save", `{"id":"r1","version":1,"values":{"displayName":"Bob"}}`, http.StatusOK), "secret") {
+		t.Error("a change has a secret")
+	}
 }

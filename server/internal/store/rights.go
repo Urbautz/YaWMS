@@ -80,7 +80,7 @@ func (s *Store) CollectionRights(ctx context.Context, coll string) ([]RoleRights
 
 // SetCollectionRights replaces the rights granted for the collection coll
 // itself in the given roles, all or none. Errors: ErrVersionConflict,
-// ErrNotFound (no such role), ErrInvalidRight.
+// ErrNotFound (no such role), ErrInvalidRight, ErrLockedRole (a change of ADMIN).
 func (s *Store) SetCollectionRights(ctx context.Context, coll string, changes []RoleRights, actor string) error {
 	d, err := s.versioned(CollRole, actor)
 	if err != nil {
@@ -116,6 +116,9 @@ func (s *Store) SetCollectionRights(ctx context.Context, coll string, changes []
 			}
 			if slices.Equal(perms, roles[i].Permissions) {
 				continue
+			}
+			if c.Role == AdminRole {
+				return ErrLockedRole
 			}
 			if _, err := s.updateOne(ctx, d, roles[i].ID, c.Version, bson.D{e("permissions", perms)}, nil, nowMillis(), actor); err != nil {
 				return fmt.Errorf("role %s: %w", c.Role, err)

@@ -70,7 +70,7 @@ func TestIndividualCollections(t *testing.T) {
 		if err := json.Unmarshal([]byte(js), &req); err != nil {
 			t.Fatal(err)
 		}
-		return en.Save(ctx, l, req, "user:anna")
+		return saveRow(ctx, en, l, req, "user:anna")
 	}
 	create := func(id, js string) Row {
 		t.Helper()
@@ -183,7 +183,8 @@ func TestIndividualCollections(t *testing.T) {
 		}
 		return strings.Join(out, " ")
 	}
-	if got := names(`{}`); got != "ind.pallet/Pallets/individual/7 ind.supplier/Suppliers/individual/2 base.devicetype/Device types/yawms/0 base.device/Devices/yawms/0" {
+	if got := names(`{}`); got != "ind.pallet/Pallets/individual/7 ind.supplier/Suppliers/individual/2 base.company/Companies/yawms/0 base.devicetype/Device types/yawms/0 "+
+		"base.device/Devices/yawms/0 base.role/Roles/yawms/0 base.user/Users/yawms/0 base.warehouse/Warehouses/yawms/0" {
 		t.Errorf("collections = %s", got)
 	}
 	if got := names(`{"filter":{"field":"history","op":"eq","value":false}}`); !strings.HasPrefix(got, "ind.pallet/") || strings.Contains(got, " ind.") {
@@ -192,7 +193,7 @@ func TestIndividualCollections(t *testing.T) {
 	if got := names(`{"search":"device t"}`); got != "base.devicetype/Device types/yawms/0" {
 		t.Errorf("search = %s", got)
 	}
-	if res, err := en.Query(ctx, colls, q(`{"group":["kind"]}`)); err != nil || len(res.Groups) != 2 || res.Groups[1].Count != 2 {
+	if res, err := en.Query(ctx, colls, q(`{"group":["kind"]}`)); err != nil || len(res.Groups) != 2 || res.Groups[1].Count != 6 {
 		t.Errorf("by kind: %+v, %v", res, err)
 	}
 	devID := collectionID("base.device").Hex()
@@ -202,7 +203,7 @@ func TestIndividualCollections(t *testing.T) {
 	if r, err := en.Row(ctx, colls, pallet.ID.Hex()); err != nil || r["title"] != "Pallets" {
 		t.Errorf("row of ind.pallet = %v, %v", r, err)
 	}
-	if _, err := en.Save(ctx, colls, SaveRequest{ID: pallet.ID.Hex(), Version: 1}, "user:anna"); !errors.Is(err, store.ErrNotFound) {
+	if _, err := saveRow(ctx, en, colls, SaveRequest{ID: pallet.ID.Hex(), Version: 1}, "user:anna"); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("saving a definition as a row: %v", err)
 	}
 	if err := en.Delete(ctx, colls, DeleteRequest{ID: pallet.ID.Hex(), Version: 1}, "user:anna"); !errors.Is(err, store.ErrNotFound) {
@@ -323,7 +324,7 @@ func TestIndexedProperties(t *testing.T) {
 		if err := json.Unmarshal([]byte(js), &req); err != nil {
 			t.Fatal(err)
 		}
-		_, err := en.Save(ctx, l, req, "user:anna")
+		_, err := saveRow(ctx, en, l, req, "user:anna")
 		return err
 	}
 	for _, js := range []string{`{"values":{"code":"A","serial":"S1","batch":"B","layers":12.5,"color":"red","count":77}}`,

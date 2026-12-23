@@ -1,6 +1,8 @@
 package list
 
 import (
+	"slices"
+	"strings"
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -86,7 +88,7 @@ func (l *List) decodeResult(c *Compiled, fr facetResult) Result {
 		}
 	} else {
 		for _, d := range fr.Rows {
-			res.Rows = append(res.Rows, EncodeRow(d))
+			res.Rows = append(res.Rows, l.encode(d))
 		}
 	}
 	if c.Totals {
@@ -109,7 +111,7 @@ func decodeAggregates(aggs []Agg, d bson.D) map[string]Aggregates {
 	for _, ag := range aggs {
 		var a Aggregates
 		for _, fn := range ag.Fns {
-			key := fn.prefix() + ag.Field.Name
+			key := fn.key(ag.Field)
 			switch fn {
 			case AggDistinct:
 				a.Distinct = count(key)
@@ -128,6 +130,66 @@ func decodeAggregates(aggs []Agg, d bson.D) map[string]Aggregates {
 			}
 		}
 		out[ag.Field.Name] = a
+	}
+	return out
+}
+
+// encode turns a document of the list into a Row: embedded fields such as
+// address.locality become values of their own, under their dotted name.
+func (l *List) encode(d bson.D) Row {
+	r := EncodeRow(d)
+	parents := map[string]bool{}
+	for _, f := range l.Fields {
+		top, rest, embedded := strings.Cut(f.Name, ".")
+		if !embedded {
+			continue
+		}
+		parents[top] = true
+		if v, ok := pathValue(r[top], rest); ok {
+			r[f.Name] = v
+		}
+	}
+	for p := range parents {
+		if _, field := l.Field(p); !field {
+			delete(r, p)
+		}
+	}
+	return r
+}
+
+// pathValue returns the value at the dotted path in v, an encoded object.
+func pathValue(v any, path string) (any, bool) {
+	for path != "" {
+		m, ok := v.(map[string]any)
+		if !ok {
+			return nil, false
+		}
+		var key string
+		key, path, _ = strings.Cut(path, ".")
+		if v, ok = m[key]; !ok {
+			return nil, false
+		}
+	}
+	return v, true
+}
+
+// nest turns the dotted keys of a document to insert (address.locality)
+// into embedded documents.
+func nest(set bson.D) bson.D {
+	var out bson.D
+	for _, e := range set {
+		top, rest, embedded := strings.Cut(e.Key, ".")
+		if !embedded {
+			out = append(out, e)
+			continue
+		}
+		i := slices.IndexFunc(out, func(x bson.E) bool { return x.Key == top })
+		if i < 0 {
+			out = append(out, bson.E{Key: top, Value: bson.D{}})
+			i = len(out) - 1
+		}
+		sub, _ := out[i].Value.(bson.D)
+		out[i].Value = nest(append(sub, bson.E{Key: rest, Value: e.Value}))
 	}
 	return out
 }

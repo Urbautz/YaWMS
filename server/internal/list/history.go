@@ -107,7 +107,11 @@ func (en *Engine) History(ctx context.Context, l *List, id string) (HistoryResul
 	if err := cur.All(ctx, &docs); err != nil {
 		return HistoryResult{}, fmt.Errorf("list %s history %s: %w", l.ID, id, err)
 	}
-	if len(docs) == 0 {
+	// Of a company ctx may not see, as the document is now or was last.
+	if len(docs) == 0 || !l.inScope(ctx, l.historyEntry(docs[0]).Row) {
+		return HistoryResult{}, store.ErrNotFound
+	}
+	if row, err := en.row(ctx, l, id); err == nil && !l.inScope(ctx, row) {
 		return HistoryResult{}, store.ErrNotFound
 	}
 	res := HistoryResult{Entries: []HistoryEntry{}}
@@ -143,7 +147,7 @@ func (en *Engine) RowAsOf(ctx context.Context, l *List, id, asOf string) (Row, e
 		return nil, fmt.Errorf("list %s row %s as of %s: %w", l.ID, id, asOf, err)
 	}
 	e := l.historyEntry(d)
-	if e.Op == "delete" {
+	if e.Op == "delete" || !l.inScope(ctx, e.Row) {
 		return nil, store.ErrNotFound
 	}
 	return e.Row, nil
@@ -163,10 +167,11 @@ func (l *List) historyEntry(d bson.D) HistoryEntry {
 		e.ChangedAt = formatTime(t)
 	}
 	data, _ := lookup(d, "data").(bson.D)
+	all := l.encode(data)
 	row := Row{"id": EncodeValue(lookup(d, "docId"))}
-	for _, f := range data {
-		if _, ok := l.Field(f.Key); ok {
-			row[f.Key] = EncodeValue(f.Value)
+	for _, f := range l.Fields {
+		if v, ok := all[f.Name]; ok {
+			row[f.Name] = v
 		}
 	}
 	e.Row = row

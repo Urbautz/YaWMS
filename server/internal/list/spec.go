@@ -13,9 +13,11 @@
 package list
 
 import (
+	"context"
 	"slices"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
 
 	"github.com/Urbautz/YaWMS/server/internal/store"
 )
@@ -41,6 +43,14 @@ const (
 	// TypeChoice is one of a fixed set of values (Options). A status field
 	// is a choice whose value may only change along Transitions.
 	TypeChoice FieldType = "choice"
+	// TypeCodes is a list of keys, e.g. the role codes of a user. Each value
+	// matches Pattern and MaxLength; with RefersTo each names a document of
+	// that list, with Options they are offered (Pattern still decides), and
+	// with All the list may be ["*"] instead: all, also those added later.
+	// Never "empty": no values is []. In a filter, eq means "contains", ne
+	// "does not contain", in "contains one of", notIn "contains none of",
+	// like "a value is like"; empty: no values. Not groupable.
+	TypeCodes FieldType = "codes"
 )
 
 // Filter operators (filter.go).
@@ -72,6 +82,7 @@ var opsByType = map[FieldType][]string{
 	TypeDateTime: {OpEq, OpNe, OpGt, OpGe, OpLt, OpLe, OpBetween, OpEmpty, OpNotEmpty},
 	TypeDate:     {OpEq, OpNe, OpGt, OpGe, OpLt, OpLe, OpBetween, OpIn, OpNotIn, OpEmpty, OpNotEmpty},
 	TypeChoice:   {OpEq, OpNe, OpIn, OpNotIn, OpEmpty, OpNotEmpty},
+	TypeCodes:    {OpEq, OpNe, OpIn, OpNotIn, OpLike, OpNotLike, OpEmpty, OpNotEmpty},
 }
 
 // Field is one field of a listed collection: a column of the grid, a
@@ -109,6 +120,21 @@ type Field struct {
 	Currency string `json:"currency,omitempty"`
 	// Link: the text is a web address, http or https.
 	Link bool `json:"link,omitempty"`
+	// Lowercase: a text is stored in lower case (usernames); the client
+	// lowers what is typed.
+	Lowercase bool `json:"lowercase,omitempty"`
+	// All: a codes field may be ["*"], meaning all.
+	All bool `json:"all,omitempty"`
+	// Group is the part of the document the field belongs to, e.g.
+	// "Address": the detail form shows it as a heading over its fields.
+	Group string `json:"group,omitempty"`
+	// Right is a detailed right (auth.Menu) that is enough to change the
+	// field, e.g. write.access; write includes it. Without one, changing
+	// the field needs write. The client sees the field read-only where the
+	// role may not change it.
+	Right string `json:"-"`
+	// check is a further check of a text value: a reason, or "".
+	check func(string) string
 	// Default is the value of a new document's field, e.g. active: true.
 	Default any `json:"default,omitempty"`
 	// Description is a short help text for the detail form.
@@ -120,7 +146,8 @@ type Field struct {
 	RefersTo string `json:"refersTo,omitempty"`
 	// targetFilter limits the documents a RefersTo field may name; nil: all.
 	targetFilter bson.D
-	// Options are the values of a choice, in order.
+	// Options are the values of a choice, in order; of a codes field, the
+	// values offered.
 	Options []store.StatusValue `json:"options,omitempty"`
 	// Initial and Transitions are set for status fields: the values a new
 	// document may have, and the values each value may change to. The store
@@ -146,7 +173,7 @@ func (f *Field) option(v string) (store.StatusValue, bool) {
 func (f *Field) Ops() []string { return opsByType[f.Type] }
 
 // Groupable reports whether the list can be grouped by the field.
-func (f *Field) Groupable() bool { return f.Type != TypeText }
+func (f *Field) Groupable() bool { return f.Type != TypeText && f.Type != TypeCodes }
 
 // summable reports whether the field's aggregates include a sum.
 func (f *Field) summable() bool { return f.Type == TypeNumber || f.Type == TypeInt }
@@ -186,8 +213,60 @@ type List struct {
 	// Derived: stages compute (some of) the fields. Such a list is read-only;
 	// its documents are changed elsewhere.
 	Derived bool
+	// Locks keep documents from being changed or deleted through the list.
+	Locks []Lock
+	// Actions are what can be done with one document besides changing and
+	// deleting it, e.g. setting a user's password.
+	Actions []Action
+	// Omitted are properties of the collection that the list never shows
+	// or writes, e.g. a user's password hash (TestListsMatchSchema).
+	Omitted []string
+	// onCreate adds to a new document what the list does not ask for, e.g.
+	// a temporary password; secret is shown once to who created it.
+	onCreate func() (set bson.D, secret string, err error)
+	// CompanyField names the field (a code of base.company) of the company
+	// a record belongs to: the session sees only the records of its
+	// companies, and the chosen company presets the filter (scope.go).
+	// Lists without one may get it from a property (catalog.go).
+	CompanyField string
+	// guard may refuse a change (set) or, with deleting, the delete of the
+	// document id, after the locks are checked: e.g. of the last
+	// administrator (users.go).
+	guard func(ctx context.Context, db *mongo.Database, id bson.ObjectID, set bson.D, deleting bool) error
 	// stages run before the filter; they may add documents.
 	stages bson.A
+}
+
+// Lock keeps the documents whose Field has one of Values from being changed
+// (unless DeleteOnly) or deleted through the list, e.g. the ADMIN role.
+type Lock struct {
+	Field  string `json:"field"`
+	Values []any  `json:"values"`
+	// DeleteOnly: such documents can still be changed.
+	DeleteOnly bool `json:"deleteOnly,omitempty"`
+}
+
+// Action is something that can be done with one document of a list, such as
+// setting a user's password. It may give a secret, shown once.
+type Action struct {
+	Name  string `json:"name"`
+	Title string `json:"title"`
+	Icon  string `json:"icon"`
+	// Confirm is asked before the action runs; %s is the document's name.
+	Confirm string `json:"confirm,omitempty"`
+	// Right is the right it needs on the list, e.g. write.password.
+	Right string `json:"-"`
+	run   func(ctx context.Context, s *store.Store, id bson.ObjectID, version int64, actor string) (secret string, err error)
+}
+
+// Action returns the action with the given name.
+func (l *List) Action(name string) (*Action, bool) {
+	for i := range l.Actions {
+		if l.Actions[i].Name == name {
+			return &l.Actions[i], true
+		}
+	}
+	return nil, false
 }
 
 // Reference is a field of another collection that holds the Key of this
@@ -242,6 +321,12 @@ type Meta struct {
 	// Related are the lists that refer to this one's documents. The API
 	// leaves out those the role may not read.
 	Related []Relation `json:"related"`
+	Locks   []Lock     `json:"locks"`
+	// Actions: the API leaves out those the role may not run.
+	Actions []Action `json:"actions"`
+	// CompanyField is List.CompanyField: the browser presets the filter
+	// with the chosen company.
+	CompanyField string `json:"companyField,omitempty"`
 }
 
 // Limits are the request limits, so the client can respect them.
@@ -261,11 +346,14 @@ var limits = Limits{
 
 // Meta returns the list's description for the client.
 func (l *List) Meta() Meta {
-	m := Meta{ID: l.ID, Title: l.Title, Key: l.Key, Label: l.Label, DefaultSort: l.DefaultSort, Search: l.Search, History: l.History, Limits: limits}
+	m := Meta{ID: l.ID, Title: l.Title, Key: l.Key, Label: l.Label, DefaultSort: l.DefaultSort, Search: l.Search, History: l.History, Limits: limits,
+		CompanyField: l.CompanyField}
 	for _, f := range l.Fields {
 		m.Fields = append(m.Fields, MetaField{Field: f, Ops: f.Ops(), Groupable: f.Groupable()})
 	}
 	m.Related = []Relation{}
+	m.Locks = append([]Lock{}, l.Locks...)
+	m.Actions = append([]Action{}, l.Actions...)
 	for _, r := range l.References {
 		if r.List != "" {
 			m.Related = append(m.Related, Relation{List: r.List, Field: r.Field, Title: r.Title})

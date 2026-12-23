@@ -3,6 +3,7 @@ package child
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -15,19 +16,26 @@ import (
 // The object lists of the web front end (<yawms-grid>, package list), in the
 // interim JSON API until GraphQL exists. {id} is the list's menu point, e.g.
 // base.devicetype; every request needs read on it for the session's role.
-// A save needs write, a delete delete, the history of a row and every
+// Records of companies the user may not work for are not there (list
+// scope.go): 404, not offered as targets, refused as values (filtered).
+// A save needs write: to create a record, else for every field it changes,
+// unless the field names a detailed right the role has (write.access …). A
+// delete needs delete, an action its right, the history of a row and every
 // request "as of" a past time (asOf) history.
 //
-//	GET  /api/list/{id}/meta                → list.Meta + {"canWrite", "canDelete", "canHistory", "canShareViews", "canComment"};
-//	                                          "related": only the lists the role may read
+//	GET  /api/list/{id}/meta                → list.Meta + {"canWrite", "canCreate", "canDelete", "canHistory", "canShareViews", "canComment"};
+//	                                          "related": only the lists the role may read; "actions": only those it may run;
+//	                                          fields it may not change (List.Field.Right) read-only
 //	POST /api/list/{id}/query               list.Query → list.Result: {"rows", "total", "totals"} or {"groups", "total"}
 //	POST /api/list/{id}/values              list.ValuesQuery → {"values": [{"value", "count"}]}
 //	GET  /api/list/{id}/row/{rowId}[?asOf=] → {"row"} (asOf: RFC 3339, the row as it was then)
 //	GET  /api/list/{id}/history/{rowId}     → list.HistoryResult {"entries": [...], "more"}, newest first
 //	GET  /api/list/{id}/targets/{field}?q=  → {"targets": [{"code", "name"}]}: the records the reference field may
 //	                                          name; needs only read on this list, whose field names them anyway
-//	POST /api/list/{id}/save                list.SaveRequest {"id", "version", "values"} → {"row"} as saved
+//	POST /api/list/{id}/save                list.SaveRequest {"id", "version", "values"} → {"row", "secret"?} as saved
+//	                                          (secret: shown once, e.g. a new user's temporary password)
 //	POST /api/list/{id}/delete              list.DeleteRequest {"id", "version"} → 204
+//	POST /api/list/{id}/action/{name}       list.ActionRequest {"id", "version"} → {"row", "secret"?}: e.g. setPassword
 //
 // Errors:
 //
@@ -37,6 +45,9 @@ import (
 //	422 {"error": "invalid", "fields": {field: reason}}             list.ValidationError (reason e.g. "noReference")
 //	409 {"error": "versionConflict"}                                changed by someone else: reload
 //	409 {"error": "inUse", "uses": [{"title", "count"}]}            still referred to: not deleted
+//	409 {"error": "locked"}                                         the record cannot be changed or deleted (list.Lock)
+//	409 {"error": "lastAdmin"}                                      the delete would leave no administrator
+//	                                                                (a change: 422 invalid, reason "lastAdmin")
 //	503 {"error": "unavailable"}
 
 // maxListBody bounds the body of list requests: filters can be long.
@@ -44,7 +55,10 @@ const maxListBody = 64 << 10
 
 type metaResponse struct {
 	list.Meta
+	// CanWrite: may change records, maybe only some fields (the others are
+	// read-only in Meta); CanCreate: may create them.
 	CanWrite   bool `json:"canWrite"`
+	CanCreate  bool `json:"canCreate"`
 	CanDelete  bool `json:"canDelete"`
 	CanHistory bool `json:"canHistory"`
 	// CanShareViews: may share saved views and filters and set the defaults
@@ -93,7 +107,8 @@ func (h *handler) serveList(w http.ResponseWriter, r *http.Request, rest string)
 	switch {
 	case action == "meta" && arg == "":
 		method = http.MethodGet
-	case (action == "query" || action == "values" || action == "save" || action == "delete") && arg == "":
+	case (action == "query" || action == "values" || action == "save" || action == "delete") && arg == "",
+		action == "action" && arg != "" && !strings.Contains(arg, "/"):
 		method = http.MethodPost
 	case (action == "row" || action == "history" || action == "targets") && arg != "" && !strings.Contains(arg, "/"):
 		method = http.MethodGet
@@ -105,14 +120,12 @@ func (h *handler) serveList(w http.ResponseWriter, r *http.Request, rest string)
 		return
 	}
 
-	st, db, perms, ok := h.rolePermissions(w, r)
+	st, db, perms, companies, ok := h.roleAccess(w, r)
 	if !ok {
 		return
 	}
-	right := auth.Read
+	right := auth.Read // save and action: checked below
 	switch action {
-	case "save":
-		right = auth.Write
 	case "delete":
 		right = auth.Delete
 	case "history":
@@ -135,16 +148,30 @@ func (h *handler) serveList(w http.ResponseWriter, r *http.Request, rest string)
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), apiTimeout)
+	ctx, cancel := context.WithTimeout(list.WithCompanies(r.Context(), companies), apiTimeout)
 	defer cancel()
 	switch action {
 	case "meta":
 		meta := l.Meta()
 		// Related lists the role may not read are not offered.
 		meta.Related = slices.DeleteFunc(meta.Related, func(r list.Relation) bool { return !perms.Allows(r.List, auth.Read) })
+		meta.Actions = slices.DeleteFunc(meta.Actions, func(a list.Action) bool { return !perms.Allows(l.ID, a.Right) })
+		canWrite := false
+		for i := range meta.Fields {
+			f := &meta.Fields[i]
+			if f.ReadOnly {
+				continue
+			}
+			if mayChange(perms, l, &f.Field) {
+				canWrite = true
+			} else {
+				f.ReadOnly = true
+			}
+		}
 		writeJSON(w, http.StatusOK, metaResponse{
 			Meta:          meta,
-			CanWrite:      !l.Derived && perms.Allows(l.ID, auth.Write),
+			CanWrite:      !l.Derived && canWrite,
+			CanCreate:     !l.Derived && perms.Allows(l.ID, auth.Write),
 			CanDelete:     !l.Derived && perms.Allows(l.ID, auth.Delete),
 			CanHistory:    l.History && perms.Allows(l.ID, auth.History),
 			CanShareViews: perms.Allows(l.ID, auth.Views),
@@ -217,7 +244,17 @@ func (h *handler) serveList(w http.ResponseWriter, r *http.Request, rest string)
 		if !decodeJSONPostMax(w, r, &req, maxListBody) {
 			return
 		}
-		row, err := db.ListSave(ctx, l, req, st.actor())
+		need := auth.Write // creating, or changing a field that needs it (or an unknown one)
+		if req.ID != "" && !slices.ContainsFunc(slices.Collect(maps.Keys(req.Values)), func(name string) bool {
+			f, ok := l.Field(name)
+			return !ok || !mayChange(perms, l, f)
+		}) {
+			need = auth.Read
+		}
+		if !allowed(need) {
+			return
+		}
+		row, secret, err := db.ListSave(ctx, l, req, st.actor())
 		if h.listError(w, st, l, err) {
 			return
 		}
@@ -226,8 +263,42 @@ func (h *handler) serveList(w http.ResponseWriter, r *http.Request, rest string)
 			verb = "created"
 		}
 		h.log.Info("list row "+verb, "user", st.username, "list", l.ID, "id", row["id"], "version", row["version"])
-		writeJSON(w, http.StatusOK, map[string]any{"row": row})
+		writeJSON(w, http.StatusOK, rowReply(row, secret))
+
+	case "action":
+		a, ok := l.Action(arg)
+		if !ok {
+			writeJSONError(w, http.StatusNotFound, "notFound")
+			return
+		}
+		var req list.ActionRequest
+		if !allowed(a.Right) || !decodeJSONPostMax(w, r, &req, maxListBody) {
+			return
+		}
+		row, secret, err := db.ListAction(ctx, l, a.Name, req, st.actor())
+		if h.listError(w, st, l, err) {
+			return
+		}
+		// Never the secret itself.
+		h.log.Info("list action", "user", st.username, "list", l.ID, "action", a.Name, "id", req.ID, "version", row["version"])
+		writeJSON(w, http.StatusOK, rowReply(row, secret))
 	}
+}
+
+// mayChange reports whether the role may change the field f of list l:
+// with write, or with the field's detailed right.
+func mayChange(perms auth.Permissions, l *list.List, f *list.Field) bool {
+	return perms.Allows(l.ID, auth.Write) || f.Right != "" && perms.Allows(l.ID, f.Right)
+}
+
+// rowReply is the answer of a save or an action: the row, and the secret if
+// there is one.
+func rowReply(row list.Row, secret string) map[string]any {
+	out := map[string]any{"row": row}
+	if secret != "" {
+		out["secret"] = secret
+	}
+	return out
 }
 
 // listError answers err, if there is one, and reports whether it did.
@@ -246,6 +317,10 @@ func (h *handler) listError(w http.ResponseWriter, st sessionState, l *list.List
 		writeJSONError(w, http.StatusUnprocessableEntity, "invalid", "fields", ve.Fields)
 	case errors.As(err, &ue):
 		writeJSONError(w, http.StatusConflict, "inUse", "uses", ue.Uses)
+	case errors.Is(err, list.ErrLocked):
+		writeJSONError(w, http.StatusConflict, "locked")
+	case errors.Is(err, list.ErrLastAdmin):
+		writeJSONError(w, http.StatusConflict, "lastAdmin")
 	case errors.Is(err, store.ErrVersionConflict):
 		writeJSONError(w, http.StatusConflict, "versionConflict")
 	case errors.Is(err, store.ErrNotFound):

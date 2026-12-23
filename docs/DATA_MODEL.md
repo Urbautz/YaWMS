@@ -1,6 +1,10 @@
 # YaWMS – Data Model
 
-> Status: **Draft v0.6** · Last updated: 2026-12-23
+> Status: **Draft v0.8** · Last updated: 2026-12-23
+>
+> v0.8: the session also has a company (`sys.session` v2, `base.user` v14 `lastSelection.company`), or "any" (`*`); records of companies the user may not work for are not shown (§`base.user`, *Access to companies*). At least one administrator always remains; a temporary password ends the user's sessions.
+>
+> v0.7: lists for companies, warehouses, users and roles (no schema change). Passwords are set only as temporary passwords (§`base.user`); the ADMIN role cannot be changed, the own company and `admin` cannot be deleted; `write.access` and `write.permissions` limit what can be changed.
 >
 > v0.6: individual collections (`ind.<name>`), own properties and status values (`base.collection`, §8); status fields with rules (§2.1); `base.device` has a `status` instead of `active`, and choosing a device claims it.
 >
@@ -163,14 +167,14 @@ History indexes: `docId_version_unique`, `changedAt`, `changedBy_changedAt`, and
 | `base.devicetype` | yes | 3 |
 | `base.device` | yes | 3 |
 | `base.role` | yes | 4 |
-| `base.user` | yes, `passwordHash` excluded | 13 |
+| `base.user` | yes, `passwordHash` excluded | 14 |
 | `base.warehouse` | yes | 2 |
 | `sys.commandhistory` | no (runtime state) | 4 |
 | `sys.comment` | yes | 2 |
 | `sys.document` | yes | 2 |
 | `sys.file.files`, `sys.file.chunks` | no (file content, written once) | 1 |
 | `sys.process` | no (runtime state) | 1 |
-| `sys.session` | no (runtime state) | 1 |
+| `sys.session` | no (runtime state) | 2 |
 | `sys.view` | yes | 2 |
 | `ind.<name>` | yes; history as chosen (§8) | 2 |
 | `<each versioned>.history` | (template `history.json`, no validator) | 3 |
@@ -218,7 +222,7 @@ A company that owns stock: a **3PL client**, or the operator itself.
 | `name` | string | Display name |
 | `legalName` | string | optional; registered name, if it differs |
 | `description` | string | optional |
-| `own` | bool | `true` for the operator's own company; a unique partial index allows **exactly one** |
+| `own` | bool | `true` for the operator's own company; a unique partial index allows **exactly one**. Read-only in the list, and the own company cannot be deleted there |
 | `address` | address | **required**; the placeholder address (§4.1) until the real one is entered |
 | `vatId` | string | optional, e.g. `DE123456789` |
 | `gln` | string | optional GS1 Global Location Number, 13 digits |
@@ -242,17 +246,19 @@ A warehouse run by the operator. Any company can have stock in any warehouse, so
 |-------|------|-------|
 | `username` | string | Unique, **lowercase** `^[a-z0-9][a-z0-9._@-]{0,63}$` |
 | `displayName` | string | optional |
-| `passwordHash` | string | **argon2id hash in PHC format only** (RFC 9106 parameters); a plaintext password cannot be stored. Never copied into the history |
-| `mustChangePassword` | bool | optional; the user must set a new password at the next login. Cleared when the user changes the password |
+| `passwordHash` | string | **argon2id hash in PHC format only** (RFC 9106 parameters); a plaintext password cannot be stored. Never copied into the history. Not a field of the list: see below |
+| `mustChangePassword` | bool | optional; the user must set a new password at the next login. Set with a temporary password, cleared when the user changes the password; read-only in the list |
 | `roles` | string[] | Role codes (`base.role`), no duplicates |
 | `warehouses` | string[] | Warehouse codes the user may work in; `["*"]` = all, `[]` = none |
 | `companies` | string[] | Company codes the user may work for; `["*"]` = all, `[]` = none |
 | `active` | bool | Inactive users cannot log in |
-| `lastSelection` | object | optional; what the user chose at the last login, preselected at the next: `warehouse`, `role` (codes), `device` (code, optional), `at` (date). Written only when the choice differs from the stored one |
+| `lastSelection` | object | optional; what the user chose at the last login, preselected at the next: `warehouse`, `role` (codes), `device` (code, optional), `company` (code, or `*` for any; optional, since v14), `at` (date). Written only when the choice differs from the stored one |
 | `preferences` | object | optional; the user's settings (gear in the main menu): how values are shown and typed. Missing until first saved; until then the browser's conventions apply. Written by the user, only when changed. See below |
 | `favorites` | string[] | optional; ids of the menu points the user starred (e.g. `base.user`), in the order they were starred, at most 50, no duplicates. Shown at the top of the menu, as far as the role may read them. Only menu points of the menu can be starred; any id can be taken away. Written by the user, only when changed |
 | `scratchpad` | object[] | optional; the objects the user put aside (record panel, Share › Add to scratchpad), newest first, at most 100, one entry per object: `list` (menu point id of its list), `id` (record id), `code` and `name` (optional) as they were then, `remark` (optional, up to 500 characters), `at` (date). Adding an object again moves it to the top (keeping its remark unless a new one is given). An entry stays when its object is deleted. Written by the user |
 | `listDefaults` | object[] | optional; the user's own defaults: what a list opens with, at most 200, one per list and kind: `list` (menu point id), `kind` (`view` or `filter`), `view` (the `sys.view` _id; missing: the standard layout, or no filter, even if there is a default for everyone). A list and kind without an entry opens with the default for everyone. An entry whose view was deleted falls back the same way. Written by the user |
+
+**Passwords in the list** (menu point Users): a password is never typed in or shown there. A new user gets a **temporary password**, a random code of 6 digits, which is shown once to who created the user; **⋯ › Set password** (right `write.password`) gives an existing user a new one the same way. Either way only its hash is stored (`store.TemporaryPassword`), `mustChangePassword` is set, and the old password stops working. The code is never logged, and the history records only that the hash changed (`redacted`). `lastSelection`, `preferences`, `favorites`, `scratchpad` and `listDefaults` belong to the user and are not in the list either. `username` is typed in lower case and cannot change after creation; `admin` cannot be deleted (see §5).
 
 **`preferences`** (all fields but `openInSubTab` required once the object exists; the browser formats with them, `web/src/grid/prefs.ts`):
 
@@ -277,6 +283,14 @@ Units only change what the user sees and types: a field keeps its stored unit (e
 
 The database enforces the shape of `warehouses` and `companies`: either exactly `["*"]`, or a list of distinct codes. The application has to check that the codes exist and that the access is honoured.
 
+**Access to companies** (`list` `scope.go`): for a user who may not work for all companies, records of the other companies are not there. Not in a list, its values, totals or history, not as a row (404), not among the records a reference may name, and they cannot be changed, deleted or chosen (reason `filtered`). This applies to `base.company` itself (by its code) and to every list with a **company field** (`list.List.CompanyField`): the company a record belongs to. Records without a company are there for everyone. A collection gets a company field from its only own reference property to `base.company`; with two or more it has none, since it is not clear which one is meant. Such a user can also not give anyone `companies: ["*"]`. The access is read anew for every request, so a change applies at once.
+
+The **company chosen for the session** (or **Any**: all of the user's companies) does not limit anything by itself. When a list with a company field opens, its filter starts with *company = the chosen one*, and so do new records. A change of the company in the main menu changes that condition in the open lists, unless the user has removed it.
+
+**At least one administrator** always remains: a change that would leave no user who is active, has the `ADMIN` role and at least one warehouse is refused at the field (reason `lastAdmin`), and so is the delete (`409 lastAdmin`). Two administrators who take each other's role at the same moment are not caught (the check runs before the write).
+
+**Set password** also ends the user's sessions (`store.EndUserSessions`, releasing their devices): Mum notices within a heartbeat, and the next request of such a browser goes to the login page.
+
 ### `base.role`
 | Field | Type | Notes |
 |-------|------|-------|
@@ -284,6 +298,8 @@ The database enforces the shape of `warehouses` and `companies`: either exactly 
 | `name`, `description` | string | `description` optional |
 | `permissions` | string[] | Access rights, each `*` or `<resource>:<right>` (see *Permissions* below), at most 100 characters |
 | `allowedDeviceTypes` | string[] | Device type codes that users with this role may operate |
+
+The **`ADMIN` role cannot be changed or deleted**, neither in the list (menu point Roles) nor through the rights of a collection (§8): changing it could leave nobody who may change roles. Its comments and documents can still be added.
 
 #### Permissions
 
@@ -302,7 +318,7 @@ The rights are `read` (see the list and the details), `history` (see the change 
 - **Any** right on a menu point includes `read`: nobody can work with what they cannot see. So `base.user:write.password` alone shows the user list and allows setting passwords, nothing more.
 - The menu shows only the menu points the role may read, with the rights it holds.
 
-Detailed rights so far: `base.user` has `write.password` (set passwords of other users) and `write.access` (assign roles, warehouses and companies); `base.role` has `write.permissions` (change access rights).
+Detailed rights so far: `base.user` has `write.password` (set passwords of other users) and `write.access` (assign roles, warehouses and companies); `base.role` has `write.permissions` (change access rights). A list field can name the detailed right that is enough to change it (`list.Field.Right`): with `base.user:write.access` alone, a role may change `roles`, `warehouses` and `companies` of users and nothing else (the other fields come read-only, and it cannot create users); with `write.password` alone it may only run Set password. Creating a record always needs `write`.
 
 What counts is the role chosen for the session (`sys.session`), not every role of the user. A role that is no longer assigned to the user, or no longer exists, grants nothing. The validator checks only the format (`auth.PermissionPattern`, kept equal to the schema by a test); unknown menu points simply match nothing. The upgrade to v3 removed entries in the earlier format (e.g. `inventory.read`).
 
@@ -403,7 +419,7 @@ One document per Dad (`_id: "dad"`) and per Mum (`_id: "mum@<host>"`). It is the
 | `startedAt`, `heartbeatAt` | date | A heartbeat older than `YAWMS_HEARTBEAT_TIMEOUT` means the process is gone |
 
 ### `sys.session`
-One document per **logged-in** browser session ([PROCESS_MODEL.md §4](PROCESS_MODEL.md#4-mum-the-front-door)). Mum creates it at login and deletes it at logout or when the session expires; the session's Child records the password change and the choice of warehouse, role and device. Anonymous sessions (the login page) are not stored.
+One document per **logged-in** browser session ([PROCESS_MODEL.md §4](PROCESS_MODEL.md#4-mum-the-front-door)). Mum creates it at login and deletes it at logout or when the session expires; the session's Child records the password change and the choice of warehouse, role, company and device. A temporary password set by someone else deletes all sessions of the user. Anonymous sessions (the login page) are not stored.
 
 | Field | Type | Notes |
 |-------|------|-------|
@@ -412,6 +428,7 @@ One document per **logged-in** browser session ([PROCESS_MODEL.md §4](PROCESS_M
 | `userId`, `username`, `displayName` | objectId, string, string | The user at login; `displayName` optional |
 | `mustChangePassword` | bool | The user has to set a new password before anything else in this session |
 | `warehouse`, `role`, `device` | `{code, name}` | The current choice; missing until chosen. `device` is missing when the role operates no devices. The name is kept as it was when chosen |
+| `company` | `{code, name}` | optional (v2); the company the user works for, or code `*` with name `""`: any of the user's companies. Missing in sessions chosen before v2: counts as any |
 | `selectedAt` | date | optional; when the choice was last made |
 | `host` | string | Host of the Mum that created the session |
 | `remoteAddr`, `userAgent` | string | Client at login; `userAgent` truncated to 500 characters, optional |
@@ -446,7 +463,7 @@ The own company and the first warehouse may be renamed and recoded; they are not
 
 **Purging** (test tooling only): `store.PurgeDatabase` drops a database only if its `base.config` says `purgeAllowed: true`; callers also refuse when `YAWMS_ENV=production`. A database with collections but no readable `base.config` is refused. `cmd/testreset` uses it, then starts Dad (DEV_SETUP.md).
 
-**Deactivate** `admin` instead of deleting it: a deleted `admin` is recreated with the initial password. The same goes for the seeded device types: set `active: false` on one that is not used; a deleted one comes back at the next start.
+**Deactivate** `admin` instead of deleting it: a deleted `admin` is recreated with the initial password, so the list refuses to delete it. The same goes for the seeded device types: set `active: false` on one that is not used; a deleted one comes back at the next start.
 
 ---
 
@@ -502,7 +519,7 @@ The menu point is a list like the others, with filter, grouping and saved views 
 
 **Individual collections** (`ind.<name>`) always have `code` (unique, set once) and the standard fields, plus their own properties. A new one starts with the property `name` (text, not required), which lists and references show beside the code; it can be changed and removed like the others, but its name and type stay. Collections from before `base.collection` v2 got it as a required property (`upgradeCustom`). Each one is a full list: filter, grouping, saved views, comments, documents, links, scratchpad, command bar. They are **disabled, never deleted**: a disabled one is gone from the menu and its API answers as for an unknown list, but its documents, history, views and rights stay, and enabling it brings everything back.
 
-**Own properties of collections of YaWMS** are possible for `base.device` and `base.devicetype`, the collections with a list so far. They are stored as `ind_<name>`, so a field that YaWMS adds later cannot collide.
+**Own properties of collections of YaWMS** are possible for the collections with a list: `base.company`, `base.warehouse`, `base.user`, `base.role`, `base.devicetype` and `base.device`. They are stored as `ind_<name>`, so a field that YaWMS adds later cannot collide.
 
 | Type | Settings | Stored as |
 |------|----------|-----------|

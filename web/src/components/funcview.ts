@@ -9,7 +9,9 @@
 
 import { findItem, type Menu } from "../core/menu.ts";
 import { query } from "../core/dom.ts";
+import { chosenCompany, presetCompany } from "../core/session.ts";
 import type { ListState } from "../core/viewstate.ts";
+import type { ListMeta } from "../grid/types.ts";
 import { type ListHost, loadListMeta, type OpenRecord, renderList, reportListError } from "./listview.ts";
 import { collectionsItem, loadCollections, renderCollections } from "./collections.ts";
 import { loadMenu } from "./menuload.ts";
@@ -140,10 +142,19 @@ export function renderFunction(panel: HTMLElement, template: HTMLTemplateElement
             : renderList(content, meta, listHost);
         };
         const st = host.state as ListState | undefined;
-        if (st !== undefined && st.request === undefined) return render(st);
-        // Opened anew: the named or default view and filter first.
+        if (st !== undefined && st.request === undefined) {
+          // Another company chosen since: the filter follows it.
+          const next = withCompany(meta, st);
+          if (next !== st) {
+            host.state = next;
+            host.saveState(next);
+          }
+          return render(next);
+        }
+        // Opened anew: the named or default view and filter first, then the company.
         void initialState(meta, st).then((fresh) => {
           if (n !== loads) return;
+          fresh = withCompany(meta, fresh);
           host.state = fresh;
           host.saveState(fresh);
           render(fresh);
@@ -183,4 +194,21 @@ export function renderFunction(panel: HTMLElement, template: HTMLTemplateElement
   noHead();
   load();
   return { refresh: load, focus: () => (list ? list.focus() : focusTarget().focus()) };
+}
+
+/**
+ * st with its filter preset with the company chosen in the session, if the
+ * list has records of companies (meta.companyField) and the company has
+ * changed since st was preset; st itself if nothing changes. The condition
+ * of the company preset before goes, if the user has not removed it.
+ */
+function withCompany(meta: ListMeta, st: ListState): ListState {
+  if (!meta.companyField) return st;
+  const company = chosenCompany();
+  if (st.company === company) return st;
+  const out: ListState = { ...st, company };
+  const filter = presetCompany(st.filter, meta.companyField, st.company ?? "", company);
+  if (filter) out.filter = filter;
+  else delete out.filter;
+  return out;
 }
