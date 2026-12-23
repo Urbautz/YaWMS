@@ -98,6 +98,12 @@ func TestCompanyScope(t *testing.T) {
 	if targets, err := en.Targets(acme, shipments, owner, ""); err != nil || len(targets) != 1 || targets[0].Code != "ACME" {
 		t.Errorf("targets: %+v, %v", targets, err)
 	}
+	// A picker asks for more, up to MaxPickTargets; beyond, the default.
+	for limit, want := range map[int]int{2: 2, MaxPickTargets: 3, MaxPickTargets + 1: 3, 0: 3} {
+		if targets, err := en.TargetsN(ctx, users, "companies", "", limit); err != nil || len(targets) != want {
+			t.Errorf("targets, limit %d: %+v, %v; want %d", limit, targets, err, want)
+		}
+	}
 
 	// BETA's shipment is not there for ACME's user.
 	notFound := func(what string, err error) {

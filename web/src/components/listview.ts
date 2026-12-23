@@ -2,7 +2,7 @@
 // grid and the detail panel (src/grid/), on the session's list API
 // (GET /api/list/{id}/meta etc., server/internal/child/lists.go).
 //
-//   ┌ toolbar: Refresh▾ · search · Filter▾ · View · Edit · New · Delete · Copy · …┐
+//   ┌ toolbar: Refresh▾ · search · Filter▾ · View · Edit · New · Delete · Functions┐
 //   │ filter chips (if any), the filter editor (when open)                │
 //   │ ┌ grid: Columns · grouping · Views ─┐ ┃ ┌ detail panel ───────────┐ │
 //   │ │                                   │ ┃ │ ↑↓ 2/5 KEY  [✎][⤴][⧉][✕] │ │
@@ -21,9 +21,14 @@
 // Edit, New as copy (its values, but a new code), Delete the selected rows,
 // Get link, Add to scratchpad. The row is selected first, unless it is part of the selection.
 //
-// A host can show the rows in a panel of its own instead of the record form
-// (ListHost.panel), and add functions of its own to the toolbar, under
-// "…" (ListHost.functions): "Collections" does both (collections.ts).
+// New with one row selected starts with its values, but not its unique
+// fields (meta.unique, e.g. the code), like New as copy.
+//
+// Functions (the toolbar's last button, in every list) offers the list's
+// actions for one selected row (e.g. Set password; run in the detail panel),
+// copying the selected rows, and the host's own functions. A host can also
+// show the rows in a panel of its own instead of the record form
+// (ListHost.panel): "Collections" does both (collections.ts).
 //
 // Saves and deletes are announced (announceChange), so other tabs of the
 // same list (and its sub-tabs) show them.
@@ -86,7 +91,7 @@ const strings = {
   newRecord: "New",
   newHint: "Create a new record",
   copy: "Copy",
-  copyHint: "Copy the selected rows (Ctrl+C), to paste into a spreadsheet",
+  copyHint: "Create a new record with the values of the selected row",
   refresh: "Refresh",
   refreshHint: "Load the list again",
   refreshedAt: (t: string) => `Load the list again (last loaded ${t})`,
@@ -128,7 +133,6 @@ const strings = {
   notFound: "The record is no longer there.",
   rowMenu: "Row",
   copyCell: "Copy cell",
-  copyRows: (n: number) => (n === 1 ? "Copy row" : `Copy ${formatCount(n)} selected rows`),
   newAsCopy: "New as copy",
   deleteRows: (n: number) => (n === 1 ? "Delete" : `Delete ${formatCount(n)} selected rows`),
   getLink: "Get link",
@@ -209,8 +213,15 @@ export function remoteSource(id: string): DataSource {
       await call("POST", `${base}/delete`, { id, version });
     },
     history: async (rowId) => need(await call<HistoryResult>("GET", `${base}/history/${encodeURIComponent(rowId)}`)),
-    targets: async (field, search, signal) =>
-      need(await call<{ targets: Target[] }>("GET", `${base}/targets/${encodeURIComponent(field)}?q=${encodeURIComponent(search)}`, undefined, signal)).targets,
+    targets: async (field, search, signal, limit) =>
+      need(
+        await call<{ targets: Target[] }>(
+          "GET",
+          `${base}/targets/${encodeURIComponent(field)}?q=${encodeURIComponent(search)}${limit ? `&limit=${limit}` : ""}`,
+          undefined,
+          signal,
+        ),
+      ).targets,
   };
 }
 
@@ -265,7 +276,7 @@ export interface ListHost {
     /** Whether a new record is still being entered, to go on with. */
     creating(): boolean;
   };
-  /** The host's own functions, under "…" in the toolbar, for the selected rows. */
+  /** The host's own functions, under Functions in the toolbar, for the selected rows. */
   functions?(selected: readonly Row[]): (MenuEntry | typeof separator)[];
 }
 
@@ -372,7 +383,8 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
   let add: HTMLButtonElement | undefined;
   if (canCreate) {
     add = iconButton("add", strings.newHint, "g-button lv-new", strings.newRecord);
-    add.addEventListener("click", () => newRecord());
+    // One row selected: a new record with its values.
+    add.addEventListener("click", () => newRecord(grid.selectedRows.length === 1 ? grid.selectedRows[0] : undefined));
     toolbar.append(add);
   }
   let del: HTMLButtonElement | undefined;
@@ -381,14 +393,34 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
     del.disabled = true;
     toolbar.append(del);
   }
-  const copy = iconButton("content_copy", strings.copyHint, "g-button", strings.copy);
-  copy.disabled = true;
-  toolbar.append(copy);
-  if (host.functions) {
-    const more = iconButton("more_horiz", strings.functions, "g-button lv-more");
-    more.setAttribute("aria-haspopup", "menu");
-    more.addEventListener("click", () => openMenu(more, host.functions!(grid.selectedRows), strings.functions));
-    toolbar.append(more);
+  const more = iconButton("handyman", strings.functions, "g-button lv-more", strings.functions);
+  more.setAttribute("aria-haspopup", "menu");
+  more.addEventListener("click", () => openMenu(more, functions(grid.selectedRows), strings.functions));
+  toolbar.append(more);
+  /** What Functions offers for the selected rows. */
+  function functions(rows: readonly Row[]): (MenuEntry | typeof separator)[] {
+    const out: (MenuEntry | typeof separator)[] = [];
+    // Actions run in the detail panel, which shows their result (and a secret).
+    if (!host.panel && !subTabs) {
+      const one = rows.length === 1 && !state.asOf ? rows[0] : undefined;
+      for (const a of meta.actions ?? []) {
+        out.push({
+          label: a.title,
+          icon: a.icon,
+          disabled: !one,
+          run: () => {
+            if (!one || !record.confirmDiscard()) return;
+            showRow(one, false);
+            (record as YawmsRecord).action(a.name);
+          },
+        });
+      }
+      if (out.length > 0) out.push(separator);
+    }
+    const own = host.functions?.(rows) ?? [];
+    if (own.length > 0) out.push(...own);
+    else if (out.length > 0) out.pop(); // no separator at the end
+    return out;
   }
 
   // Saved views and filters (viewmenu.ts).
@@ -529,14 +561,20 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
   /** Selection and history time decide what the toolbar offers. */
   let selected = 0;
   const updateToolbar = () => {
-    copy.disabled = selected === 0;
     view.disabled = selected === 0;
     if (edit) edit.disabled = selected === 0 || state.asOf !== undefined;
     if (del) del.disabled = selected === 0 || state.asOf !== undefined;
-    if (add) add.disabled = state.asOf !== undefined;
+    // One row selected: New becomes Copy, a new record with its values.
+    const copying = selected === 1;
+    if (add) {
+      add.disabled = state.asOf !== undefined;
+      add.querySelector(".icon")!.textContent = copying ? "file_copy" : "add";
+      add.querySelector(".btn-text")!.textContent = copying ? strings.copy : strings.newRecord;
+    }
+    more.disabled = functions(grid.selectedRows).length === 0;
     const why = state.asOf ? strings.asOfReadOnly : "";
     const hints = new Map([
-      [add, strings.newHint],
+      [add, copying ? strings.copyHint : strings.newHint],
       [edit, editHint],
       [del, strings.deleteHint],
     ]);
@@ -593,8 +631,9 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
     if (state.asOf || !record.confirmDiscard()) return;
     openPanel();
     const company = meta.companyField && chosenCompany();
-    const preset = { ...(company ? { [meta.companyField!]: company } : {}), ...(scope ? { [scope.field]: scope.value } : {}) };
-    if (from) record.createCopy?.(from, preset, [meta.key]);
+    // A copy keeps the company of the record it copies.
+    const preset = { ...(company && !from ? { [meta.companyField!]: company } : {}), ...(scope ? { [scope.field]: scope.value } : {}) };
+    if (from && record.createCopy) record.createCopy(from, preset, [meta.key, ...(meta.unique ?? [])]);
     else record.create(preset);
   }
 
@@ -786,9 +825,6 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
   }
   del?.addEventListener("click", () => void deleteSelected());
 
-  const copyRows = () => grid.copySelection().catch(() => messageBar.error(strings.copyFailed));
-  copy.addEventListener("click", () => void copyRows());
-
   /** Copies the link that opens row in its current version; shows it, to copy by hand where the browser refuses. */
   const copyLink = async (row: Row) => {
     const url = recordLink(meta.id, row.id);
@@ -812,7 +848,6 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
           if (field) grid.copyCell(row, field).catch(() => messageBar.error(strings.copyFailed));
         },
       },
-      { label: strings.copyRows(n), icon: "table_rows", run: () => void copyRows() },
       separator,
       { label: strings.view, icon: "visibility", run: () => openRow(row, false) },
     ];

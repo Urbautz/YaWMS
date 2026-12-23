@@ -24,7 +24,16 @@ export const strings = {
   no: "No",
   empty: "(empty)",
   all: "All",
+  entries: (n: string) => `${n} entries`,
 } as const;
+
+/** The most codes shown one by one; a longer list is shown as "n entries" (codesSummary). */
+export const maxCodesShown = 9;
+
+/** "12 entries" for a list of more than maxCodesShown codes, else "". */
+export function codesSummary(codes: readonly unknown[]): string {
+  return codes.length > maxCodesShown ? strings.entries(formatCount(codes.length)) : "";
+}
 
 /** One value of a codes field as text: "*" is All. */
 export function codeText(code: string): string {

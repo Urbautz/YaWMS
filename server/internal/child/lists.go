@@ -6,6 +6,7 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/Urbautz/YaWMS/server/internal/auth"
@@ -30,8 +31,9 @@ import (
 //	POST /api/list/{id}/values              list.ValuesQuery → {"values": [{"value", "count"}]}
 //	GET  /api/list/{id}/row/{rowId}[?asOf=] → {"row"} (asOf: RFC 3339, the row as it was then)
 //	GET  /api/list/{id}/history/{rowId}     → list.HistoryResult {"entries": [...], "more"}, newest first
-//	GET  /api/list/{id}/targets/{field}?q=  → {"targets": [{"code", "name"}]}: the records the reference field may
-//	                                          name; needs only read on this list, whose field names them anyway
+//	GET  /api/list/{id}/targets/{field}?q=[&limit=] → {"targets": [{"code", "name"}]}: the records the reference
+//	                                          field may name, by code, 50 or limit (at most 500, a picker);
+//	                                          needs only read on this list, whose field names them anyway
 //	POST /api/list/{id}/save                list.SaveRequest {"id", "version", "values"} → {"row", "secret"?} as saved
 //	                                          (secret: shown once, e.g. a new user's temporary password)
 //	POST /api/list/{id}/delete              list.DeleteRequest {"id", "version"} → 204
@@ -221,7 +223,8 @@ func (h *handler) serveList(w http.ResponseWriter, r *http.Request, rest string)
 		writeJSON(w, http.StatusOK, res)
 
 	case "targets":
-		targets, err := db.ListTargets(ctx, l, arg, strings.TrimSpace(r.URL.Query().Get("q")))
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limit")) // absent or wrong: the default
+		targets, err := db.ListTargets(ctx, l, arg, strings.TrimSpace(r.URL.Query().Get("q")), limit)
 		if h.listError(w, st, l, err) {
 			return
 		}

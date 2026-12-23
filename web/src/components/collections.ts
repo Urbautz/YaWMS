@@ -80,7 +80,6 @@ const strings = {
   rowMenu: "Property",
   collections: "Collections",
   copyCell: "Copy cell",
-  copyRows: (n: number) => (n === 1 ? "Copy row" : `Copy ${formatCount(n)} selected rows`),
   copyFailed: "Copying is not allowed by the browser here.",
   newProperty: "New property",
   type: "Type",
@@ -103,6 +102,8 @@ const strings = {
   notAnExport: (file: string) => `${file} is not an export of a collection.`,
   replaceConfirm: (t: string) => `Replace the definition of ${t} with the one in the file?`,
   notImported: (t: string, why: string) => `${t} not imported: ${why}`,
+  saved: (t: string) => `${t} saved.`,
+  notSaved: (t: string, why: string) => `${t} not saved: ${why}`,
   changedMeanwhile: "someone else changed it meanwhile. Try again.",
   rightsSaved: (t: string) => `Access rights of ${t} saved.`,
   rights: "Access rights",
@@ -801,7 +802,6 @@ function collectionPanel(
       const failed = () => messageBar.error(strings.copyFailed);
       const entries: (MenuEntry | typeof separator)[] = [
         { label: strings.copyCell, icon: "content_copy", disabled: field === undefined, run: () => void (field && grid.copyCell(row, field).catch(failed)) },
-        { label: strings.copyRows(grid.selectedRows.length), icon: "table_rows", run: () => void grid.copySelection().catch(failed) },
         separator,
         { label: openLabel, icon: openIcon, disabled: !c.open, run: openSelected },
       ];
@@ -908,6 +908,7 @@ function collectionPanel(
         issues = res.body?.issues ?? [];
         showIssues();
         refreshProperties();
+        messageBar.error(strings.notSaved(draft.title || draft.collection || titleOf(coll ?? ""), issues.map((i) => issueText(i)).join(" ")));
         issueBox.scrollIntoView({ block: "nearest" });
       } else if (code === "versionConflict") messageBar.error(strings.conflictDraft);
       else if (code === "forbidden") messageBar.error(strings.forbidden);
@@ -928,7 +929,10 @@ function collectionPanel(
       new AbortController().signal,
     );
     const row = res.rows?.[0];
-    if (!row) return;
+    if (!row) {
+      messageBar.ok(message ?? strings.saved(titleOf(name)));
+      return;
+    }
     shown = row;
     root.dispatchEvent(new CustomEvent("saved", { detail: { row, created, ...(message ? { message, open: true } : {}) } }));
   }

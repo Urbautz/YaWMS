@@ -44,7 +44,7 @@
 import { aggOf, aggRequest, aggText, clampFrozen, maxFrozen } from "./aggregate.ts";
 import { copyText } from "./clipboard.ts";
 import { type ColumnLayout, openColumnDialog } from "./columns.ts";
-import { fieldTitle, formatCount, formatKey, formatValue, isNumeric, linkHref, numberInput } from "./format.ts";
+import { codesSummary, fieldTitle, formatCount, formatKey, formatValue, isNumeric, linkHref, numberInput } from "./format.ts";
 import { GridModel, type GroupNode, type Line, visibleRange } from "./model.ts";
 import { closeMenu, icon, iconButton, type MenuEntry, openMenu, separator } from "./popup.ts";
 import type { AggFn, Aggregates, DataSource, FieldDef, FilterGroup, Row, SortKey, ViewState } from "./types.ts";
@@ -856,7 +856,7 @@ export class YawmsGrid extends HTMLElement {
           a.textContent = text;
           a.tabIndex = -1;
           c.append(a);
-        } else c.textContent = text;
+        } else c.textContent = (f.type === "codes" && Array.isArray(v) && codesSummary(v)) || text; // many codes: "12 entries"
         if (f.type === "string" || f.type === "text" || f.type === "codes") c.title = text;
       }
       cells.push(c);

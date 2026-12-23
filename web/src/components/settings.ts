@@ -253,6 +253,7 @@ export function initSettings(): void {
       }
     }
     error.hidden = false;
+    messageBar.error(error.textContent);
   };
 
   button.addEventListener("click", () => void open());

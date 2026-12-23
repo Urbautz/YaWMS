@@ -324,13 +324,27 @@ type Target struct {
 	Name string `json:"name"`
 }
 
-// maxTargets bounds the documents a targets request returns.
-const maxTargets = 50
+// Bounds of the documents a targets request returns: by default (the
+// suggestions while typing), and at most (a picker that lists them).
+const (
+	maxTargets     = 50
+	MaxPickTargets = 500
+)
 
 // Targets returns the documents that the reference field name of l may get
-// and whose code or name contains search, by code. Documents that are
-// inactive are not offered. Errors: *FilterError if it is no such field.
+// and whose code or name contains search, by code, at most maxTargets.
+// Documents that are inactive are not offered. Errors: *FilterError if it is
+// no such field.
 func (en *Engine) Targets(ctx context.Context, l *List, name, search string) ([]Target, error) {
+	return en.TargetsN(ctx, l, name, search, maxTargets)
+}
+
+// TargetsN is Targets with at most limit documents (1 to MaxPickTargets;
+// else maxTargets).
+func (en *Engine) TargetsN(ctx context.Context, l *List, name, search string, limit int) ([]Target, error) {
+	if limit <= 0 || limit > MaxPickTargets {
+		limit = maxTargets
+	}
 	out := []Target{}
 	f, ok := l.Field(name)
 	if !ok || f.RefersTo == "" || f.ReadOnly {
@@ -352,7 +366,7 @@ func (en *Engine) Targets(ctx context.Context, l *List, name, search string) ([]
 		active = bson.D{{Key: "active", Value: bson.D{{Key: "$ne", Value: false}}}}
 	}
 	cur, err := en.s.DB().Collection(target.Collection).Find(ctx, and(f.targetFilter, target.scopeFilter(ctx), match, active),
-		options.Find().SetSort(bson.D{{Key: target.Key, Value: 1}}).SetLimit(maxTargets).
+		options.Find().SetSort(bson.D{{Key: target.Key, Value: 1}}).SetLimit(int64(limit)).
 			SetProjection(bson.D{{Key: target.Key, Value: 1}, {Key: target.Label, Value: 1}}))
 	if err != nil {
 		return nil, fmt.Errorf("list %s targets of %s: %w", l.ID, name, err)

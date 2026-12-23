@@ -51,7 +51,7 @@ func (f *fakeBackend) SetCollectionRights(_ context.Context, coll string, change
 	return f.fail
 }
 
-func (f *fakeBackend) ListTargets(_ context.Context, l *list.List, field, search string) ([]list.Target, error) {
+func (f *fakeBackend) ListTargets(_ context.Context, l *list.List, field, search string, _ int) ([]list.Target, error) {
 	if fd, ok := l.Field(field); !ok || fd.RefersTo == "" {
 		return nil, &list.FilterError{Path: []int{}, Field: field, Reason: list.ReasonUnknownField}
 	}

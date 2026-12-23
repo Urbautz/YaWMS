@@ -57,7 +57,8 @@
 // host's message bar, e.g. "Link copied:" with the link).
 
 import { copyText } from "./clipboard.ts";
-import { choiceOf, codeText, fieldTitle, formatTime, formatValue, fromLocalInput, isNumeric, linkHref, numberInput, parseNumberInput, toLocalInput } from "./format.ts";
+import { maxPickTargets, optionItems, pickCodes } from "./codepicker.ts";
+import { choiceOf, codesSummary, codeText, fieldTitle, formatTime, formatValue, fromLocalInput, isNumeric, linkHref, numberInput, parseNumberInput, toLocalInput } from "./format.ts";
 import { attachChoices, attachLookup, attachMultiple, type Suggestion } from "./lookup.ts";
 import { icon, iconButton, type MenuEntry, openMenu } from "./popup.ts";
 import { compareDecimal } from "./prefs.ts";
@@ -127,11 +128,12 @@ export const strings = {
   locked: "This record cannot be changed.",
   lockedDelete: "This record cannot be deleted.",
   lastAdminDelete: "The last administrator cannot be deleted.",
-  more: "More",
+  functions: "Functions",
   actionDone: (title: string, name: string) => `${title}: ${name}.`,
   actionFailed: "That did not work. Try again.",
   initialSecret: "Initial password",
   remove: (code: string) => `Remove ${code}`,
+  pick: (field: string) => `Choose ${field} from a list`,
   failed: "The record could not be saved. Try again.",
   loadFailed: "The record could not be loaded.",
   network: "Cannot reach the server. Check your connection and try again.",
@@ -414,6 +416,12 @@ export class YawmsRecord extends HTMLElement {
     this.create({ ...values, ...preset });
   }
 
+  /** Runs the action name (RecordAction) on the shown record, as its Functions menu does. */
+  action(name: string): void {
+    const a = this.cfg.actions?.find((x) => x.name === name);
+    if (a && this.row && !this.asOf) void this.runAction(a, this.row);
+  }
+
   /** Starts editing the shown record. */
   edit(): void {
     if (!this.row || !this.writable) return;
@@ -626,7 +634,7 @@ export class YawmsRecord extends HTMLElement {
       }
       const actions = this.cfg.actions ?? [];
       if (actions.length > 0 && this.row && !this.asOf && !this.lockedBy(false) && this.cfg.source.action) {
-        const more = iconButton("more_horiz", strings.more, "g-icon-button rec-boxed rec-more");
+        const more = iconButton("handyman", strings.functions, "g-icon-button rec-boxed rec-more");
         more.setAttribute("aria-haspopup", "menu");
         more.disabled = this.busy;
         const row = this.row;
@@ -634,7 +642,7 @@ export class YawmsRecord extends HTMLElement {
           openMenu(
             more,
             actions.map((a) => ({ label: a.title, icon: a.icon, run: () => void this.runAction(a, row) })),
-            strings.more,
+            strings.functions,
           ),
         );
         tools.append(more);
@@ -815,6 +823,12 @@ export class YawmsRecord extends HTMLElement {
         if (codes.length === 0) {
           out.textContent = "—";
           out.classList.add("rec-none");
+        } else if (codesSummary(codes)) {
+          // Many: "12 entries", which shows them all when clicked.
+          const more = summaryChip(codes);
+          more.setAttribute("aria-expanded", "false");
+          more.addEventListener("click", () => out.replaceChildren(...codes.map((c) => codeChip(f, c))));
+          out.append(more);
         } else out.append(...codes.map((c) => codeChip(f, c)));
         out.classList.add("rec-chips");
       } else {
@@ -961,6 +975,14 @@ export class YawmsRecord extends HTMLElement {
       else if (!codes().includes(c)) set([...codes().filter((x) => x !== allCodes), c]);
     };
     const renderChips = () => {
+      // Many: "12 entries", which opens the picker.
+      if (codesSummary(codes())) {
+        const more = summaryChip(codes());
+        more.setAttribute("aria-haspopup", "dialog");
+        more.addEventListener("click", () => pick.click());
+        chips.replaceChildren(more);
+        return;
+      }
       chips.replaceChildren(
         ...codes().map((c) => {
           const chip = codeChip(f, c);
@@ -1019,8 +1041,28 @@ export class YawmsRecord extends HTMLElement {
       },
       add,
     );
+    // The picker: everything that may be chosen, with checkboxes.
+    const pick = iconButton("checklist", strings.pick(f.title), "g-icon-button rec-codes-pick");
+    pick.addEventListener("click", () => {
+      void pickCodes({
+        title: f.title,
+        selected: codes(),
+        ...(f.all ? { all: true, allTitle: codeText(allCodes) } : {}),
+        load: async (search, signal) => {
+          if (f.refersTo) {
+            const found = targets ? await targets(f.name, search, signal, maxPickTargets) : [];
+            return { items: found.map((t) => ({ value: t.code, hint: t.name })), more: found.length >= maxPickTargets };
+          }
+          return { items: optionItems(f, search), more: false };
+        },
+      }).then((next) => {
+        if (next) set(next);
+        input.focus();
+      });
+    });
     renderChips();
     box.prepend(chips);
+    box.append(pick);
   }
 
   /**
@@ -1644,6 +1686,16 @@ function appendChange(dl: HTMLElement, title: string, before: string | undefined
   ins.textContent = now || "—";
   dd.append(ins);
   dl.append(dt, dd);
+}
+
+/** "12 entries" for many codes, as a button chip; all of them as its tooltip. */
+function summaryChip(codes: readonly string[]): HTMLButtonElement {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "rec-chip rec-chip-more";
+  b.textContent = codesSummary(codes);
+  b.title = codes.map(codeText).join(", ");
+  return b;
 }
 
 /** One code of a codes field as a chip; its title (of the values offered), if any, as tooltip. */

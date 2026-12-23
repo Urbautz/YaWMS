@@ -1804,6 +1804,25 @@ yawms-record {
   white-space: normal;
 }
 
+/* "12 entries": many codes, a button that shows them all (or opens the picker) */
+.rec-chip-more {
+  margin: 0;
+  vertical-align: middle;
+  color: var(--c-text);
+  font: inherit;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+
+  &:hover {
+    border-color: var(--c-accent);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--c-accent);
+    outline-offset: 1px;
+  }
+}
+
 .rec-chip {
   display: inline-flex;
   align-items: center;
@@ -1928,4 +1947,125 @@ yawms-record {
   display: flex;
   justify-content: flex-end;
   gap: var(--sp-4);
+}
+
+/* The picker of a list of codes (codepicker.ts): opened from the field */
+.rec-codes-pick {
+  margin-left: auto;
+}
+
+.rec-pick-dialog {
+  width: min(560px, calc(100vw - 2 * var(--sp-6)));
+  max-height: calc(100vh - 2 * var(--sp-6));
+  padding: 0;
+  background: var(--c-surface);
+  border: 1px solid var(--c-border-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
+  color: var(--c-text);
+
+  &::backdrop {
+    background: rgb(0 0 0 / 0.55);
+  }
+
+  & form {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-3);
+    max-height: calc(100vh - 2 * var(--sp-6));
+    padding: var(--sp-6);
+  }
+
+  & h2 {
+    margin: 0;
+    font-size: var(--fs-lg);
+    font-weight: 650;
+  }
+}
+
+.rec-pick-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+
+.rec-pick-search {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.rec-pick-count {
+  color: var(--c-text-muted);
+  white-space: nowrap;
+}
+
+.rec-pick-all,
+.rec-pick-list label {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--radius);
+  text-align: left;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--c-surface-2);
+  }
+
+  /* Not the size of the text inputs (base.css) */
+  & input[type="checkbox"] {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    accent-color: var(--c-accent);
+  }
+}
+
+.rec-pick-all {
+  font-weight: 600;
+}
+
+.rec-pick-tools {
+  display: flex;
+  gap: var(--sp-2);
+}
+
+.rec-pick-list {
+  flex: 1 1 auto;
+  min-height: 120px;
+  max-height: 50vh;
+  margin: 0;
+  padding: var(--sp-1);
+  overflow-y: auto;
+  list-style: none;
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius);
+}
+
+.rec-pick-group {
+  padding: var(--sp-3) var(--sp-2) var(--sp-1);
+  color: var(--c-text-muted);
+  font-size: var(--fs-sm);
+  font-weight: 650;
+
+  &:first-child {
+    padding-top: var(--sp-1);
+  }
+}
+
+.rec-pick-code {
+  font-family: var(--font-mono);
+  white-space: nowrap;
+}
+
+.rec-pick-name {
+  min-width: 0;
+  color: var(--c-text-muted);
+}
+
+.rec-pick-note {
+  margin: 0;
+  color: var(--c-text-muted);
 }

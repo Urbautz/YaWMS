@@ -129,6 +129,8 @@ export interface ListMeta {
    * company chosen in the session presets the filter, and a new record.
    */
   companyField?: string;
+  /** Fields no two records may share: a new record made from another one starts without them. */
+  unique?: string[];
   canDelete: boolean;
   /** May see the history of records and the list as of a past time. */
   canHistory: boolean;
@@ -286,7 +288,8 @@ export interface DataSource {
   delete(id: string, version: number): Promise<void>;
   history(id: string): Promise<HistoryResult>;
   /** The records the reference field may name that match the typed text. */
-  targets?(field: string, search: string, signal: AbortSignal): Promise<Target[]>;
+  /** At most 50 records, or limit (at most maxPickTargets, for a picker). */
+  targets?(field: string, search: string, signal: AbortSignal, limit?: number): Promise<Target[]>;
 }
 
 /** One change of a record. */

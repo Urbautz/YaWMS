@@ -327,6 +327,9 @@ type Meta struct {
 	// CompanyField is List.CompanyField: the browser presets the filter
 	// with the chosen company.
 	CompanyField string `json:"companyField,omitempty"`
+	// Unique are the fields no two records may share (List.Unique): a new
+	// record made from another one starts without them.
+	Unique []string `json:"unique"`
 }
 
 // Limits are the request limits, so the client can respect them.
@@ -347,7 +350,7 @@ var limits = Limits{
 // Meta returns the list's description for the client.
 func (l *List) Meta() Meta {
 	m := Meta{ID: l.ID, Title: l.Title, Key: l.Key, Label: l.Label, DefaultSort: l.DefaultSort, Search: l.Search, History: l.History, Limits: limits,
-		CompanyField: l.CompanyField}
+		CompanyField: l.CompanyField, Unique: append([]string{}, l.Unique...)}
 	for _, f := range l.Fields {
 		m.Fields = append(m.Fields, MetaField{Field: f, Ops: f.Ops(), Groupable: f.Groupable()})
 	}

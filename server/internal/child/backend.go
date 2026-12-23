@@ -72,7 +72,8 @@ type backend interface {
 	ListDelete(ctx context.Context, l *list.List, req list.DeleteRequest, actor string) error
 	ListHistory(ctx context.Context, l *list.List, id string) (list.HistoryResult, error)
 	// ListTargets returns the records a reference field may name.
-	ListTargets(ctx context.Context, l *list.List, field, search string) ([]list.Target, error)
+	// ListTargets returns at most limit records (list.Engine.TargetsN).
+	ListTargets(ctx context.Context, l *list.List, field, search string, limit int) ([]list.Target, error)
 
 	// Individual collections and properties (collections.go, store custom.go).
 	// SaveDefinition returns a *store.DefinitionError, store.ErrNotApplied …
@@ -283,12 +284,12 @@ func (b *dbBackend) SetCollectionRights(ctx context.Context, coll string, change
 	return b.s.SetCollectionRights(ctx, coll, changes, actor)
 }
 
-func (b *dbBackend) ListTargets(ctx context.Context, l *list.List, field, search string) ([]list.Target, error) {
+func (b *dbBackend) ListTargets(ctx context.Context, l *list.List, field, search string, limit int) ([]list.Target, error) {
 	en, err := b.engine(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return en.Targets(ctx, l, field, search)
+	return en.TargetsN(ctx, l, field, search, limit)
 }
 
 func (b *dbBackend) ListQuery(ctx context.Context, l *list.List, q list.Query) (list.Result, error) {

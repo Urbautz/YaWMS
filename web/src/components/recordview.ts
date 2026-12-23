@@ -246,8 +246,8 @@ export function renderRecordTab(panel: HTMLElement, template: HTMLTemplateElemen
     });
     forwardMessages(rec);
     rec.addEventListener("saved", (ev) => {
-      const { row: r, deactivated } = (ev as CustomEvent<{ row: Row; deactivated?: boolean }>).detail;
-      messageBar.ok(deactivated ? strings.deactivated(name(r)) : strings.saved(name(r)));
+      const { row: r, deactivated, message } = (ev as CustomEvent<{ row: Row; deactivated?: boolean; message?: string }>).detail;
+      messageBar.ok(message ?? (deactivated ? strings.deactivated(name(r)) : strings.saved(name(r))));
       showRow(r);
       remember();
       announceChange(meta.id, panel, { rows: [r] });
