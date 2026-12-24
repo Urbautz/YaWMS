@@ -140,6 +140,9 @@ func (en *Engine) Save(ctx context.Context, l *List, req SaveRequest, actor stri
 		return nil, "", err
 	}
 	if create {
+		if err := en.verify(ctx, l, bson.ObjectID{}, Row{}, ch); err != nil {
+			return nil, "", err
+		}
 		set, secret := ch.Set, ""
 		if l.onCreate != nil {
 			more, s, err := l.onCreate()
@@ -181,11 +184,30 @@ func (en *Engine) Save(ctx context.Context, l *List, req SaveRequest, actor stri
 			return nil, "", err
 		}
 	}
+	if err := en.verify(ctx, l, oid, row, ch); err != nil {
+		return nil, "", err
+	}
 	if _, err := en.s.UpdateVersionedUnset(ctx, l.Collection, oid, req.Version, ch.Set, ch.Unset, actor); err != nil {
 		return nil, "", en.writeError(l, ch.Set, err)
 	}
 	row, err = en.Row(ctx, l, req.ID)
 	return row, "", err
+}
+
+// verify runs the list's verify on row, the record as it is (empty for a new
+// one), with the changes ch: a *ValidationError if it refuses them.
+func (en *Engine) verify(ctx context.Context, l *List, id bson.ObjectID, row Row, ch Changes) error {
+	if l.verify == nil {
+		return nil
+	}
+	errs, err := l.verify(ctx, en.s.DB(), id, row.with(ch))
+	if err != nil {
+		return fmt.Errorf("list %s: verify: %w", l.ID, err)
+	}
+	if len(errs) > 0 {
+		return &ValidationError{Fields: errs}
+	}
+	return nil
 }
 
 // checkLocks returns ErrLocked if the document id is locked against a

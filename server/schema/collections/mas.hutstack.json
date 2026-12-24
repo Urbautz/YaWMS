@@ -1,0 +1,36 @@
+{
+  "name": "mas.hutstack",
+  "version": 1,
+  "changelog": [
+    "v1: initial"
+  ],
+  "history": true,
+  "jsonSchema": {
+    "bsonType": "object",
+    "description": "Handling unit type stacking: how many units of one type (upper) go on or into a unit of another type (lower), and which other types may share a layer",
+    "required": ["_id", "upper", "lower", "perLayer", "maxLayers", "sameLayer", "active", "createdAt", "updatedAt", "version"],
+    "additionalProperties": false,
+    "properties": {
+      "_id": { "bsonType": "objectId", "description": "Primary key" },
+      "upper": { "bsonType": "string", "description": "Code of the type placed on or into the lower one (mas.hut)", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
+      "lower": { "bsonType": "string", "description": "Code of the carrying type (mas.hut)", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
+      "perLayer": { "bsonType": ["int", "long"], "description": "Units of the upper type per layer", "minimum": 1 },
+      "maxLayers": { "bsonType": ["int", "long"], "description": "Maximum number of layers", "minimum": 1 },
+      "sameLayer": {
+        "bsonType": "array",
+        "description": "Codes of other upper types (mas.hut) that may share a layer of the lower type with the upper one; symmetric",
+        "uniqueItems": true,
+        "items": { "bsonType": "string", "description": "Handling unit type code", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" }
+      },
+      "active": { "bsonType": "bool", "description": "Inactive entries are not used" },
+      "createdAt": { "bsonType": "date", "description": "When the document was created" },
+      "updatedAt": { "bsonType": "date", "description": "When the document was last changed" },
+      "version": { "bsonType": ["int", "long"], "description": "Document version: 1 on creation, +1 on every change", "minimum": 1, "maximum": 9223372036854775807 }
+    }
+  },
+  "indexes": [
+    { "name": "upper_lower_unique", "keys": { "upper": 1, "lower": 1 }, "unique": true },
+    { "name": "lower", "keys": { "lower": 1 } },
+    { "name": "sameLayer", "keys": { "sameLayer": 1 } }
+  ]
+}

@@ -278,6 +278,8 @@ export interface ListHost {
   };
   /** The host's own functions, under Functions in the toolbar, for the selected rows. */
   functions?(selected: readonly Row[]): (MenuEntry | typeof separator)[];
+  /** Start with a new record, or a copy of the row (once: not when a saved view rebuilds the list). */
+  startNew?: true | Row;
 }
 
 /** Shows the detail panel's messages (e.g. "Link copied:" with the link) in the message bar. */
@@ -316,7 +318,8 @@ export function renderList(content: HTMLElement, meta: ListMeta, host: ListHost,
   const build = (h: ListHost): void => {
     current = buildList(content, meta, h, scope, (st) => {
       h.saveState(st);
-      build({ ...h, state: st });
+      const { startNew: _, ...rest } = h;
+      build({ ...rest, state: st });
       current?.focus();
     });
   };
@@ -796,32 +799,11 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
 
   // Delete the selected rows, one after the other; report what failed.
   async function deleteSelected(): Promise<void> {
-    const rows = grid.selectedRows;
-    if (!meta.canDelete || rows.length === 0 || state.asOf) return;
-    if (!window.confirm(strings.deleteConfirm(rows.length, listTitle, meta.history))) return;
-    if (del) del.disabled = true;
-    let done = 0;
-    const failed: string[] = [];
-    const deleted: string[] = [];
-    for (const row of rows) {
-      try {
-        await source.delete(row.id, row.version ?? 0);
-        done++;
-        deleted.push(row.id);
-        if (record.recordId === row.id) closePanel();
-      } catch (err) {
-        if (err instanceof DataError && sessionCodes.has(err.code)) {
-          reportListError(err);
-          return;
-        }
-        failed.push(strings.notDeleted(label(row), deleteProblem(err)));
-      }
-    }
-    grid.clearSelection();
-    grid.reload(true);
-    if (deleted.length > 0) announceChange(meta.id, root, { deleted });
-    if (failed.length === 0) messageBar.ok(rows.length === 1 ? strings.deleted(label(rows[0]!)) : strings.deletedN(done));
-    else messageBar.error([...(done > 0 ? [strings.deletedN(done)] : []), ...failed].join(" "));
+    if (state.asOf) return;
+    const deleted = await deleteRows(meta, source, grid, listTitle, root, () => {
+      if (del) del.disabled = true;
+    });
+    if (deleted.includes(record.recordId)) closePanel();
   }
   del?.addEventListener("click", () => void deleteSelected());
 
@@ -948,6 +930,7 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
   setAuto(state.autoRefresh, false);
   updateToolbar();
   if (host.panel?.creating()) newRecord();
+  else if (host.startNew && canCreate) newRecord(host.startNew === true ? undefined : host.startNew);
   else reopenRecord();
 
   return { focus: () => grid.focusGrid() };
@@ -959,6 +942,42 @@ export function queryOf(filter: FilterGroup, search: string, asOf: string | unde
 }
 
 /** Why a delete failed, for the message bar. */
+/**
+ * Deletes the rows selected in grid, of list meta (titled listTitle in the
+ * messages), after a confirmation; then the grid loads again and the other
+ * views of the list hear of it (origin: the view). started runs once the
+ * user confirmed. Returns the ids deleted.
+ */
+export async function deleteRows(meta: ListMeta, source: DataSource, grid: YawmsGrid, listTitle: string, origin: Element, started?: () => void): Promise<string[]> {
+  const rows = grid.selectedRows;
+  if (!meta.canDelete || rows.length === 0) return [];
+  if (!window.confirm(strings.deleteConfirm(rows.length, listTitle, meta.history))) return [];
+  started?.();
+  const label = (row: Row) => String(row[meta.key] ?? row[meta.label] ?? meta.title);
+  let done = 0;
+  const failed: string[] = [];
+  const deleted: string[] = [];
+  for (const row of rows) {
+    try {
+      await source.delete(row.id, row.version ?? 0);
+      done++;
+      deleted.push(row.id);
+    } catch (err) {
+      if (err instanceof DataError && sessionCodes.has(err.code)) {
+        reportListError(err);
+        return deleted;
+      }
+      failed.push(strings.notDeleted(label(row), deleteProblem(err)));
+    }
+  }
+  grid.clearSelection();
+  grid.reload(true);
+  if (deleted.length > 0) announceChange(meta.id, origin, { deleted });
+  if (failed.length === 0) messageBar.ok(rows.length === 1 ? strings.deleted(label(rows[0]!)) : strings.deletedN(done));
+  else messageBar.error([...(done > 0 ? [strings.deletedN(done)] : []), ...failed].join(" "));
+  return deleted;
+}
+
 function deleteProblem(err: unknown): string {
   if (err instanceof DataError) {
     if (err.code === "inUse") return strings.inUse(((err.details.uses ?? []) as Use[]).map((u) => `${u.title} (${u.count})`).join(", "));

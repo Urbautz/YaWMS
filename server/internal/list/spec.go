@@ -233,6 +233,11 @@ type List struct {
 	// document id, after the locks are checked: e.g. of the last
 	// administrator (users.go).
 	guard func(ctx context.Context, db *mongo.Database, id bson.ObjectID, set bson.D, deleting bool) error
+	// verify checks a record as it would be after a save (state: the
+	// current row with the changes; id is zero for a new record), e.g.
+	// fields against each other: reasons by field, none if it is fine. Like
+	// the reference checks it runs before the write, not in its transaction.
+	verify func(ctx context.Context, db *mongo.Database, id bson.ObjectID, state Row) (map[string]string, error)
 	// stages run before the filter; they may add documents.
 	stages bson.A
 }

@@ -157,6 +157,21 @@ func (l *List) encode(d bson.D) Row {
 	return r
 }
 
+// with returns a copy of r with the changes ch, encoded like a row.
+func (r Row) with(ch Changes) Row {
+	out := make(Row, len(r)+len(ch.Set))
+	for k, v := range r {
+		out[k] = v
+	}
+	for _, e := range ch.Set {
+		out[e.Key] = EncodeValue(e.Value)
+	}
+	for _, k := range ch.Unset {
+		delete(out, k)
+	}
+	return out
+}
+
 // pathValue returns the value at the dotted path in v, an encoded object.
 func pathValue(v any, path string) (any, bool) {
 	for path != "" {

@@ -1,0 +1,67 @@
+{
+  "name": "mas.hut",
+  "version": 1,
+  "changelog": [
+    "v1: initial"
+  ],
+  "history": true,
+  "jsonSchema": {
+    "bsonType": "object",
+    "description": "Handling unit type: pallet, box, crate … with its measures (mm), weights (mg) and stacking",
+    "required": ["_id", "code", "name", "loadType", "outside", "loadSpace", "flexible", "taraMg", "maxLoadMg", "maxStack", "deleteWhenEmpty", "reusable", "active", "createdAt", "updatedAt", "version"],
+    "additionalProperties": false,
+    "properties": {
+      "_id": { "bsonType": "objectId", "description": "Primary key" },
+      "code": { "bsonType": "string", "description": "Unique handling unit type code, e.g. EUR1", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
+      "name": { "bsonType": "string", "description": "Display name", "minLength": 1, "maxLength": 100 },
+      "description": { "bsonType": "string", "description": "Optional description", "minLength": 0, "maxLength": 1000 },
+      "owner": { "bsonType": "string", "description": "Optional owner, free text (e.g. a pallet pool)", "minLength": 1, "maxLength": 100 },
+      "loadType": { "bsonType": "string", "description": "Where the goods go: on top (pallet) or inside (box, crate)", "enum": ["onTop", "inside"] },
+      "outside": {
+        "bsonType": "object",
+        "description": "Outside measures in mm; the maximum where flexible",
+        "required": ["lengthMm", "widthMm", "heightMm"],
+        "additionalProperties": false,
+        "properties": {
+          "lengthMm": { "bsonType": ["int", "long"], "description": "Length in mm", "minimum": 1 },
+          "widthMm": { "bsonType": ["int", "long"], "description": "Width in mm", "minimum": 1 },
+          "heightMm": { "bsonType": ["int", "long"], "description": "Height in mm", "minimum": 1 }
+        }
+      },
+      "loadSpace": {
+        "bsonType": "object",
+        "description": "Load space in mm: the inside measures, or on top the usable area and the max. load height above the unit",
+        "required": ["lengthMm", "widthMm", "heightMm"],
+        "additionalProperties": false,
+        "properties": {
+          "lengthMm": { "bsonType": ["int", "long"], "description": "Length in mm", "minimum": 1 },
+          "widthMm": { "bsonType": ["int", "long"], "description": "Width in mm", "minimum": 1 },
+          "heightMm": { "bsonType": ["int", "long"], "description": "Height in mm", "minimum": 1 }
+        }
+      },
+      "flexible": {
+        "bsonType": "object",
+        "description": "Dimensions that can be smaller than stored (e.g. cardboard reducers); the stored measures are the maximum",
+        "required": ["length", "width", "height"],
+        "additionalProperties": false,
+        "properties": {
+          "length": { "bsonType": "bool", "description": "The length is flexible" },
+          "width": { "bsonType": "bool", "description": "The width is flexible" },
+          "height": { "bsonType": "bool", "description": "The height is flexible" }
+        }
+      },
+      "taraMg": { "bsonType": ["int", "long"], "description": "Tare weight in mg", "minimum": 0 },
+      "maxLoadMg": { "bsonType": ["int", "long"], "description": "Maximum load in mg", "minimum": 1 },
+      "maxStack": { "bsonType": ["int", "long"], "description": "How many units of this type may be stacked on each other; 1: not stackable", "minimum": 1 },
+      "deleteWhenEmpty": { "bsonType": "bool", "description": "A unit of this type is deleted when it becomes empty" },
+      "reusable": { "bsonType": "bool", "description": "Units of this type are used again" },
+      "active": { "bsonType": "bool", "description": "Inactive types cannot be used for new handling units" },
+      "createdAt": { "bsonType": "date", "description": "When the document was created" },
+      "updatedAt": { "bsonType": "date", "description": "When the document was last changed" },
+      "version": { "bsonType": ["int", "long"], "description": "Document version: 1 on creation, +1 on every change", "minimum": 1, "maximum": 9223372036854775807 }
+    }
+  },
+  "indexes": [
+    { "name": "code_unique", "keys": { "code": 1 }, "unique": true }
+  ]
+}

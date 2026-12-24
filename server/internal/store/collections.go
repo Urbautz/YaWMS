@@ -3,8 +3,9 @@ package store
 // Names of the collections that Go code refers to. The definitions themselves
 // (validators, indexes, versions) are JSON files in server/schema/collections.
 //
-// base.* holds the configuration (master data), sys.* what users produce
-// while they work, and runtime state.
+// base.* holds the configuration, mas.* the master data of the goods and
+// their handling (handling unit types …), sys.* what users produce while they
+// work, and runtime state.
 const (
 	CollSchema     = "base.schema"
 	CollCustom     = "base.collection" // individual collections, properties and status values (custom.go)
@@ -15,6 +16,8 @@ const (
 	CollDevice     = "base.device"
 	CollCompany    = "base.company"
 	CollWarehouse  = "base.warehouse"
+	CollHUType     = "mas.hut"      // handling unit types (pallets, boxes …)
+	CollHUStack    = "mas.hutstack" // which handling unit types go on or into which
 	CollView       = "sys.view"     // saved views and filters of the lists (views.go)
 	CollComment    = "sys.comment"  // comments on records (notes.go)
 	CollDocument   = "sys.document" // files attached to records (notes.go)

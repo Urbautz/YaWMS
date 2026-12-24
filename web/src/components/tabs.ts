@@ -58,6 +58,7 @@ import { byId } from "../core/dom.ts";
 import { invalidateMenu, type MenuItem } from "../core/menu.ts";
 import type { ScratchpadEntry } from "../core/scratchpad.ts";
 import type { YawmsRecord } from "../grid/record.ts";
+import type { Row } from "../grid/types.ts";
 import { renderCollectionPart } from "./collections.ts";
 import { type OpenPart, renderFunction } from "./funcview.ts";
 import type { OpenRecord } from "./listview.ts";
@@ -418,6 +419,9 @@ function openRecordFrom(from: Tab, record: OpenRecord): void {
  * instead, with the new filter and layout, unless a record is being edited
  * there.
  */
+/** Related tabs (ids) that start a new record, or a copy of a row, when shown next (OpenRelated.create); not saved with the tabs. */
+const startNew = new Map<string, true | Row>();
+
 function openRelatedFrom(from: Tab, rel: OpenRelated): void {
   const parentId = parentFor(from);
   const open = tabs.find(
@@ -428,11 +432,14 @@ function openRelatedFrom(from: Tab, rel: OpenRelated): void {
     const editing = [...(panels.get(open.id)?.querySelectorAll("yawms-record") ?? [])].some((r) => (r as YawmsRecord).dirty);
     if (!editing) {
       open.state = rel.state;
+      if (rel.create) startNew.set(open.id, rel.copyOf ?? true);
       save();
       views.get(open.id)?.refresh();
     }
     return;
   }
+  const id = newId();
+  if (rel.create) startNew.set(id, rel.copyOf ?? true);
   openChild(parentId, {
     kind: "related",
     item: rel.list,
@@ -440,7 +447,7 @@ function openRelatedFrom(from: Tab, rel: OpenRelated): void {
     title: scopeTitle(rel.title, rel.scope),
     icon: relatedIcon,
     state: rel.state,
-    id: newId(),
+    id,
     back: [],
   });
 }
@@ -810,6 +817,11 @@ function fill(panel: HTMLElement, t: Tab): void {
           if (!tabs.includes(t)) return;
           t.state = state;
           save();
+        },
+        takeNew: () => {
+          const n = startNew.get(t.id);
+          startNew.delete(t.id);
+          return n;
         },
         openRecord: (record) => {
           if (tabs.includes(t)) openRecordFrom(t, record);

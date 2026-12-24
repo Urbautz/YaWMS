@@ -1,6 +1,8 @@
 # YaWMS – Data Model
 
-> Status: **Draft v0.8** · Last updated: 2026-12-23
+> Status: **Draft v0.9** · Last updated: 2026-12-24
+>
+> v0.9: the area `mas.` (master data) with the handling unit types (`mas.hut`) and their stacking (`mas.hutstack`); the EUR pallet is created at the first start. Own properties are possible on `mas.*` too (`base.collection` v4).
 >
 > v0.8: the session also has a company (`sys.session` v2, `base.user` v14 `lastSelection.company`), or "any" (`*`); records of companies the user may not work for are not shown (§`base.user`, *Access to companies*). At least one administrator always remains; a temporary password ends the user's sessions.
 >
@@ -18,7 +20,8 @@
 ## 1. Conventions
 
 - **Collection names:** lowercase `<area>.<entity>` in the singular, e.g. `base.user`. Names must never differ only in case (Dad warns about such collections).
-- **Area `base.`:** the configuration (master data): users, roles, devices, companies, … Always versioned.
+- **Area `base.`:** the configuration: users, roles, devices, companies, … Always versioned.
+- **Area `mas.`:** the master data of goods and their handling: handling unit types, … Always versioned; admins can add own properties (§8).
 - **Area `ind.`:** the collections that admins create (§8). Their names are `ind.<name>`, in lower case: a letter, then letters, digits, `_` or `-`, at most 40 characters (older ones may keep capitals). YaWMS itself never uses this area.
 - **Area `sys.`:** everything else that YaWMS keeps for itself. What users produce while they work (comments, documents, saved views and filters) is versioned like master data. Runtime state (heartbeats, leases, logged-in sessions) changes often, so it is **not versioned** and has no history.
 - **Strict validation:** every collection except the `.history` collections (§2) has a `$jsonSchema` validator with `validationLevel: strict`, `validationAction: error` and `additionalProperties: false`. The database rejects unknown fields and wrong types.
@@ -28,6 +31,7 @@
 - **Access lists:** `["*"]` means *all*, including ones created later; `[]` means *none*. `*` must be the only entry.
 - **Addresses are embedded** in the document that owns them, using the shared `address` type (§4.1). They are not a separate collection: a change of address then shows up in the owner's history, and documents such as delivery notes keep a copy of the address as it was.
 - **No floating point** for quantities or weights: only `int`, `long` or `decimal`.
+- **Measures and weights of master data** (`mas.*`) are whole numbers in **mm** and **mg** (`long`), with the unit in the field name (`lengthMm`, `taraMg`). Users see and type them in their preferred units (§`base.user`, `preferences`).
 
 ---
 
@@ -161,7 +165,7 @@ History indexes: `docId_version_unique`, `changedAt`, `changedBy_changedAt`, and
 | Collection | Versioned | Schema version |
 |------------|-----------|----------------|
 | `base.schema` | no (managed by Dad) | 2 |
-| `base.collection` | yes | 3 |
+| `base.collection` | yes | 4 |
 | `base.company` | yes | 2 |
 | `base.config` | yes | 3 |
 | `base.devicetype` | yes | 3 |
@@ -169,6 +173,8 @@ History indexes: `docId_version_unique`, `changedAt`, `changedBy_changedAt`, and
 | `base.role` | yes | 4 |
 | `base.user` | yes, `passwordHash` excluded | 14 |
 | `base.warehouse` | yes | 2 |
+| `mas.hut` | yes | 1 |
+| `mas.hutstack` | yes | 1 |
 | `sys.commandhistory` | no (runtime state) | 4 |
 | `sys.comment` | yes | 2 |
 | `sys.document` | yes | 2 |
@@ -303,7 +309,7 @@ The **`ADMIN` role cannot be changed or deleted**, neither in the list (menu poi
 
 #### Permissions
 
-Access is granted per **menu point** of the main menu. The menu is defined in code (`server/internal/auth/menu.go`): areas (Base, Topology, Yard, Inbound, Inventory, Outbound, Workflow), each with menu points such as `base.user`. The area **Individual** (`ind`) is added to it, with a menu point for every individual collection that is enabled (§8); it shows only when there is one. A permission is
+Access is granted per **menu point** of the main menu. The menu is defined in code (`server/internal/auth/menu.go`): areas (Base, Masterdata, Topology, Yard, Inbound, Inventory, Outbound, Workflow), each with menu points such as `base.user`. The area **Individual** (`ind`) is added to it, with a menu point for every individual collection that is enabled (§8); it shows only when there is one. A permission is
 
 | Form | Meaning |
 |------|---------|
@@ -342,6 +348,46 @@ What counts is the role chosen for the session (`sys.session`), not every role o
 A new device is `parked`. `parked` and `in_use` may change to every other status, `defective` only to `maintenance`, and `maintenance` to `defective` or `parked`. The upgrade to v3 set active devices to `parked` and inactive ones to `maintenance`; older history entries keep `active`.
 
 Choosing a device for a session **claims** it (`store.ClaimDevice`): it becomes `in_use`, and `parked` again when the session ends or takes another device, unless somebody changed its status meanwhile. Offered are devices whose status is, or behaves like (§8), `parked` or `in_use`. A device of another user's session that was used within the last hour is refused, whatever its status; after an hour without a request that session is ended and the device is free. The user's own older session with the device ends at once.
+
+### `mas.hut`
+A **handling unit type**: a kind of pallet, box, crate … that goods are kept and moved on or in. Menu point Masterdata › Handling unit types.
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `code` | string | Unique, e.g. `EUR1` |
+| `name`, `description` | string | `description` optional |
+| `owner` | string | optional, free text (e.g. a pallet pool); returnables come later |
+| `loadType` | `onTop` \| `inside` | Where the goods go: on top (pallet) or inside (box, crate); new types start with `inside` |
+| `outside` | `{lengthMm, widthMm, heightMm}` | Outside measures in mm, each ≥ 1 |
+| `loadSpace` | `{lengthMm, widthMm, heightMm}` | In mm, each ≥ 1. Inside: the inner measures. On top: the usable area and the maximum load height above the unit |
+| `flexible` | `{length, width, height}` bool | Dimensions that can be smaller than stored, e.g. with cardboard reducers: the stored measures are then the maximum |
+| `taraMg` | int / long ≥ 0 | Tare weight in mg |
+| `maxLoadMg` | int / long ≥ 1 | Maximum load in mg (2 t = 2,000,000,000 mg: a `long`) |
+| `maxStack` | int / long ≥ 1 | How many units of this type may be stacked on each other; 1: not stackable |
+| `deleteWhenEmpty` | bool | A unit of this type is deleted when it becomes empty |
+| `reusable` | bool | Units of this type are used again |
+| `active` | bool | Inactive types cannot be used for new handling units |
+
+**Checks** (at the field, `list/hut.go`): the length and width of the load space never exceed the outside ones (`exceedsOutside`); with `inside`, the height neither. On top, the load height may be larger than the unit (a pallet is 144 mm high, its load 1,800 mm).
+
+A type cannot be deleted while a stacking entry names it (as upper, lower or same-layer type).
+
+### `mas.hutstack`
+Which handling unit type goes on or into which, and how many. Menu point Masterdata › HU type stacking. Units of the **same** type on each other are `mas.hut maxStack`, not an entry here.
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `upper` | string | Code of the type put on or into the lower one (`mas.hut`) |
+| `lower` | string | The **carrier**: code of the type that carries the upper one (`mas.hut`) |
+| `perLayer` | int / long ≥ 1 | Units of the upper type per layer, e.g. 4 boxes on an EUR pallet |
+| `maxLayers` | int / long ≥ 1 | Layers at most |
+| `sameLayer` | string[] | Codes of other upper types that may share a layer of the carrier with this one. The relation is symmetric: an entry on either side is enough. How many of each fit in a mixed layer is not stored |
+| `active` | bool | |
+
+- **The pair is unique:** one entry per `upper` and `lower` (index `upper_lower_unique`), so one box type can go on several carriers, one entry each. A duplicate is refused at `lower`; a record made from another one starts without `lower`.
+- `upper` and `lower` differ, and `sameLayer` names neither of them (`sameType`).
+- Every type in `sameLayer` has its own entry for the same carrier (`notOnLower`).
+- On a handling unit type the detail panel shows the entries as *Carries* (it is the carrier), *Placed on* (`upper`) and *Same layer*.
 
 ### `base.collection`
 What admins add: one document per individual collection, and one per collection of YaWMS that has own properties or status values. Written only by `store.Live.SaveCustom`; see §8.
@@ -453,6 +499,9 @@ After the schema step, Dad creates these documents if they are missing (`store.B
 | `base.role` | `ADMIN` | missing | permissions `["*"]`, allowedDeviceTypes `["WEB"]` |
 | `base.company` | `OWN` "Own Company" | no company has `own: true` | `own: true`, placeholder address |
 | `base.warehouse` | `WH1` "Warehouse 1" | no warehouse exists | placeholder address, no time zone yet |
+| `mas.hut` | `EUR1` "EUR pallet" | missing | EN 13698-1: on top, outside 1200 × 800 × 144 mm, load space 1200 × 800 × 1800 mm, flexible height, tara 25 kg, max. load 1,500 kg, `maxStack: 1`, reusable |
+| `mas.hut` | `PB6440` "Plastic box" | missing | inside, a quarter of the EUR pallet: outside 600 × 400 × 400 mm, inside 595 × 395 × 395 mm, tara 2.5 kg, max. load 50 kg, `maxStack: 5`, reusable |
+| `mas.hutstack` | `PB6440` on `EUR1` | missing | 4 per layer, 4 layers (1,600 mm within the load height of 1,800 mm) |
 | `base.user` | `admin` | missing | role `ADMIN`, warehouses and companies `["*"]`, password **`wms`** (or `YAWMS_ADMIN_INITIAL_PASSWORD`), `mustChangePassword: true` |
 
 The own company and the first warehouse may be renamed and recoded; they are not recreated as long as an own company or any warehouse exists.
@@ -463,7 +512,7 @@ The own company and the first warehouse may be renamed and recoded; they are not
 
 **Purging** (test tooling only): `store.PurgeDatabase` drops a database only if its `base.config` says `purgeAllowed: true`; callers also refuse when `YAWMS_ENV=production`. A database with collections but no readable `base.config` is refused. `cmd/testreset` uses it, then starts Dad (DEV_SETUP.md).
 
-**Deactivate** `admin` instead of deleting it: a deleted `admin` is recreated with the initial password, so the list refuses to delete it. The same goes for the seeded device types: set `active: false` on one that is not used; a deleted one comes back at the next start.
+**Deactivate** `admin` instead of deleting it: a deleted `admin` is recreated with the initial password, so the list refuses to delete it. The same goes for the seeded device types, handling unit types and their stacking entry: set `active: false` on one that is not used; a deleted one comes back at the next start.
 
 ---
 
@@ -519,7 +568,7 @@ The menu point is a list like the others, with filter, grouping and saved views 
 
 **Individual collections** (`ind.<name>`) always have `code` (unique, set once) and the standard fields, plus their own properties. A new one starts with the property `name` (text, not required), which lists and references show beside the code; it can be changed and removed like the others, but its name and type stay. Collections from before `base.collection` v2 got it as a required property (`upgradeCustom`). Each one is a full list: filter, grouping, saved views, comments, documents, links, scratchpad, command bar. They are **disabled, never deleted**: a disabled one is gone from the menu and its API answers as for an unknown list, but its documents, history, views and rights stay, and enabling it brings everything back.
 
-**Own properties of collections of YaWMS** are possible for the collections with a list: `base.company`, `base.warehouse`, `base.user`, `base.role`, `base.devicetype` and `base.device`. They are stored as `ind_<name>`, so a field that YaWMS adds later cannot collide.
+**Own properties of collections of YaWMS** are possible for the collections with a list: `base.company`, `base.warehouse`, `base.user`, `base.role`, `base.devicetype`, `base.device`, `mas.hut` and `mas.hutstack`. They are stored as `ind_<name>`, so a field that YaWMS adds later cannot collide.
 
 | Type | Settings | Stored as |
 |------|----------|-----------|

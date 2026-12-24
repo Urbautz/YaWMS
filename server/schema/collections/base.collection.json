@@ -1,10 +1,11 @@
 {
   "name": "base.collection",
-  "version": 3,
+  "version": 4,
   "changelog": [
     "v1: initial",
     "v2: the name of an individual collection is a property (name), required in those from before",
-    "v3: optional index and unique of a property"
+    "v3: optional index and unique of a property",
+    "v4: collections of the area mas. (master data) can have own properties"
   ],
   "history": true,
   "jsonSchema": {
@@ -14,7 +15,7 @@
     "additionalProperties": false,
     "properties": {
       "_id": { "bsonType": "objectId", "description": "Primary key" },
-      "collection": { "bsonType": "string", "description": "The collection, e.g. ind.pallet or base.device; new individual ones in lower case", "pattern": "^(ind\\.[a-zA-Z][a-zA-Z0-9_-]{0,39}|base\\.[a-z][a-z0-9]*)$" },
+      "collection": { "bsonType": "string", "description": "The collection, e.g. ind.pallet, base.device or mas.hut; new individual ones in lower case", "pattern": "^(ind\\.[a-zA-Z][a-zA-Z0-9_-]{0,39}|(base|mas)\\.[a-z][a-z0-9]*)$" },
       "title": { "bsonType": "string", "description": "Display name, also in the menu; empty for a collection of YaWMS", "maxLength": 60 },
       "description": { "bsonType": "string", "description": "What the collection is for", "maxLength": 500 },
       "icon": { "bsonType": "string", "description": "Material icon in the menu; empty for a collection of YaWMS", "pattern": "^[a-z0-9_]{0,50}$" },

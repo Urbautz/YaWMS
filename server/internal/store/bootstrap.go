@@ -23,6 +23,8 @@ const (
 	AdminUsername      = "admin"
 	OwnCompanyCode     = "OWN"
 	FirstWarehouseCode = "WH1"
+	EURPalletCode      = "EUR1"
+	PlasticBoxCode     = "PB6440"
 )
 
 // PlaceholderCountry marks an address that nobody has entered yet: "ZZ" is
@@ -75,10 +77,55 @@ var seedDeviceTypes = []struct {
 	{ManualDeviceType, "Manual transport", "By hand or with a trolley or cart, without powered equipment", 25},
 }
 
+// eurPallet is the handling unit type EUR1, the EUR pallet (EN 13698-1):
+// 1200 × 800 × 144 mm, about 25 kg, 1,500 kg load on top; measures in mm,
+// weights in mg. The load height of 1,800 mm above it is a common limit.
+func eurPallet() bson.D {
+	measures := func(l, w, h int64) bson.D { return bson.D{e("lengthMm", l), e("widthMm", w), e("heightMm", h)} }
+	return bson.D{
+		e("code", EURPalletCode),
+		e("name", "EUR pallet"),
+		e("description", "Wooden flat pallet, EN 13698-1 (created by YaWMS at first start)"),
+		e("loadType", "onTop"),
+		e("outside", measures(1200, 800, 144)),
+		e("loadSpace", measures(1200, 800, 1800)),
+		// The height is that of the pallet with its load, which varies.
+		e("flexible", bson.D{e("length", false), e("width", false), e("height", true)}),
+		e("taraMg", int64(25_000_000)),
+		e("maxLoadMg", int64(1_500_000_000)),
+		e("maxStack", int64(1)),
+		e("deleteWhenEmpty", false),
+		e("reusable", true),
+		e("active", true),
+	}
+}
+
+// plasticBox is the handling unit type PB6440: a plastic box of a quarter of
+// the EUR pallet (600 × 400 mm), 400 mm high, its inside 5 mm less each way.
+func plasticBox() bson.D {
+	measures := func(l, w, h int64) bson.D { return bson.D{e("lengthMm", l), e("widthMm", w), e("heightMm", h)} }
+	return bson.D{
+		e("code", PlasticBoxCode),
+		e("name", "Plastic box"),
+		e("description", "Stackable plastic box, a quarter of the EUR pallet (created by YaWMS at first start)"),
+		e("loadType", "inside"),
+		e("outside", measures(600, 400, 400)),
+		e("loadSpace", measures(595, 395, 395)),
+		e("flexible", bson.D{e("length", false), e("width", false), e("height", false)}),
+		e("taraMg", int64(2_500_000)),
+		e("maxLoadMg", int64(50_000_000)),
+		e("maxStack", int64(5)),
+		e("deleteWhenEmpty", false),
+		e("reusable", true),
+		e("active", true),
+	}
+}
+
 // Bootstrap creates the documents every installation needs, if they are
 // missing: the system configuration, the device types WEB, FORKLIFT,
 // PALLET_JACK and MANUAL, the ADMIN role, the
-// own company, a first warehouse and the admin user. Existing documents are
+// own company, a first warehouse, the handling unit types EUR1 and PB6440
+// with the stacking of PB6440 on EUR1, and the admin user. Existing documents are
 // never changed, so an administrator's edits (a new password, extra roles …)
 // are kept. All inserts are versioned, so each new document gets a "create"
 // history entry.
@@ -157,6 +204,24 @@ func Bootstrap(ctx context.Context, s *Store, opts BootstrapOptions) (BootstrapR
 				e("name", "Warehouse 1"),
 				e("description", "Created by YaWMS at first start"),
 				e("address", PlaceholderAddress()),
+				e("active", true),
+			}, nil
+		}},
+		{CollHUType, bson.D{e("code", EURPalletCode)}, "mas.hut " + EURPalletCode, func() (bson.D, error) {
+			return eurPallet(), nil
+		}},
+		{CollHUType, bson.D{e("code", PlasticBoxCode)}, "mas.hut " + PlasticBoxCode, func() (bson.D, error) {
+			return plasticBox(), nil
+		}},
+		// After both types, which it names. Like them it comes back when
+		// deleted: deactivate it instead.
+		{CollHUStack, bson.D{e("upper", PlasticBoxCode), e("lower", EURPalletCode)}, "mas.hutstack " + PlasticBoxCode + " on " + EURPalletCode, func() (bson.D, error) {
+			return bson.D{
+				e("upper", PlasticBoxCode),
+				e("lower", EURPalletCode),
+				e("perLayer", int64(4)),  // 600 × 400 is a quarter of 1200 × 800
+				e("maxLayers", int64(4)), // 4 × 400 mm within the load height of 1800 mm
+				e("sameLayer", bson.A{}),
 				e("active", true),
 			}, nil
 		}},

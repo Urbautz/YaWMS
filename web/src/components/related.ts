@@ -16,6 +16,12 @@
 // filter, search, history time, sort, grouping and columns it had. New
 // there starts with the scope's field set, e.g. the device type.
 //
+// The tab in the detail panel has the buttons of a list too. The panel
+// already shows the record, so View and Edit open the selected rows in a
+// sub-tab, and New (Copy with one row selected) opens the sub-tab of the
+// list with the new record started; Delete deletes the selected rows, and
+// Functions runs the list's actions on the selected row.
+//
 // The scope is not part of the user's filter: scopedSource adds it to every
 // request, so it cannot be removed. That costs one level and one condition
 // of the filter limits (scopedLimits).
@@ -26,10 +32,11 @@ import "../grid/filterbar.ts";
 import "../grid/grid.ts";
 import type { YawmsFilterBar } from "../grid/filterbar.ts";
 import type { YawmsGrid } from "../grid/grid.ts";
-import { iconButton } from "../grid/popup.ts";
-import { recordName, type RelatedTab } from "../grid/record.ts";
+import { iconButton, type MenuEntry, openMenu } from "../grid/popup.ts";
+import { recordName, type RelatedTab, type SelectionRef } from "../grid/record.ts";
+import { showSecret } from "../grid/secret.ts";
 import { DataError, type DataSource, type FieldDef, type FilterCondition, type FilterGroup, type Limits, type ListMeta, type Relation, type Row, type ViewState } from "../grid/types.ts";
-import { loadListMeta, onRecordChange, type OpenRecord, queryOf, remoteSource, renderList, reportListError } from "./listview.ts";
+import { announceChange, deleteRows, loadListMeta, onRecordChange, type OpenRecord, queryOf, remoteSource, renderList, reportListError } from "./listview.ts";
 import { loadMenu } from "./menuload.ts";
 import { messageBar } from "./messagebar.ts";
 import type { View } from "./newtab.ts";
@@ -42,6 +49,16 @@ const strings = {
   retry: "Try again",
   refresh: "Load the list again",
   popOut: "Open in a sub-tab, with the filter",
+  view: "View the selected rows, in a sub-tab",
+  edit: "Edit the selected rows, in a sub-tab",
+  newRecord: (record: string) => `New, for ${record}`,
+  copy: "Copy the selected row, in a sub-tab",
+  delete: "Delete the selected rows",
+  functions: "Functions",
+  asOfReadOnly: "The list shows a past state: nothing can be created, changed or deleted.",
+  actionDone: (action: string, name: string) => `${action}: done for ${name}.`,
+  actionFailed: (action: string, name: string) => `${action} failed for ${name}.`,
+  conflict: "changed by someone else meanwhile; refresh and check it.",
   of: (list: string, record: string) => `${list} of ${record}`,
   noAccess: "No access",
   noAccessText: (role: string) =>
@@ -68,6 +85,10 @@ export interface OpenRelated {
   title: string;
   scope: Scope;
   state: ViewState;
+  /** Start a new record there, with the scope's field set. */
+  create?: boolean;
+  /** Start it as a copy of this row (with create). */
+  copyOf?: Row;
 }
 
 /** What a related list asks of the view it is in. */
@@ -211,6 +232,18 @@ function embeddedList(container: HTMLElement, meta: ListMeta, rel: Relation, fir
   const slot = document.createElement("div");
   slot.className = "rl-filter";
   toolbar.append(refresh, slot);
+  // View and Edit, New and Copy: in sub-tabs, where there is room (the panel shows this record).
+  const button = (name: string, hint: string, cls: string): HTMLButtonElement => {
+    const b = iconButton(name, hint, `g-icon-button ${cls}`);
+    toolbar.append(b);
+    return b;
+  };
+  const view = host.openRecord ? button("visibility", strings.view, "rl-view") : undefined;
+  const edit = host.openRecord && meta.canWrite ? button("edit", strings.edit, "rl-edit") : undefined;
+  const add = host.openList && meta.canWrite && meta.canCreate !== false ? button("add", strings.newRecord(scope.value), "rl-new") : undefined;
+  const del = meta.canDelete ? button("delete", strings.delete, "rl-delete") : undefined;
+  const more = (meta.actions ?? []).length > 0 ? button("handyman", strings.functions, "rl-more") : undefined;
+  more?.setAttribute("aria-haspopup", "menu");
   let popOut: HTMLButtonElement | undefined;
   if (host.openList) {
     popOut = iconButton("open_in_new", strings.popOut, "g-icon-button rl-popout");
@@ -268,15 +301,85 @@ function embeddedList(container: HTMLElement, meta: ListMeta, rel: Relation, fir
   });
   grid.addEventListener("notice", (ev) => messageBar.info((ev as CustomEvent<{ message: string }>).detail.message));
   refresh.addEventListener("click", () => grid.reload(true));
-  popOut?.addEventListener("click", () => {
+  const openList = (create: boolean, copyOf?: Row): void => {
     const { filter, search, asOf } = filterbar.value;
     host.openList?.({
       list: meta.id,
       title: rel.title,
       scope: { ...scope },
-      state: { ...grid.viewState, ...(filter.items.length > 0 ? { filter } : {}), ...(search ? { search } : {}), ...(asOf ? { asOf } : {}) },
+      state: { ...grid.viewState, ...(filter.items.length > 0 ? { filter } : {}), ...(search ? { search } : {}), ...(asOf && !create ? { asOf } : {}) },
+      ...(create ? { create } : {}),
+      ...(copyOf ? { copyOf } : {}),
     });
+  };
+  popOut?.addEventListener("click", () => openList(false));
+
+  /** The selected rows as the record sub-tab goes through them. */
+  const selectionRefs = (): SelectionRef[] =>
+    grid.selectedRows.map((r) => ({ id: r.id, ...(r.version !== undefined ? { version: r.version } : {}), label: recordName(r, meta.key, meta.label) || meta.title }));
+  const openSelected = (editing: boolean): void => {
+    const first = grid.selectedRows[0];
+    if (!first) return;
+    const selection = selectionRefs();
+    host.openRecord?.({
+      list: meta.id,
+      id: first.id,
+      title: recordName(first, meta.key, meta.label) || meta.title,
+      selection: selection.length > 1 ? selection : [],
+      ...(editing ? { edit: true } : {}),
+    });
+  };
+  const past = () => filterbar.value.asOf !== undefined;
+  const updateToolbar = (): void => {
+    const n = grid.selectedRows.length;
+    if (view) view.disabled = n === 0;
+    if (edit) edit.disabled = n === 0 || past();
+    if (del) del.disabled = n === 0 || past();
+    if (more) more.disabled = n !== 1 || past();
+    if (add) {
+      // One row selected: New becomes Copy, a new record with its values.
+      add.disabled = past();
+      add.querySelector(".icon")!.textContent = n === 1 ? "file_copy" : "add";
+      const hint = past() ? strings.asOfReadOnly : n === 1 ? strings.copy : strings.newRecord(scope.value);
+      add.title = hint;
+      add.setAttribute("aria-label", hint);
+    }
+  };
+  view?.addEventListener("click", () => openSelected(false));
+  edit?.addEventListener("click", () => openSelected(true));
+  add?.addEventListener("click", () => {
+    const rows = grid.selectedRows;
+    if (rows.length === 1) openList(true, rows[0]);
+    else openList(true);
   });
+  del?.addEventListener("click", () => {
+    if (!past()) void deleteRows(meta, source, grid, scopeTitle(meta.title, scope), root);
+  });
+  more?.addEventListener("click", () => {
+    const row = grid.selectedRows.length === 1 && !past() ? grid.selectedRows[0] : undefined;
+    const entries: MenuEntry[] = (meta.actions ?? []).map((a) => ({ label: a.title, icon: a.icon, disabled: !row, run: () => void runAction(a, row) }));
+    openMenu(more, entries, strings.functions);
+  });
+  /** Runs action a on row, as the detail panel would: asked first, the secret shown once. */
+  const runAction = async (a: NonNullable<ListMeta["actions"]>[number], row: Row | undefined): Promise<void> => {
+    if (!row || !source.action) return;
+    const name = recordName(row, meta.key, meta.label) || meta.title;
+    if (a.confirm && !window.confirm(a.confirm.replace("%s", name))) return;
+    try {
+      const { row: saved, secret } = await source.action(a.name, row.id, row.version ?? 0);
+      grid.updateRow(saved);
+      announceChange(meta.id, root, { rows: [saved] });
+      messageBar.ok(strings.actionDone(a.title, name));
+      if (secret) await showSecret(a.title, name, secret);
+    } catch (err) {
+      if (err instanceof DataError && err.code === "versionConflict") messageBar.error(`${name}: ${strings.conflict}`);
+      else if (err instanceof DataError && err.code !== "unavailable") reportListError(err);
+      else messageBar.error(strings.actionFailed(a.title, name));
+    }
+  };
+  grid.addEventListener("selectionchange", updateToolbar);
+  filterbar.addEventListener("change", updateToolbar);
+  updateToolbar();
 
   // Saved or deleted elsewhere: shown at once if the list is in view, else
   // when it comes into view again.
@@ -301,6 +404,7 @@ function embeddedList(container: HTMLElement, meta: ListMeta, rel: Relation, fir
       name();
       if (same) return;
       grid.clearSelection();
+      updateToolbar();
       load();
     },
   };
@@ -317,6 +421,8 @@ export interface RelatedTabHost {
   /** What the view remembered in this tab (ViewState). */
   state: unknown;
   saveState(state: unknown): void;
+  /** Whether to start a new record (or a copy of a row) when the list is shown; only once. */
+  takeNew?(): true | Row | undefined;
   openRecord?(record: OpenRecord): void;
   openRelated?(rel: OpenRelated): void;
 }
@@ -373,6 +479,7 @@ export function renderRelatedTab(panel: HTMLElement, template: HTMLTemplateEleme
         saveState: (st) => host.saveState(st),
         ...(host.openRecord ? { openRecord: host.openRecord } : {}),
         ...(host.openRelated ? { openRelated: host.openRelated } : {}),
+        ...((n) => (n ? { startNew: n } : {}))(host.takeNew?.()),
       },
       scope,
     );

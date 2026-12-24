@@ -383,7 +383,7 @@ func TestEncode(t *testing.T) {
 }
 
 // schemaProp is a property of a collection's $jsonSchema as a list sees it:
-// properties of embedded objects (the address) under their dotted name.
+// properties of embedded objects (the address, measures) under their dotted name.
 type schemaProp struct {
 	name     string
 	schema   bson.D
@@ -392,7 +392,8 @@ type schemaProp struct {
 
 // schemaProps returns the properties of sch, a $jsonSchema object; prefix
 // is the dotted path of an embedded one, required whether it is required.
-func schemaProps(sch bson.D, prefix string, required bool) []schemaProp {
+// Embedded objects come as their properties, except the omitted ones.
+func schemaProps(sch bson.D, prefix string, required bool, omitted []string) []schemaProp {
 	props, _ := lookup(sch, "properties").(bson.D)
 	var req []any
 	if r, ok := lookup(sch, "required").(bson.A); ok {
@@ -403,8 +404,8 @@ func schemaProps(sch bson.D, prefix string, required bool) []schemaProp {
 		ps := p.Value.(bson.D)
 		name := prefix + p.Key
 		isReq := required && slices.Contains(req, any(p.Key))
-		if _, nested := lookup(ps, "properties").(bson.D); nested && prefix == "" && p.Key == "address" {
-			out = append(out, schemaProps(ps, name+".", isReq)...)
+		if _, nested := lookup(ps, "properties").(bson.D); nested && prefix == "" && !slices.Contains(omitted, p.Key) {
+			out = append(out, schemaProps(ps, name+".", isReq, nil)...)
 			continue
 		}
 		out = append(out, schemaProp{name: name, schema: ps, required: isReq})
@@ -445,7 +446,7 @@ func TestListsMatchSchema(t *testing.T) {
 			t.Errorf("%s: collection %s missing", id, l.Collection)
 			continue
 		}
-		props := schemaProps(defs[i].Schema, "", true)
+		props := schemaProps(defs[i].Schema, "", true, l.Omitted)
 		for _, p := range props {
 			if p.name == "_id" || slices.Contains(l.Omitted, p.name) {
 				continue
@@ -480,7 +481,8 @@ func TestListsMatchSchema(t *testing.T) {
 				for _, o := range f.Options {
 					keys = append(keys, o.Value)
 				}
-				if f.Type != TypeChoice || !slices.Equal(enum, keys) || !f.IsStatus() || f.Default != "parked" {
+				// A status field gets its values from the schema file; a plain choice has them in Go.
+				if f.Type != TypeChoice || !slices.Equal(enum, keys) || f.IsStatus() && f.Default != "parked" {
 					t.Errorf("%s.%s: %+v, schema values %v", id, f.Name, f, enum)
 				}
 			}

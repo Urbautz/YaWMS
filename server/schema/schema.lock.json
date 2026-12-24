@@ -1,7 +1,7 @@
 {
   "base.collection": {
-    "version": 3,
-    "validatorSha256": "84cc6ce5c489e76b4f34451eef7f8b336f1242a44cbc56becbc87338b2d300a9"
+    "version": 4,
+    "validatorSha256": "03bce755b66488f62c020358004636b14eb81d42bb128cfeea06c330eab14491"
   },
   "base.company": {
     "version": 2,
@@ -34,6 +34,14 @@
   "base.warehouse": {
     "version": 2,
     "validatorSha256": "a184c1826b58513be30a8d7e05655651b9f4da8811d2655c0ec4555b2fa2d589"
+  },
+  "mas.hut": {
+    "version": 1,
+    "validatorSha256": "06bfd1de593c26986cb5b5cfdf1652f57cf7c4e72276a077e0f8de0c841510d5"
+  },
+  "mas.hutstack": {
+    "version": 1,
+    "validatorSha256": "2ea522a2a92cbe83bf3daa80e24688fed44d2703abc33b83b39d6e56aa1b55d8"
   },
   "sys.commandhistory": {
     "version": 4,

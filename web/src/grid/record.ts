@@ -58,10 +58,10 @@
 
 import { copyText } from "./clipboard.ts";
 import { maxPickTargets, optionItems, pickCodes } from "./codepicker.ts";
-import { choiceOf, codesSummary, codeText, fieldTitle, formatTime, formatValue, fromLocalInput, isNumeric, linkHref, numberInput, parseNumberInput, toLocalInput } from "./format.ts";
+import { choiceOf, codesSummary, codeText, fieldTitle, fieldUnit, formatTime, formatValue, fromLocalInput, isNumeric, linkHref, numberInput, parseNumberInput, toLocalInput } from "./format.ts";
 import { attachChoices, attachLookup, attachMultiple, type Suggestion } from "./lookup.ts";
 import { icon, iconButton, type MenuEntry, openMenu } from "./popup.ts";
-import { compareDecimal } from "./prefs.ts";
+import { compareDecimal, convert } from "./prefs.ts";
 import { showSecret } from "./secret.ts";
 import {
   allCodes,
@@ -161,6 +161,9 @@ export const strings = {
     link: "Enter a web address starting with https:// or http://.",
     filtered: "This record cannot be chosen here.",
     lastAdmin: "At least one active user must keep the ADMIN role and a warehouse.",
+    exceedsOutside: "Must not exceed the outside measure.",
+    sameType: "Must differ from the upper type and the carrier.",
+    notOnLower: "Each type needs its own entry for this carrier.",
   } as Record<string, string>,
   tooShortN: (n: number) => `At least ${n} characters.`,
   tooLongN: (n: number) => `At most ${n} characters.`,
@@ -947,6 +950,7 @@ export class YawmsRecord extends HTMLElement {
         (code) => this.setValue(f, code, wrap, help),
       );
     }
+    addTypeHint(f, box, control, f.type === "choice" || (f.refersTo !== undefined && targets !== undefined));
     wrap.append(box, help);
     return wrap;
   }
@@ -1734,3 +1738,58 @@ function toScalar(v: unknown): Scalar {
 }
 
 customElements.define("yawms-record", YawmsRecord);
+
+/** The icons of the field types: what a field takes, shown in its empty input. */
+const typeIcons: Partial<Record<FieldDef["type"], string>> = {
+  string: "text_fields",
+  text: "notes",
+  code: "key", // a business key; "tag" (#) is for numbers
+  number: "tag",
+  int: "tag",
+};
+
+/**
+ * Whether a number input of f takes decimals: a number with decimals, or a
+ * whole number of a unit that is shown in a larger one (mm typed in cm).
+ */
+function takesDecimals(f: FieldDef): boolean {
+  if (f.type === "number" && f.decimals !== 0) return true;
+  if (!f.unit) return false;
+  const one = convert(1, f.unit, fieldUnit(f));
+  return one !== undefined && !/^-?\d+$/.test(one.value);
+}
+
+/**
+ * Adds to the input box of f an icon of what it takes: a selection (a choice
+ * or a reference) always shows the caret of a list; other inputs show the
+ * icon of their type while they are empty. Dates and times have the
+ * browser's calendar; yes/no and lists of codes need none.
+ */
+function addTypeHint(f: FieldDef, box: HTMLElement, control: HTMLElement, selection: boolean): void {
+  if (!(control instanceof HTMLInputElement || control instanceof HTMLTextAreaElement) || f.type === "codes") return;
+  if (selection) {
+    box.classList.add("rec-hinted");
+    box.append(icon("arrow_drop_down", "rec-type-hint rec-caret"));
+    return;
+  }
+  if (control.type === "date" || control.type === "datetime-local") return;
+  const numeric = f.type === "number" || f.type === "int";
+  let hint: HTMLElement | undefined;
+  if (numeric && !f.currency && takesDecimals(f)) {
+    // "#.#": the font has no icon for decimals.
+    hint = document.createElement("span");
+    hint.className = "rec-type-hint rec-hint-decimals";
+    hint.setAttribute("aria-hidden", "true");
+    const dot = document.createElement("span");
+    dot.textContent = ".";
+    hint.append(icon("tag", "icon-sm"), dot, icon("tag", "icon-sm"));
+    box.classList.add("rec-hinted-wide");
+  } else {
+    const name = f.currency ? "payments" : f.link ? "link" : typeIcons[f.type];
+    if (name) hint = icon(name, "icon-sm rec-type-hint");
+  }
+  if (!hint) return;
+  control.placeholder = " "; // :placeholder-shown tells the CSS that it is empty
+  box.classList.add("rec-hinted");
+  box.append(hint);
+}

@@ -376,7 +376,7 @@ function readExpanded(): Set<string> {
   } catch {
     // Unreadable: start over.
   }
-  return new Set(["base"]);
+  return new Set(); // all areas closed until the user opens one
 }
 
 function writeExpanded(area: string, open: boolean): void {

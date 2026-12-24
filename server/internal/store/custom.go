@@ -407,9 +407,10 @@ func (p Property) index(field string) (mongo.IndexModel, bool) {
 }
 
 // Customizable reports whether admins can add to the collection of YaWMS:
-// configuration, but not the collections that describe the system itself.
+// configuration and master data, but not the collections that describe the
+// system itself.
 func Customizable(d Collection) bool {
-	return strings.HasPrefix(d.Name, "base.") && d.History && d.HistoryOf == "" &&
+	return (strings.HasPrefix(d.Name, "base.") || strings.HasPrefix(d.Name, "mas.")) && d.History && d.HistoryOf == "" &&
 		!slices.Contains([]string{CollSchema, CollConfig, CollCustom}, d.Name)
 }
 

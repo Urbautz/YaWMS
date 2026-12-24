@@ -74,6 +74,8 @@ func validTimeZone(s string) string {
 // systemLists are the lists of YaWMS itself. A Catalog (catalog.go) adds what
 // the schema files and the admins define.
 var systemLists = map[string]*List{
+	store.CollHUType:  huTypeList(),
+	store.CollHUStack: huStackList(),
 	"base.devicetype": {
 		ID:         "base.devicetype",
 		Collection: "base.devicetype",

@@ -67,6 +67,10 @@ var Menu = []Area{
 		{ID: "base.collection", Title: "Collections", Icon: "dataset_linked"},
 		{ID: "base.config", Title: "System configuration", Icon: "tune"},
 	}},
+	{ID: "mas", Title: "Masterdata", Icon: "fact_check", Items: []Item{
+		{ID: "mas.hut", Title: "Handling unit types", Icon: "view_in_ar"},
+		{ID: "mas.hutstack", Title: "HU type stacking", Icon: "horizontal_split"},
+	}},
 	{ID: "topology", Title: "Topology", Icon: "account_tree"},
 	{ID: "yard", Title: "Yard", Icon: "local_shipping"},
 	{ID: "inbound", Title: "Inbound", Icon: "move_to_inbox"},

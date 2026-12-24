@@ -1621,6 +1621,40 @@ yawms-record {
   width: 100%;
 }
 
+/* What an input takes (addTypeHint): the caret of a selection, or while empty the icon of its type */
+.rec-type-hint {
+  position: absolute;
+  top: 50%;
+  right: var(--sp-3);
+  color: var(--c-text-faint);
+  pointer-events: none; /* a click opens the input's list */
+  transform: translateY(-50%);
+}
+
+.rec-t-text .rec-type-hint {
+  top: var(--sp-3);
+  transform: none;
+}
+
+.rec-hinted > .rec-control {
+  padding-right: calc(var(--sp-3) + 24px);
+}
+
+.rec-hinted-wide > .rec-control {
+  padding-right: calc(var(--sp-3) + 40px);
+}
+
+/* "#.#" for a number with decimals */
+.rec-hint-decimals {
+  display: inline-flex;
+  align-items: baseline;
+  line-height: 1;
+}
+
+.rec-control:not(:placeholder-shown) ~ .rec-type-hint:not(.rec-caret) {
+  display: none;
+}
+
 .rec-check {
   width: 16px;
   height: 16px;

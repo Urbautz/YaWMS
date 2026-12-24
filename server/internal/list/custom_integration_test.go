@@ -184,7 +184,7 @@ func TestIndividualCollections(t *testing.T) {
 		return strings.Join(out, " ")
 	}
 	if got := names(`{}`); got != "ind.pallet/Pallets/individual/7 ind.supplier/Suppliers/individual/2 base.company/Companies/yawms/0 base.devicetype/Device types/yawms/0 "+
-		"base.device/Devices/yawms/0 base.role/Roles/yawms/0 base.user/Users/yawms/0 base.warehouse/Warehouses/yawms/0" {
+		"base.device/Devices/yawms/0 mas.hutstack/HU type stacking/yawms/0 mas.hut/Handling unit types/yawms/0 base.role/Roles/yawms/0 base.user/Users/yawms/0 base.warehouse/Warehouses/yawms/0" {
 		t.Errorf("collections = %s", got)
 	}
 	if got := names(`{"filter":{"field":"history","op":"eq","value":false}}`); !strings.HasPrefix(got, "ind.pallet/") || strings.Contains(got, " ind.") {
@@ -193,7 +193,7 @@ func TestIndividualCollections(t *testing.T) {
 	if got := names(`{"search":"device t"}`); got != "base.devicetype/Device types/yawms/0" {
 		t.Errorf("search = %s", got)
 	}
-	if res, err := en.Query(ctx, colls, q(`{"group":["kind"]}`)); err != nil || len(res.Groups) != 2 || res.Groups[1].Count != 6 {
+	if res, err := en.Query(ctx, colls, q(`{"group":["kind"]}`)); err != nil || len(res.Groups) != 2 || res.Groups[1].Count != 8 {
 		t.Errorf("by kind: %+v, %v", res, err)
 	}
 	devID := collectionID("base.device").Hex()
@@ -253,6 +253,13 @@ func TestIndividualCollections(t *testing.T) {
 		t.Errorf("status = %+v", st)
 	}
 	create("base.device", `{"values":{"code":"FL-1","name":"F","deviceType":"FORKLIFT","ind_price":"99.90"}}`)
+	// And of the master data.
+	must(store.CustomCollection{Collection: store.CollHUType, Properties: []store.Property{
+		{Name: "material", Title: "Material", Type: store.PropText, Active: true},
+	}})
+	if huts, _ := cat.Get(store.CollHUType); !slices.ContainsFunc(huts.Fields, func(f Field) bool { return f.Name == "ind_material" }) {
+		t.Errorf("mas.hut fields: %+v", huts.Fields)
+	}
 	if _, err := save(store.CustomCollection{Collection: "ind.dup", Title: "Dup", Properties: []store.Property{{Name: "x", Title: "Code", Type: store.PropText, Active: true}}}); err == nil {
 		t.Error("a title of a standard field was accepted")
 	}
