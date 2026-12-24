@@ -35,10 +35,11 @@ var upgrades = map[string]UpgradeFunc{
 	CollRole:      upgradeRole,
 	CollDevice:    upgradeDevice,
 	CollCustom:    upgradeCustom, // custom.go
-	CollCompany:   requireAddress(CollCompany, 2),
+	CollCompany:   upgradeCompany,
 	CollWarehouse: requireAddress(CollWarehouse, 2),
 	CollSelector:  upgradeSelector,
 	CollHUType:    upgradeHUType,
+	CollItem:      upgradeItem,
 	// commandhistory.go
 	CollCommandHistory: upgradeCommandHistory,
 }
@@ -201,6 +202,85 @@ func requireAddress(coll string, version int) UpgradeFunc {
 		}
 		return nil
 	}
+}
+
+// upgradeCompany
+//
+//	v2: address required: companies without one get the placeholder address.
+//	v3: currency required: companies without one get DefaultCurrency.
+//
+// Both in one change per company: the v3 validator is in place, it refuses
+// a company that lacks either.
+func upgradeCompany(ctx context.Context, s *Store, from int) error {
+	if from >= 3 {
+		return nil
+	}
+	var docs []bson.D
+	if err := findAll(ctx, s.db, CollCompany, bson.D{e("$or", bson.A{
+		bson.D{e("address", bson.D{e("$exists", false)})},
+		bson.D{e("currency", bson.D{e("$exists", false)})},
+	})}, options.Find().SetProjection(bson.D{e("version", 1), e("address", 1), e("currency", 1)}), &docs); err != nil {
+		return err
+	}
+	for _, d := range docs {
+		var set bson.D
+		if lookup(d, "address") == nil {
+			set = append(set, e("address", PlaceholderAddress()))
+		}
+		if lookup(d, "currency") == nil {
+			set = append(set, e("currency", DefaultCurrency))
+		}
+		if _, err := s.UpdateVersioned(ctx, CollCompany, lookup(d, "_id"), versionOf(d), set, ActorDad); err != nil {
+			return fmt.Errorf("company %v: %w", lookup(d, "_id"), err)
+		}
+	}
+	return nil
+}
+
+// upgradeItem
+//
+//	v2: gtin is one text, no longer a list: an item keeps its first GTIN,
+//	    the others become other IDs of type GTIN (up to the 50 other IDs
+//	    an item can have); an empty list goes. Versioned, as Dad.
+func upgradeItem(ctx context.Context, s *Store, from int) error {
+	if from >= 2 {
+		return nil
+	}
+	var docs []struct {
+		ID       bson.ObjectID `bson:"_id"`
+		Version  int64         `bson:"version"`
+		GTIN     []string      `bson:"gtin"`
+		OtherIDs []bson.D      `bson:"otherIds"`
+	}
+	if err := findAll(ctx, s.db, CollItem, bson.D{e("gtin", bson.D{e("$type", "array")})},
+		options.Find().SetProjection(bson.D{e("version", 1), e("gtin", 1), e("otherIds", 1)}), &docs); err != nil {
+		return err
+	}
+	for _, d := range docs {
+		if len(d.GTIN) == 0 {
+			if _, err := s.UpdateVersionedUnset(ctx, CollItem, d.ID, d.Version, nil, []string{"gtin"}, ActorDad); err != nil {
+				return fmt.Errorf("item %v: %w", d.ID, err)
+			}
+			continue
+		}
+		set := bson.D{e("gtin", d.GTIN[0])}
+		if more := d.GTIN[1:]; len(more) > 0 {
+			ids := bson.A{}
+			for _, x := range d.OtherIDs {
+				ids = append(ids, x)
+			}
+			for _, g := range more {
+				if len(ids) < 50 {
+					ids = append(ids, bson.D{e("type", "GTIN"), e("value", g)})
+				}
+			}
+			set = append(set, e("otherIds", ids))
+		}
+		if _, err := s.UpdateVersioned(ctx, CollItem, d.ID, d.Version, set, ActorDad); err != nil {
+			return fmt.Errorf("item %v: %w", d.ID, err)
+		}
+	}
+	return nil
 }
 
 // upgradeConfig

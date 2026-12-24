@@ -1,6 +1,8 @@
 # YaWMS – Data Model
 
-> Status: **Draft v0.12** · Last updated: 2026-12-24
+> Status: **Draft v0.13** · Last updated: 2026-12-24
+>
+> v0.13: **items** (`mas.item`), the master data of the goods of a company by SKU: EAN/GTIN and other IDs, descriptions in several languages, a data check status, the ABC class, weights, net, gross, folded and inner measures, nesting, customs data and values. **Languages** (`base.language`, the ISO 639-1 codes are part of the initial data), the type **Text (Multi-Language)** (`mltext`, §4.2; also for own properties, `base.collection` v6), own properties of type **Table** (`rows`, `base.collection` v7, §8) and the user's **content language** (`base.user` v15 `preferences.contentLanguage`). A company has a **currency** (`base.company` v3; the upgrade gives existing companies `EUR`), in which the values of its items are kept.
 >
 > v0.12: a selector names the **selector fields** it can be used on (`base.selector` v3 `usableOn`, e.g. `mas.itemtype.storeInSelector`), not whole collections; the upgrade gives it all selector fields of its former collections. The Store-In selectors `COOLED`, `FROZEN` and `HIGHVALUE` are part of the initial data, on the item types of chilled and frozen food and of goods of high value.
 >
@@ -171,18 +173,20 @@ History indexes: `docId_version_unique`, `changedAt`, `changedBy_changedAt`, and
 | Collection | Versioned | Schema version |
 |------------|-----------|----------------|
 | `base.schema` | no (managed by Dad) | 2 |
-| `base.collection` | yes | 5 |
-| `base.company` | yes | 2 |
+| `base.collection` | yes | 7 |
+| `base.company` | yes | 3 |
 | `base.config` | yes | 3 |
 | `base.devicetype` | yes | 3 |
+| `base.language` | yes | 1 |
 | `base.device` | yes | 3 |
 | `base.role` | yes | 4 |
 | `base.selector` | yes | 3 |
 | `base.strategy` | yes | 2 |
-| `base.user` | yes, `passwordHash` excluded | 14 |
+| `base.user` | yes, `passwordHash` excluded | 15 |
 | `base.warehouse` | yes | 2 |
 | `mas.hut` | yes | 4 |
 | `mas.hutstack` | yes | 1 |
+| `mas.item` | yes | 2 |
 | `mas.itemtype` | yes | 1 |
 | `sys.commandhistory` | no (runtime state) | 4 |
 | `sys.comment` | yes | 2 |
@@ -215,6 +219,20 @@ Rules that differ by country (postal code format, whether a state is required) w
 
 **Placeholder address:** where an address is required but not yet known (the initial company and warehouse, documents upgraded from before the address became required), the store uses `{ countryCode: "ZZ", street: "Address not set", locality: "Unknown" }`. `ZZ` is the CLDR code for "unknown region" and never a real country. Dad warns at every start while an active company or warehouse still has it.
 
+### 4.2 Type `mltext` (Text (Multi-Language))
+
+A text kept in several languages, e.g. the description of an item (`server/schema/types/mltext.json`): an array of at most 50 entries `{ lang, text }`.
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `lang` | string `^[a-z]{2,3}(-[a-z0-9]{2,8})*$`, ≤ 35 | Code of a language (`base.language`), e.g. `de`, `en`, `pt-br` |
+| `text` | string 1–1,000 | The text in that language; a field can allow less (the description of an item: 200) |
+
+- A language appears **once** per text (`duplicate`) and must exist in `base.language` (`noReference`), checked in Go; inactive languages are not offered. An entry needs both its language and its text (`required`, e.g. at `description.1.text`); the form leaves out entries without a text. Without any entry the field is removed.
+- A language cannot be deleted while a text uses it (`list/catalog.go` adds the reference for every `mltext` field, own properties included).
+- **Shown** in the user's content language (`base.user preferences.contentLanguage`), else in the browser's language, else in English, else the first one there is. The detail panel shows every language; the editor has a row per language, with a list of the languages.
+- **Sorted** by the text in the content language, with the same fallback (`Query.lang`). Filters (`like`, `notLike`, `empty`, `notEmpty`) and the quick search look in every language. It cannot be grouped and has no aggregates.
+
 ### `base.schema`
 The applied schema version of each collection: `_id` (collection name), `version`, `appliedAt`, `appliedBy`.
 
@@ -241,7 +259,10 @@ A company that owns stock: a **3PL client**, or the operator itself.
 | `address` | address | **required**; the placeholder address (§4.1) until the real one is entered |
 | `vatId` | string | optional, e.g. `DE123456789` |
 | `gln` | string | optional GS1 Global Location Number, 13 digits |
+| `currency` | string `^[A-Z]{3}$` | **required** (v3), ISO 4217, e.g. `EUR`. The values of the company's items are in it; the upgrade and new companies start with `EUR`. It cannot change while an item of the company has a value (`inUse`) |
 | `active` | bool | Inactive companies cannot receive new stock or orders |
+
+The detail panel shows the items of a company (*Items*); a company cannot be deleted while it has items.
 
 ### `base.warehouse`
 A warehouse run by the operator. Any company can have stock in any warehouse, so a warehouse does not belong to a company.
@@ -293,6 +314,7 @@ A warehouse run by the operator. Any company can have stock in any warehouse, so
 | `lengthUnit` | `mm`, `cm`, `m`, `in`, `yd` | Lengths likewise |
 | `volumeUnit` | `ml`, `l`, `m³`, `gal`, `ft³` | Volumes likewise; optional (v13), missing: the browser's convention |
 | `openInSubTab` | bool, optional (since v7) | Records opened from a list open in a sub-tab instead of the detail panel. Missing = false; not stored while false |
+| `contentLanguage` | language code, optional (since v15) | The language texts in several languages (§4.2) are shown and sorted in. Missing or `""`: the browser's. Checked for its format only, so a language deleted later falls back the same way |
 
 Units only change what the user sees and types: a field keeps its stored unit (e.g. `maxWeightKg` in kg), and typed values are converted to it exactly (1 lb = 0.45359237 kg, 1 in = 0.0254 m). The filter's text expression keeps the stored units.
 
@@ -445,6 +467,52 @@ Indexes: `code_unique`, `parent`, `storeInSelector`, `replenishmentSelector`, `o
 - A type cannot be deleted while types are below it; the detail panel shows them as *Subtypes*. A selector cannot be deleted while an item type names it (*Item types (Store-In)*, *(Replenishment)*, *(Outbound)*).
 - Which selectors a type passes on to the types below it comes with their logic.
 
+### `mas.item`
+An **item**: the master data of goods of a company, by SKU. Menu point Masterdata › Items. Weights are stored in mg, measures in mm; both are shown and typed in the user's units.
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `company` | string | Code of the company the item belongs to (`base.company`); never changes. The company field of the list (§`base.user`, *Access to companies*) |
+| `sku` | string 1–40 | **Stock keeping unit**, unique per company (index `company_sku_unique`); never changes. No spaces at the start or end; case is kept |
+| `gtin` | string 1–20 | optional; the **EAN/GTIN/UPC**, as text (its digits are not checked). The same GTIN can be on several items; further codes are other IDs. v1 had a list: the upgrade keeps the first, the others become other IDs of type `GTIN` |
+| `otherIds` | object[] | optional; at most 50 further IDs `{ type, value }`: `type` (1–40) is free text that only says what kind of ID it is (e.g. `MPN`), `value` 1–100. Not unique. Shown as `MPN:A-100` |
+| `description`, `description2` | mltext (§4.2) | optional; texts of up to 200 and 1,000 characters. `description` is shown beside the SKU |
+| `dataStatus` | string | **Data check status**: `new` *New*, `receivable` *Can be received*, `storable` *Can be stored in*, `shippable` *Can be shipped*. New items start with `new`, or any of the others; every value can change to every other. What an item needs for each comes later with workflows |
+| `itemType` | string | Code of an item type that can be assigned (`mas.itemtype assignable`, else `filtered`); default `UNKNOWN` |
+| `abcClass` | string | optional; `A`, `B`, `C`, `obsolete` |
+| `netWeightMg`, `grossWeightMg` | int / long ≥ 0 | optional; the gross weight is never below the net weight (`belowNet`) |
+| `net`, `gross` | object | optional; **net** and **gross measures** `{ lengthMm, widthMm, heightMm }`, each ≥ 1: all three or none (`incomplete`) |
+| `foldable` | bool | The item can be folded |
+| `folded` | object[] | optional, only while `foldable`; 1–10 **folded measures** `{ lengthMm, widthMm, heightMm }` |
+| `nestable` | bool | **Can be stacked in itself** |
+| `nestOverheadMm` | int / long ≥ 0 | optional, only while `nestable`; **height overhead**: what each further item nested in it adds to the height |
+| `container` | bool | **Smaller items can be put in it** |
+| `inner` | object | optional, only while `container`; **inner measures**, all three or none. None exceeds the net measure, or without net measures the gross one (`exceedsOutside`) |
+| `customs` | object | `commodityCode` (6–14 digits: HS, CN or TARIC), `supplementaryUnit` (a supplementary unit of the EU Combined Nomenclature, e.g. `p/st`, `l alc. 100 %`), `supplementaryFactor` (> 0, supplementary units per item), `description` (≤ 512), `originCountry` (default **country of origin**, ISO 3166-1 alpha-2), all optional; the control flags `dualUse`, `dangerousGoods`, `excise`, `cbam`, `eudr` (bool, required) |
+| `values` | object | optional; `purchase`, `standard`, `customs`, `sales`, `insurance` (int / long / decimal ≥ 0, per piece) in the currency of the company. Lists show them with that currency (the row gets `company@currency`, `list.CurrencyKey`); they have no sum or average |
+| `active` | bool | |
+
+Indexes: `company_sku_unique`, `company_gtin`, `otherIds_value`, `itemType`, `dataStatus`.
+
+- A field that is used **only while** a yes/no field is yes (`folded`, `nestOverheadMm`, `inner`; `list.Field.ShownIf`) is hidden in the form while it is no, and saving removes its value then.
+- Removing all three values of a set of measures removes the object (`net`, not an empty `{}`).
+- Quick search: SKU, the descriptions in every language, the GTIN and the values of the other IDs.
+- The form shows the nesting and container fields together, under *Nesting*.
+- An item is **either foldable or nested**: `foldable` excludes `nestable` and `container` (`list.Field.Excludes`). The form disables the others while one is ticked; a save that has both is refused at the field it sets (`excludes`), or at both for an item from before.
+- An item type, a company and a language cannot be deleted while an item uses it; the item type and the company show the items as *Items*.
+
+### `base.language`
+A **language** that texts can be kept in (§4.2). Menu point Base › Languages. The codes are an exception to the uppercase codes elsewhere: ISO 639 and BCP 47 codes are lowercase, and the browser uses them so.
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `code` | string `^[a-z]{2,3}(-[a-z0-9]{2,8})*$`, ≤ 35 | Unique, e.g. `de`, or with a region or script, e.g. `pt-br`, `zh-hant` |
+| `name` | string 1–100 | English name, e.g. `German` |
+| `nativeName` | string ≤ 100 | optional, e.g. `Deutsch` |
+| `active` | bool | Inactive languages are not offered for texts |
+
+Index: `code_unique`. A language cannot be deleted while a text uses it; set it inactive instead.
+
 ### `base.collection`
 What admins add: one document per individual collection, and one per collection of YaWMS that has own properties or status values. Written only by `store.Live.SaveCustom`; see §8.
 
@@ -454,7 +522,7 @@ What admins add: one document per individual collection, and one per collection 
 | `title`, `description`, `icon` | string | Individual collections only: shown in the menu |
 | `active` | bool | `false`: the collection is disabled |
 | `history` | bool | Changes of its documents are kept |
-| `properties` | object[] | Own properties, at most 50: `name`, `title`, `type`, `active`, `required`, `hidden`, optional `index` and `unique`, and the settings of the type (§8) |
+| `properties` | object[] | Own properties, at most 50: `name`, `title`, `type` (v6: also `mltext`; v7: also `rows`), `active`, `required`, `hidden`, optional `index` and `unique`, and the settings of the type (§8); a table (`rows`) also `columns` (at most 10, schema type `propertyColumn`) and `maxRows` |
 | `statuses` | object[] | Own values and transitions of the status fields of YaWMS: `field`, `values`, `transitions` |
 
 ### `sys.comment`
@@ -561,7 +629,8 @@ All writes are versioned (actor `system:dad`), so each gets a `create` or `updat
 | `base.devicetype` | `PALLET_JACK` "Pallet jack" | missing | Manual or electric pallet jack; moves pallets at floor level only. `maxWeightKg: 2000` |
 | `base.devicetype` | `MANUAL` "Manual transport" | missing | By hand or with a trolley or cart, without powered equipment. `maxWeightKg: 25` |
 | `base.role` | `ADMIN` | missing | permissions `["*"]`, allowedDeviceTypes `["WEB"]` |
-| `base.company` | `OWN` "Own Company" | no company has `own: true`; never updated | `own: true`, placeholder address |
+| `base.company` | `OWN` "Own Company" | no company has `own: true`; never updated | `own: true`, placeholder address, currency `EUR` |
+| `base.language` | the 183 languages of ISO 639-1 (`store/languages.go`) | missing, each by code | code and English name, `active: true`; a language the admin made inactive stays inactive |
 | `base.warehouse` | `WH1` "Warehouse 1" | no warehouse exists; never updated | placeholder address, no time zone yet |
 | `base.selector` | `PALLETRACK` "Pallet rack" | missing | Store-In, can be used on `mas.hut.storeInSelector` |
 | `base.selector` | `PICKSHELF` "Picking shelf" | missing | Store-In, can be used on `mas.hut.storeInSelector` |
@@ -654,11 +723,13 @@ The menu point is a list like the others, with filter, grouping and saved views 
 
 **Individual collections** (`ind.<name>`) always have `code` (unique, set once) and the standard fields, plus their own properties. A new one starts with the property `name` (text, not required), which lists and references show beside the code; it can be changed and removed like the others, but its name and type stay. Collections from before `base.collection` v2 got it as a required property (`upgradeCustom`). Each one is a full list: filter, grouping, saved views, comments, documents, links, scratchpad, command bar. They are **disabled, never deleted**: a disabled one is gone from the menu and its API answers as for an unknown list, but its documents, history, views and rights stay, and enabling it brings everything back.
 
-**Own properties of collections of YaWMS** are possible for the collections with a list: `base.company`, `base.warehouse`, `base.user`, `base.role`, `base.devicetype`, `base.device`, `base.strategy`, `base.selector`, `mas.hut`, `mas.hutstack` and `mas.itemtype`. They are stored as `ind_<name>`, so a field that YaWMS adds later cannot collide.
+**Own properties of collections of YaWMS** are possible for the collections with a list: `base.company`, `base.warehouse`, `base.user`, `base.role`, `base.devicetype`, `base.device`, `base.strategy`, `base.selector`, `base.language`, `mas.hut`, `mas.hutstack`, `mas.item` and `mas.itemtype`. They are stored as `ind_<name>`, so a field that YaWMS adds later cannot collide.
 
 | Type | Settings | Stored as |
 |------|----------|-----------|
 | `text`, `longtext` | min. and max. length (at most 1,000 and 10,000) | string |
+| `mltext` | min. and max. length of each text (at most 1,000) | `{ lang, text }[]` (§4.2); no index |
+| `rows` (Table) | rows at most (1–100, default 20); 1–10 columns, each with name, title, type (`text`, `int`, `number`, `currency`, `date`, `bool`, `choice`, `link`), Required and the settings of its type | object[]: a row has a value per column, under the column's name; no index |
 | `int` | min, max, kind of unit | long |
 | `number` | min, max, decimals, kind of unit | decimal |
 | `currency` | currency (ISO 4217, fixed per property), min, max | decimal |
@@ -672,6 +743,7 @@ The menu point is a list like the others, with filter, grouping and saved views 
 | `link` | max. length | string (http and https only) |
 
 - **Name and type never change** after the first save; neither do a reference's target and the key of a value.
+- **Tables** (`rows`): each row is checked against the columns when a record is saved, a required column in every row (errors at `<property>.<row>.<column>`); a yes/no column stores only yes, so it is never required and has no default, nor has a choice column. Columns are always active and shown and have no index. The quick search looks in the text columns, and the filter offers *like* and *empty* on the whole table. A column can be added at any time; removing or narrowing it (fewer rows, a shorter text, fewer values, fewer decimals, other day limits, another currency) is refused while records are in the way, with their number, like a property. The name, type and unit of a saved column never change.
 - **Units**: a number is a weight, a length or a volume, or has no unit. Its values are stored in kg, m or l and shown, filtered and entered in each user's preferred unit (settings, Units). Like the type, the unit never changes after the first save; units from before stay as they are.
 - **Index and Unique**: a property can get an index (`idx_<field>`), e.g. to filter fast; a reference or selector always has one (`ref_<field>`). The quick search looks in own texts and in indexed properties, except yes/no and date-times: a choice or status by the titles of its values, a number by its digits as stored (in the base unit; a decimal comma counts as a point), a date as `YYYY-MM-DD`, a reference or selector by the code. **Unique** needs the index and makes it unique (`uniq_<field>`, partial: records without a value do not count), so no two records have the same value; a duplicate is refused at the field. It cannot be switched on while records share a value (with their number). Long texts cannot have an index; yes/no, choices, statuses and selectors cannot be unique. Switched off, the index is dropped.
 - **Required** means shown and in use: a required property is neither hidden by default nor inactive. A status is required unless the admin unticks it.

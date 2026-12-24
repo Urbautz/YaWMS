@@ -536,3 +536,163 @@ func TestCollectionRights(t *testing.T) {
 		t.Errorf("CLERK = %v, %v", p, err)
 	}
 }
+
+// crates is an individual collection with a table property: the crates of
+// a pallet, with a label, a weight, a day, a yes/no and a choice column.
+func crates() CustomCollection {
+	return CustomCollection{
+		Collection: "ind.crates", Title: "Crates", Icon: "pallet", Active: true, History: true,
+		Properties: []Property{NameProperty(), {Name: "crates", Title: "Crates", Type: PropRows, Active: true, MaxRows: 5, Columns: []Property{
+			{Name: "label", Title: "Label", Type: PropText, Required: true, MaxLength: 10},
+			{Name: "weight", Title: "Weight", Type: PropNumber, Unit: "kg", Decimals: ptr(2), Hidden: true, Index: true},
+			{Name: "packed", Title: "Packed", Type: PropDate},
+			{Name: "fragile", Title: "Fragile", Type: PropBool, Required: true, Default: "true"},
+			{Name: "size", Title: "Size", Type: PropChoice, Options: []StatusValue{{Value: "s", Title: "S"}, {Value: "l", Title: "L"}}},
+		}}},
+	}
+}
+
+func TestTableProperty(t *testing.T) {
+	files := loadDefs(t)
+	base := defOf(t, files, CollConfig)
+	// A column is shown and active, without index and default; yes/no never required.
+	c := crates()
+	c.normalize()
+	cols := c.Properties[1].Columns
+	if w := cols[1]; !w.Active || w.Hidden || w.Index {
+		t.Errorf("weight column: %+v", w)
+	}
+	if f := cols[3]; f.Required || f.Default != "" {
+		t.Errorf("yes/no column: %+v", f)
+	}
+	if cols[0].MaxLength != 10 || !cols[0].Required {
+		t.Errorf("label column: %+v", cols[0])
+	}
+	if issues := c.check(&base, nil); len(issues) > 0 {
+		t.Fatalf("crates: %v", issues)
+	}
+	if idx, _ := Indexable(PropRows); idx {
+		t.Error("a table can have an index")
+	}
+	s, ok := c.Properties[1].schema()
+	at := func(d bson.D, path ...string) any {
+		var v any = d
+		for _, k := range path {
+			x, _ := v.(bson.D)
+			v = lookup(x, k)
+		}
+		return v
+	}
+	if !ok || at(s, "maxItems") != int32(5) || at(s, "items", "additionalProperties") != false ||
+		at(s, "items", "properties", "label", "maxLength") != int32(10) || at(s, "items", "properties", "size", "enum") == nil {
+		t.Errorf("schema: %v", s)
+	}
+	n := crates()
+	n.Properties[1].MaxRows = 0
+	if n.normalize(); n.Properties[1].MaxRows != defaultMaxRows {
+		t.Errorf("default rows: %d", n.Properties[1].MaxRows)
+	}
+
+	for name, tt := range map[string]struct {
+		edit func(p *Property)
+		want string
+	}{
+		"no columns":     {func(p *Property) { p.Columns = nil }, "properties.1.columns: required"},
+		"too many":       {func(p *Property) { p.Columns = slices.Repeat(p.Columns[:1], 11) }, "properties.1.columns: tooMany"},
+		"rows":           {func(p *Property) { p.MaxRows = 101 }, "properties.1.maxRows: outOfRange"},
+		"column type":    {func(p *Property) { p.Columns[0].Type = PropStatus }, "properties.1.columns.0.type: invalid"},
+		"nested table":   {func(p *Property) { p.Columns[0].Type = PropRows }, "properties.1.columns.0.type: invalid"},
+		"column name":    {func(p *Property) { p.Columns[0].Name = "Label" }, "properties.1.columns.0.name: invalid"},
+		"same name":      {func(p *Property) { p.Columns[1].Name = "label" }, "properties.1.columns.1.name: duplicate"},
+		"same title":     {func(p *Property) { p.Columns[1].Title = "LABEL" }, "properties.1.columns.1.title: duplicate"},
+		"no title":       {func(p *Property) { p.Columns[1].Title = " " }, "properties.1.columns.1.title: required"},
+		"column setting": {func(p *Property) { p.Columns[0].MaxLength = 5000 }, "properties.1.columns.0.maxLength: outOfRange"},
+		"no values":      {func(p *Property) { p.Columns[4].Options = nil }, "properties.1.columns.4.options: required"},
+		"column unit":    {func(p *Property) { p.Columns[1].Unit = "pcs" }, "properties.1.columns.1.unit: invalid"},
+	} {
+		c := crates()
+		tt.edit(&c.Properties[1])
+		c.normalize()
+		if err := (&DefinitionError{Issues: c.check(&base, nil)}).Error(); !strings.Contains(err, tt.want) {
+			t.Errorf("%s: %q, want %q", name, err, tt.want)
+		}
+	}
+	// The type and unit of a saved column stay.
+	old, now := crates(), crates()
+	old.normalize()
+	now.Properties[1].Columns[0].Type, now.Properties[1].Columns[1].Unit = PropLink, "g"
+	now.normalize()
+	if err := (&DefinitionError{Issues: now.check(nil, &old)}).Error(); !strings.Contains(err, "properties.1.columns.0.type: immutable") ||
+		!strings.Contains(err, "properties.1.columns.1.unit: immutable") {
+		t.Error(err)
+	}
+}
+
+// TestSaveTableProperty (MongoDB): the validator checks the rows; a column
+// cannot be removed or narrowed while records are in the way.
+func TestSaveTableProperty(t *testing.T) {
+	t.Parallel()
+	ctx, _, live, save := customDB(t)
+	p, err := save(crates())
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := live.Current(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := func(kv ...any) bson.D {
+		out := bson.D{}
+		for i := 0; i < len(kv); i += 2 {
+			out = append(out, e(kv[i].(string), kv[i+1]))
+		}
+		return out
+	}
+	if _, err := d.Store.InsertVersioned(ctx, "ind.crates", bson.D{e("code", "P1"), e("crates", bson.A{
+		row("label", "A", "weight", bson.D{}, "packed", "2026-12-01"),
+	})}, "user:anna"); err == nil {
+		t.Error("the validator accepted an object as weight")
+	}
+	if _, err := d.Store.InsertVersioned(ctx, "ind.crates", bson.D{e("code", "P1"), e("crates", bson.A{row("label", "A", "colour", "red")})}, "user:anna"); err == nil {
+		t.Error("the validator accepted an unknown column")
+	}
+	dec, _ := bson.ParseDecimal128("12.25")
+	if _, err := d.Store.InsertVersioned(ctx, "ind.crates", bson.D{e("code", "P1"), e("crates", bson.A{
+		row("label", "A", "weight", dec, "packed", "2026-12-01", "size", "l"),
+		row("label", "B", "fragile", true),
+	})}, "user:anna"); err != nil {
+		t.Fatal(err)
+	}
+
+	change := func(edit func(cols *[]Property, p *Property)) error {
+		t.Helper()
+		c := p
+		c.Properties = slices.Clone(p.Properties)
+		c.Properties[1].Columns = slices.Clone(p.Properties[1].Columns)
+		edit(&c.Properties[1].Columns, &c.Properties[1])
+		saved, err := save(c)
+		if err == nil {
+			p = saved
+		}
+		return err
+	}
+	wantIssue(t, change(func(cols *[]Property, _ *Property) { *cols = slices.Delete(*cols, 2, 3) }), "properties.1.columns.removed.packed", IssueInUse, 1)
+	wantIssue(t, change(func(cols *[]Property, _ *Property) { (*cols)[1].Decimals = ptr(1) }), "properties.1.columns.1.decimals", IssueViolated, 1)
+	wantIssue(t, change(func(cols *[]Property, _ *Property) { (*cols)[2].Max = "2026-11-30" }), "properties.1.columns.2", IssueViolated, 1)
+	wantIssue(t, change(func(cols *[]Property, _ *Property) { (*cols)[4].Options = (*cols)[4].Options[:1] }), "properties.1", IssueViolated, 1)
+	wantIssue(t, change(func(cols *[]Property, _ *Property) { (*cols)[0].MinLength = 2 }), "properties.1", IssueViolated, 1)
+	wantIssue(t, change(func(_ *[]Property, p *Property) { p.MaxRows = 1 }), "properties.1", IssueViolated, 1)
+	// A new column, more rows and wider limits are fine; then the new one, unused, can go.
+	if err := change(func(cols *[]Property, p *Property) {
+		*cols = append(*cols, Property{Name: "note", Title: "Note", Type: PropText})
+		p.MaxRows, (*cols)[0].MaxLength = 10, 20
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := change(func(cols *[]Property, _ *Property) { *cols = (*cols)[:5] }); err != nil {
+		t.Fatal(err)
+	}
+	if cols := p.Properties[1].Columns; len(cols) != 5 || cols[4].Name != "size" || cols[0].MaxLength != 20 || p.Properties[1].MaxRows != 10 {
+		t.Errorf("saved: %+v", p.Properties[1])
+	}
+}

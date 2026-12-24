@@ -3,6 +3,7 @@ package list
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -77,6 +78,7 @@ func NewCatalog(defs []store.Collection, custom []store.CustomCollection) *Catal
 		}
 	}
 	c.addReferences()
+	c.addLanguageReferences()
 	for _, l := range c.lists {
 		l.findCompanyField()
 	}
@@ -108,8 +110,10 @@ func (l *List) addProperties(doc store.CustomCollection, d store.Collection) {
 		if p.Unique {
 			l.Unique = append(l.Unique, name)
 		}
-		// Texts, and what has an index (a reference or selector always has one), but yes/no and times.
-		if t := l.Fields[at-1].Type; t == TypeString || t == TypeText ||
+		// Texts (a table: if it has text columns), and what has an index
+		// (a reference or selector always has one), but yes/no and times.
+		f := l.Fields[at-1]
+		if t := f.Type; t == TypeString || t == TypeText || t == TypeMLText || t == TypeRows && len(f.textFields()) > 0 ||
 			(p.Index || p.Type.IsReference()) && t != TypeBool && t != TypeDateTime {
 			l.Search = append(l.Search, name)
 		}
@@ -144,6 +148,10 @@ func propertyField(name string, p store.Property) Field {
 		f.Type = TypeString
 	case store.PropLongText:
 		f.Type = TypeText
+	case store.PropMLText:
+		ml := mltextField(name, p.Title, p.MaxLength, TypeString)
+		ml.Fields[1].MinLength = max(p.MinLength, 1)
+		f.Type, f.Fields, f.MaxRows, f.Join, f.MinLength, f.MaxLength = ml.Type, ml.Fields, ml.MaxRows, ml.Join, 0, 0
 	case store.PropLink:
 		f.Type, f.Link = TypeString, true
 	case store.PropInt:
@@ -168,6 +176,11 @@ func propertyField(name string, p store.Property) Field {
 		f.Type, f.RefersTo, f.Pattern, f.MaxLength = TypeCode, p.RefersTo, codePattern, 32
 	case store.PropSelector: // the filter: addReferences
 		f.Type, f.RefersTo, f.Pattern, f.MaxLength = TypeCodes, store.CollSelector, codePattern, 32
+	case store.PropRows:
+		f.Type, f.MaxRows, f.Join = TypeRows, p.MaxRows, " · "
+		for _, c := range p.Columns {
+			f.Fields = append(f.Fields, propertyField(c.Name, c))
+		}
 	}
 	return f
 }
@@ -205,6 +218,25 @@ func (c *Catalog) addReferences() {
 			}
 			if f, ok := from.Field(ref.Field); ok {
 				f.targetFilter = filter
+			}
+		}
+	}
+}
+
+// addLanguageReferences enters every Multi Language Text of the lists at the
+// languages, so that a language in use is not deleted: "<list> (<field>)".
+func (c *Catalog) addLanguageReferences() {
+	langs, ok := c.lists[store.CollLanguage]
+	if !ok {
+		return
+	}
+	ids := slices.Sorted(maps.Keys(c.lists))
+	for _, id := range ids {
+		l := c.lists[id]
+		for _, f := range l.Fields {
+			if f.Type == TypeMLText {
+				langs.References = append(langs.References,
+					Reference{Collection: l.Collection, Field: f.Name + "." + MLTextLang, Title: l.Title + " (" + f.Title + ")"})
 			}
 		}
 	}

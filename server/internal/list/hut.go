@@ -37,15 +37,47 @@ const (
 // another one.
 var zeroDecimals = 0
 
+// measureDims are the names and titles of length, width and height in mm.
+var measureDims = []struct{ name, title string }{{"lengthMm", "length"}, {"widthMm", "width"}, {"heightMm", "height"}}
+
 // measureFields are length, width and height in mm of the embedded object
 // prefix, under the heading group; hidden unless shown.
 func measureFields(prefix, group string, shown bool) []Field {
 	var out []Field
-	for _, d := range []struct{ name, title string }{{"lengthMm", "length"}, {"widthMm", "width"}, {"heightMm", "height"}} {
+	for _, d := range measureDims {
 		out = append(out, Field{Name: prefix + "." + d.name, Title: group + " " + d.title, Type: TypeInt, Unit: "mm",
 			Required: true, Positive: true, Decimals: &zeroDecimals, Group: group, Hidden: !shown})
 	}
 	return out
+}
+
+// optionalMeasureFields are measureFields that may be left out, all three
+// together (checkMeasures): titled "<title> length" …, hidden, used only
+// while the bool field shownIf is true (none: always).
+func optionalMeasureFields(prefix, title, group, shownIf string) []Field {
+	var out []Field
+	for _, d := range measureDims {
+		out = append(out, Field{Name: prefix + "." + d.name, Title: title + " " + d.title, Type: TypeInt, Unit: "mm",
+			Positive: true, Decimals: &zeroDecimals, Group: group, Hidden: true, ShownIf: shownIf})
+	}
+	return out
+}
+
+// checkMeasures reports the missing measures of the embedded object prefix
+// where it has some but not all three (ReasonIncomplete), in errs.
+func checkMeasures(r Row, prefix string, errs map[string]string) {
+	var missing []string
+	for _, d := range measureDims {
+		if _, ok := r[prefix+"."+d.name].(int64); !ok {
+			missing = append(missing, prefix+"."+d.name)
+		}
+	}
+	if len(missing) == len(measureDims) {
+		return
+	}
+	for _, m := range missing {
+		errs[m] = ReasonIncomplete
+	}
 }
 
 // flexibleFields say which dimensions can be smaller than the stored measures.

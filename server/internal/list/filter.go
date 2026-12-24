@@ -188,7 +188,7 @@ func (c *compiler) condition(f *Field, n *Node) (bson.D, string) {
 		if isText(f.Type) {
 			empty = append(empty, "")
 		}
-		if f.Type == TypeCodes {
+		if f.Type == TypeCodes || isTable(f.Type) {
 			empty = append(empty, bson.A{})
 		}
 		if n.Op == OpEmpty {
@@ -253,6 +253,14 @@ func (c *compiler) condition(f *Field, n *Node) (bson.D, string) {
 			return nil, reason
 		}
 		re := bson.Regex{Pattern: LikePattern(s), Options: "i"}
+		if isTable(f.Type) {
+			// A row with a text like the value: in one of the text sub-fields.
+			like := tableMatch(f, re)
+			if n.Op == OpLike {
+				return like, ""
+			}
+			return bson.D{{Key: "$nor", Value: bson.A{like}}}, ""
+		}
 		if n.Op == OpLike {
 			return field(re), ""
 		}
@@ -499,8 +507,29 @@ func searchField(l *List, name, w string) bson.D {
 		}}}}}
 	case TypeBool, TypeDateTime:
 		return nil
+	case TypeRows, TypeMLText:
+		if len(f.textFields()) == 0 {
+			return nil
+		}
+		return tableMatch(f, contains)
 	}
 	return bson.D{{Key: name, Value: contains}}
+}
+
+// tableMatch matches the documents of which a row of the table field f has
+// v (a value or a regular expression) in one of its text sub-fields.
+func tableMatch(f *Field, v any) bson.D {
+	var or bson.A
+	for _, sf := range f.textFields() {
+		or = append(or, bson.D{{Key: f.Name + "." + sf.Name, Value: v}})
+	}
+	switch len(or) {
+	case 0:
+		return bson.D{{Key: "_id", Value: bson.D{{Key: "$exists", Value: false}}}} // nothing
+	case 1:
+		return or[0].(bson.D)
+	}
+	return bson.D{{Key: "$or", Value: or}}
 }
 
 // and combines match documents, leaving out empty ones.

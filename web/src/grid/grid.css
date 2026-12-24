@@ -1578,6 +1578,11 @@ yawms-record {
   & > .rec-label {
     grid-column: 1;
   }
+
+  /* used only while the yes/no field it depends on is yes */
+  &[hidden] {
+    display: none;
+  }
 }
 
 /* as high as a control, so the label lines up with its first line */
@@ -1927,6 +1932,85 @@ yawms-record {
 }
 
 .rec-invalid .rec-codes-edit {
+  border-color: var(--c-danger);
+}
+
+/* The rows of a table field (other IDs, folded measures, texts in several languages) */
+.rec-rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+
+  & > li {
+    display: flex;
+    align-items: baseline;
+    gap: var(--sp-2);
+  }
+}
+
+.rec-lang {
+  flex: none;
+  font-family: var(--font-mono);
+}
+
+.rec-table {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  min-width: 0;
+
+  & > table {
+    width: 100%;
+    border-collapse: collapse;
+  }
+
+  & th {
+    padding: 0 var(--sp-2) var(--sp-1) 0;
+    color: var(--c-text-muted);
+    font-size: var(--fs-sm);
+    font-weight: normal;
+    text-align: left;
+  }
+
+  & td {
+    padding: 0 var(--sp-2) var(--sp-2) 0;
+    vertical-align: top;
+  }
+
+  /* the language: a short code; headings and cells alike, so that the
+     headings keep their place while there is no row */
+  & :is(th, td).rec-t-code {
+    width: 9em;
+  }
+
+  /* "+" after the headings, × at the end of each row: square buttons as high as an input */
+  & .rec-row-button {
+    justify-content: center;
+    width: var(--control-h);
+    padding: 0;
+  }
+
+  & :is(th, td):last-child {
+    width: 1%;
+    padding-right: 0;
+    vertical-align: middle;
+  }
+
+  & :is(th, td).rec-t-bool {
+    width: 1%;
+  }
+
+  & td.rec-t-bool {
+    text-align: center;
+    vertical-align: middle;
+  }
+}
+
+.rec-invalid .rec-table .rec-control {
   border-color: var(--c-danger);
 }
 

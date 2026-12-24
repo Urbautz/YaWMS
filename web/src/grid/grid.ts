@@ -44,7 +44,7 @@
 import { aggOf, aggRequest, aggText, clampFrozen, maxFrozen } from "./aggregate.ts";
 import { copyText } from "./clipboard.ts";
 import { type ColumnLayout, openColumnDialog } from "./columns.ts";
-import { codesSummary, fieldTitle, formatCount, formatKey, formatValue, isNumeric, linkHref, numberInput } from "./format.ts";
+import { codesSummary, fieldTitle, formatCount, formatKey, formatValue, isNumeric, linkHref, numberInput, tableText } from "./format.ts";
 import { GridModel, type GroupNode, type Line, visibleRange } from "./model.ts";
 import { closeMenu, icon, iconButton, type MenuEntry, openMenu, separator } from "./popup.ts";
 import type { AggFn, Aggregates, DataSource, FieldDef, FilterGroup, Row, SortKey, ViewState } from "./types.ts";
@@ -87,6 +87,8 @@ const defaultWidths: Record<FieldDef["type"], number> = {
   code: 130,
   string: 200,
   text: 260,
+  rows: 220,
+  mltext: 260,
   number: 120,
   int: 90,
   bool: 80,
@@ -846,7 +848,7 @@ export class YawmsGrid extends HTMLElement {
         sr.textContent = formatValue(f, v);
         c.append(sr);
       } else {
-        const text = formatValue(f, v);
+        const text = formatValue(f, v, row);
         const href = linkHref(f, v);
         if (href) {
           const a = document.createElement("a");
@@ -857,7 +859,8 @@ export class YawmsGrid extends HTMLElement {
           a.tabIndex = -1;
           c.append(a);
         } else c.textContent = (f.type === "codes" && Array.isArray(v) && codesSummary(v)) || text; // many codes: "12 entries"
-        if (f.type === "string" || f.type === "text" || f.type === "codes") c.title = text;
+        if (f.type === "string" || f.type === "text" || f.type === "codes" || f.type === "rows") c.title = text;
+        else if (f.type === "mltext") c.title = tableText(f, v); // every language: "de: Kiste, en: Box"
       }
       cells.push(c);
     });

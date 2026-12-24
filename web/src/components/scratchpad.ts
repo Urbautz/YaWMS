@@ -22,7 +22,7 @@ import {
   type ScratchpadEntry,
   type ScratchpadObject,
 } from "../core/scratchpad.ts";
-import { formatTime } from "../grid/format.ts";
+import { formatTime, mltextShown } from "../grid/format.ts";
 import type { Row } from "../grid/types.ts";
 import { messageBar } from "./messagebar.ts";
 import { icon, text } from "./newtab.ts";
@@ -48,7 +48,7 @@ const strings = {
 
 /** The scratchpad object for row of a list: its code (key field) and name (label field), as they are now. */
 export function scratchpadObject(meta: { id: string; key: string; label: string }, row: Row): ScratchpadObject {
-  const str = (v: unknown): string => (v === null || v === undefined ? "" : String(v)).slice(0, 200);
+  const str = (v: unknown): string => mltextShown(v).slice(0, 200); // a Multi Language Text: in the content language
   const code = str(row[meta.key]);
   const name = meta.label !== meta.key ? str(row[meta.label]) : "";
   return { list: meta.id, id: row.id, code, ...(name ? { name } : {}) };

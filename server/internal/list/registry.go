@@ -77,6 +77,8 @@ var systemLists = map[string]*List{
 	store.CollHUType:   huTypeList(),
 	store.CollHUStack:  huStackList(),
 	store.CollItemType: itemTypeList(),
+	store.CollItem:     itemList(),
+	store.CollLanguage: languageList(),
 	store.CollStrategy: strategyList(),
 	store.CollSelector: selectorList(),
 	"base.devicetype": {
@@ -145,6 +147,8 @@ var systemLists = map[string]*List{
 			},
 			addressFields,
 			[]Field{
+				{Name: "currency", Title: "Currency", Type: TypeCode, Required: true, Pattern: "^[A-Z]{3}$", MaxLength: 3,
+					Default: store.DefaultCurrency, Hidden: true},
 				{Name: "vatId", Title: "VAT ID", Type: TypeString, Pattern: "^[A-Z]{2}[A-Za-z0-9+*.]{2,13}$", Hidden: true, Description: "e.g. DE123456789"},
 				glnField, activeField,
 			},
@@ -156,9 +160,11 @@ var systemLists = map[string]*List{
 		Omitted:     addressOmitted,
 		References: []Reference{
 			{Collection: "base.user", Field: "companies", Title: "Users", List: "base.user"},
+			{Collection: store.CollItem, Field: "company", Title: "Items", List: store.CollItem},
 		},
 		// Without its own company, YaWMS would create a new one at the next start.
-		Locks: []Lock{{Field: "own", Values: []any{true}, DeleteOnly: true}},
+		Locks:  []Lock{{Field: "own", Values: []any{true}, DeleteOnly: true}},
+		verify: verifyCompany,
 	},
 	"base.warehouse": {
 		ID:         "base.warehouse",

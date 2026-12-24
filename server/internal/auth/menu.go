@@ -66,10 +66,12 @@ var Menu = []Area{
 		{ID: "base.device", Title: "Devices", Icon: "devices"},
 		{ID: "base.strategy", Title: "Strategies", Icon: "strategy"},
 		{ID: "base.selector", Title: "Selectors", Icon: "alt_route"},
+		{ID: "base.language", Title: "Languages", Icon: "translate"},
 		{ID: "base.collection", Title: "Collections", Icon: "dataset_linked"},
 		{ID: "base.config", Title: "System configuration", Icon: "tune"},
 	}},
 	{ID: "mas", Title: "Masterdata", Icon: "fact_check", Items: []Item{
+		{ID: "mas.item", Title: "Items", Icon: "bookmark_stacks"},
 		{ID: "mas.hut", Title: "Handling unit types", Icon: "pallet"},
 		{ID: "mas.hutstack", Title: "HU type stacking", Icon: "horizontal_split"},
 		{ID: "mas.itemtype", Title: "Item types", Icon: "lan"},

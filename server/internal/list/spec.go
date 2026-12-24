@@ -15,6 +15,7 @@ package list
 import (
 	"context"
 	"slices"
+	"strings"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
@@ -51,7 +52,27 @@ const (
 	// "does not contain", in "contains one of", notIn "contains none of",
 	// like "a value is like"; empty: no values. Not groupable.
 	TypeCodes FieldType = "codes"
+	// TypeRows is a small table: a list of rows, each an object of the
+	// sub-fields (Fields), e.g. the other IDs of an item. Rows whose
+	// sub-fields are all empty are dropped. In a filter, like matches a row
+	// with a text sub-field like the value; empty: no rows. Not groupable.
+	TypeRows FieldType = "rows"
+	// TypeMLText is a Multi Language Text (schema type mltext): rows of a
+	// language (sub-field lang, a code of base.language) and the text in it
+	// (sub-field text), each language once. A list sorts it by the text in
+	// the request's language; the filter and the quick search look in all
+	// languages. Not groupable.
+	TypeMLText FieldType = "mltext"
 )
+
+// Names of the sub-fields of a Multi Language Text.
+const (
+	MLTextLang = "lang"
+	MLTextText = "text"
+)
+
+// isTable reports whether a field of type t holds rows (TypeRows, TypeMLText).
+func isTable(t FieldType) bool { return t == TypeRows || t == TypeMLText }
 
 // Filter operators (filter.go).
 const (
@@ -83,6 +104,8 @@ var opsByType = map[FieldType][]string{
 	TypeDate:     {OpEq, OpNe, OpGt, OpGe, OpLt, OpLe, OpBetween, OpIn, OpNotIn, OpEmpty, OpNotEmpty},
 	TypeChoice:   {OpEq, OpNe, OpIn, OpNotIn, OpEmpty, OpNotEmpty},
 	TypeCodes:    {OpEq, OpNe, OpIn, OpNotIn, OpLike, OpNotLike, OpEmpty, OpNotEmpty},
+	TypeRows:     {OpLike, OpNotLike, OpEmpty, OpNotEmpty},
+	TypeMLText:   {OpLike, OpNotLike, OpEmpty, OpNotEmpty},
 }
 
 // Field is one field of a listed collection: a column of the grid, a
@@ -154,6 +177,55 @@ type Field struct {
 	// enforces them (store.StatusRules).
 	Initial     []string            `json:"initial,omitempty"`
 	Transitions map[string][]string `json:"transitions,omitempty"`
+	// Fields are the sub-fields of the rows of a TypeRows or TypeMLText
+	// field (code, string, int or number; Name is the key in the row). The
+	// client gets them in MetaField.Fields.
+	Fields []Field `json:"-"`
+	// MaxRows bounds the rows of a TypeRows or TypeMLText field.
+	MaxRows int `json:"maxRows,omitempty"`
+	// Join is put between the values of a row where the rows are shown as
+	// text, e.g. ":" (MPN:A-100) or " × " (600 × 400 × 300).
+	Join string `json:"join,omitempty"`
+	// ShownIf names a bool field: the field is used only while that one is
+	// true. The form hides it otherwise, and a save removes its value then
+	// (Engine.Save).
+	ShownIf string `json:"shownIf,omitempty"`
+	// Excludes names bool fields that cannot be true while this bool field
+	// is: at most one of them is (both ways). The form disables the others
+	// while one is ticked; a save that has two refuses them (Engine.verify).
+	Excludes []string `json:"excludes,omitempty"`
+	// CurrencyOf names a reference field to base.company: the number is an
+	// amount in that company's currency (base.company currency), which every
+	// row carries under CurrencyKey(CurrencyOf). Without a sum or average:
+	// the rows may have different currencies.
+	CurrencyOf string `json:"currencyOf,omitempty"`
+}
+
+// CurrencyKey is the key of a row under which the currency of the company
+// named by the reference field ref comes (Field.CurrencyOf), e.g.
+// "company@currency".
+func CurrencyKey(ref string) string { return ref + "@currency" }
+
+// textFields are the sub-fields of a table that hold texts: the like filter
+// and the quick search look in them.
+func (f *Field) textFields() []*Field {
+	var out []*Field
+	for i := range f.Fields {
+		if sf := &f.Fields[i]; isText(sf.Type) && (f.Type != TypeMLText || sf.Name == MLTextText) {
+			out = append(out, sf)
+		}
+	}
+	return out
+}
+
+// subField returns the sub-field name of a table field.
+func (f *Field) subField(name string) (*Field, bool) {
+	for i := range f.Fields {
+		if f.Fields[i].Name == name {
+			return &f.Fields[i], true
+		}
+	}
+	return nil, false
 }
 
 // IsStatus reports whether the field is a status field.
@@ -169,14 +241,25 @@ func (f *Field) option(v string) (store.StatusValue, bool) {
 	return store.StatusRules{Values: f.Options}.Value(v)
 }
 
-// Ops returns the filter operators the field allows.
-func (f *Field) Ops() []string { return opsByType[f.Type] }
+// Ops returns the filter operators the field allows: of a table without
+// texts (measures) only empty and not empty.
+func (f *Field) Ops() []string {
+	if f.Type == TypeRows && len(f.textFields()) == 0 {
+		return []string{OpEmpty, OpNotEmpty}
+	}
+	return opsByType[f.Type]
+}
 
 // Groupable reports whether the list can be grouped by the field.
-func (f *Field) Groupable() bool { return f.Type != TypeText && f.Type != TypeCodes }
+func (f *Field) Groupable() bool {
+	return f.Type != TypeText && f.Type != TypeCodes && !isTable(f.Type)
+}
 
-// summable reports whether the field's aggregates include a sum.
-func (f *Field) summable() bool { return f.Type == TypeNumber || f.Type == TypeInt }
+// summable reports whether the field's aggregates include a sum: numbers,
+// but not amounts in the currencies of their records.
+func (f *Field) summable() bool {
+	return (f.Type == TypeNumber || f.Type == TypeInt) && f.CurrencyOf == ""
+}
 
 func (f *Field) allows(op string) bool { return slices.Contains(f.Ops(), op) }
 
@@ -305,11 +388,38 @@ func (l *List) Field(name string) (*Field, bool) {
 	return nil, false
 }
 
-// MetaField is a field as the client sees it.
+// fieldOrSub returns the field name, or the sub-field "<table>.<sub>" of a
+// table field (e.g. description.lang): what a reference may be.
+func (l *List) fieldOrSub(name string) (*Field, bool) {
+	if f, ok := l.Field(name); ok {
+		return f, true
+	}
+	top, sub, ok := strings.Cut(name, ".")
+	if !ok {
+		return nil, false
+	}
+	f, ok := l.Field(top)
+	if !ok || !isTable(f.Type) {
+		return nil, false
+	}
+	return f.subField(sub)
+}
+
+// MetaField is a field as the client sees it; a table with its sub-fields.
 type MetaField struct {
 	Field
-	Ops       []string `json:"ops"`
-	Groupable bool     `json:"groupable"`
+	Ops       []string    `json:"ops"`
+	Groupable bool        `json:"groupable"`
+	Fields    []MetaField `json:"fields,omitempty"`
+}
+
+// metaField returns f as the client sees it.
+func metaField(f Field) MetaField {
+	m := MetaField{Field: f, Ops: f.Ops(), Groupable: f.Groupable()}
+	for _, sf := range f.Fields {
+		m.Fields = append(m.Fields, metaField(sf))
+	}
+	return m
 }
 
 // Meta is the description of a list for the client.
@@ -357,7 +467,7 @@ func (l *List) Meta() Meta {
 	m := Meta{ID: l.ID, Title: l.Title, Key: l.Key, Label: l.Label, DefaultSort: l.DefaultSort, Search: l.Search, History: l.History, Limits: limits,
 		CompanyField: l.CompanyField, Unique: append([]string{}, l.Unique...)}
 	for _, f := range l.Fields {
-		m.Fields = append(m.Fields, MetaField{Field: f, Ops: f.Ops(), Groupable: f.Groupable()})
+		m.Fields = append(m.Fields, metaField(f))
 	}
 	m.Related = []Relation{}
 	m.Locks = append([]Lock{}, l.Locks...)

@@ -2,17 +2,21 @@
 // opened by the gear in the main menu: the user's preferences
 // (grid/prefs.ts), in tabs (WAI-ARIA tabs, automatic activation): Formats
 // (numbers, amounts, dates and times, units; every choice shows an example
-// in the formats chosen) and Lists. Nothing changes until Save, which stores
+// in the formats chosen) and UI Settings. Nothing changes until Save, which stores
 // all tabs at once for the user (POST /api/preferences) and shows the page
 // anew ("yawms:preferences", core/preferences.ts).
 //
 // "Use my browser's conventions" fills in what the browser's language
 // suggests; it too takes effect only with Save.
+//
+// The language of Text (Multi-Language) fields (item descriptions), in UI
+// Settings, offers the active languages of base.language (GET /api/languages).
 
-import { errorCode } from "../core/api.ts";
+import { api, errorCode } from "../core/api.ts";
 import { byId } from "../core/dom.ts";
 import { loadPreferences, savePreferences } from "../core/preferences.ts";
 import {
+  browserLanguage,
   browserTimeZone,
   dateFormats,
   defaultPreferences,
@@ -47,6 +51,7 @@ const strings = {
   clock12: "12-hour",
   automatic: "Automatic",
   thisDevice: (tz: string) => `This device: ${tz}`,
+  browserLanguage: (code: string, name: string) => `This browser: ${name || code}`,
   units: {
     mg: "Milligrams (mg)",
     g: "Grams (g)",
@@ -81,6 +86,7 @@ export function initSettings(): void {
   const dialog = byId("settings", HTMLDialogElement);
   const form = byId("settings-form", HTMLFormElement);
   const tz = byId("settings-tz", YawmsCombobox);
+  const lang = byId("settings-lang", YawmsCombobox);
   const tabs = [...dialog.querySelectorAll<HTMLButtonElement>('.settings-tabs [role="tab"]')];
   const error = byId("settings-error", HTMLParagraphElement);
   const save = byId("settings-save", HTMLButtonElement);
@@ -104,6 +110,7 @@ export function initSettings(): void {
     lengthUnit: select("lengthUnit").value as Preferences["lengthUnit"],
     volumeUnit: select("volumeUnit").value as Preferences["volumeUnit"],
     openInSubTab: check("openInSubTab").checked,
+    contentLanguage: lang.value === automatic ? "" : lang.value.trim().toLowerCase(),
   });
 
   /** Fills every choice (their examples follow p) and selects p's values. */
@@ -158,6 +165,7 @@ export function initSettings(): void {
     check("showSeconds").checked = p.showSeconds;
     check("openInSubTab").checked = p.openInSubTab === true;
     tz.value = p.timeZone && validTimeZone(p.timeZone) ? p.timeZone : automatic;
+    lang.value = p.contentLanguage || automatic;
   };
 
   /** Shows tab (its panel); with focus, the focus goes to the tab. */
@@ -199,6 +207,7 @@ export function initSettings(): void {
   const open = async (): Promise<void> => {
     if (dialog.open) return;
     tz.options = timeZoneOptions();
+    lang.options = await languageOptions();
     let p: Preferences = { ...preferences() };
     try {
       // The stored settings, in case they were changed elsewhere meanwhile.
@@ -246,7 +255,7 @@ export function initSettings(): void {
     } else {
       error.textContent = code === "invalidPreferences" ? strings.invalid : code === "network" ? strings.network : strings.failed;
       const field = res?.body?.field;
-      const el = field === "timeZone" ? tz.input : field ? (form.elements.namedItem(field) as HTMLElement | null) : null;
+      const el = field === "timeZone" ? tz.input : field === "contentLanguage" ? lang.input : field ? (form.elements.namedItem(field) as HTMLElement | null) : null;
       if (el) {
         showTabOf(el);
         el.focus();
@@ -265,8 +274,9 @@ export function initSettings(): void {
   byId("settings-close", HTMLButtonElement).addEventListener("click", close);
   byId("settings-cancel", HTMLButtonElement).addEventListener("click", close);
   byId("settings-reset", HTMLButtonElement).addEventListener("click", () => {
-    // Formats only: what to open records in is no convention of the browser.
-    fill({ ...defaultPreferences(), openInSubTab: check("openInSubTab").checked });
+    // Formats only: UI Settings are no conventions of the browser.
+    const { openInSubTab = false, contentLanguage = "" } = read();
+    fill({ ...defaultPreferences(), openInSubTab, contentLanguage });
     error.hidden = true;
   });
   // Escape: an open time zone list closes first (the combobox closes it on
@@ -275,7 +285,7 @@ export function initSettings(): void {
   dialog.addEventListener(
     "keydown",
     (ev) => {
-      if (ev.key === "Escape") listWasOpen = tz.input.getAttribute("aria-expanded") === "true";
+      if (ev.key === "Escape") listWasOpen = [tz, lang].some((c) => c.input.getAttribute("aria-expanded") === "true");
     },
     true,
   );
@@ -297,6 +307,19 @@ function clock(p: Preferences): string {
 }
 
 let zoneOptions: ComboOption[] | undefined;
+
+/** The active languages (base.language): their code, with the name; first "Automatic" (the browser's). None if they cannot be loaded. */
+async function languageOptions(): Promise<ComboOption[]> {
+  let list: { code: string; name: string }[] = [];
+  try {
+    const res = await api<{ languages: { code: string; name: string }[] }>("GET", "/api/languages");
+    if (res.ok) list = res.body?.languages ?? [];
+  } catch {
+    // Only the browser's then.
+  }
+  const own = browserLanguage();
+  return [{ value: automatic, label: strings.browserLanguage(own, list.find((l) => l.code === own)?.name ?? "") }, ...list.map((l) => ({ value: l.code, label: l.name }))];
+}
 
 /** Every time zone the browser knows, with its current offset; first "Automatic" (the browser's). */
 function timeZoneOptions(): ComboOption[] {

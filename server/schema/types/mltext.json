@@ -1,0 +1,21 @@
+{
+  "name": "mltext",
+  "version": 1,
+  "changelog": ["v1: initial"],
+  "description": "Multi Language Text: one text per language (base.language). Each language at most once, and the language existing, are checked in Go.",
+  "jsonSchema": {
+    "bsonType": "array",
+    "description": "Texts in several languages",
+    "maxItems": 50,
+    "items": {
+      "bsonType": "object",
+      "description": "The text in one language",
+      "required": ["lang", "text"],
+      "additionalProperties": false,
+      "properties": {
+        "lang": { "bsonType": "string", "description": "Code of the language (base.language), e.g. de", "pattern": "^[a-z]{2,3}(-[a-z0-9]{2,8})*$", "maxLength": 35 },
+        "text": { "bsonType": "string", "description": "The text in this language", "minLength": 1, "maxLength": 1000 }
+      }
+    }
+  }
+}

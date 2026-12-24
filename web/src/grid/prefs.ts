@@ -42,6 +42,8 @@ export interface Preferences {
   volumeUnit: VolumeUnit | "";
   /** Records opened from a list open in a sub-tab, not in the detail panel. Missing: false. */
   openInSubTab?: boolean;
+  /** Code of the language (base.language) Multi Language Texts are shown in; "" or missing: the browser's. */
+  contentLanguage?: string;
 }
 
 // --- The current preferences ---
@@ -66,6 +68,17 @@ export function setPreferences(p: Preferences): void {
 /** The time zone dates and times are shown in: the chosen one, else the browser's. */
 export function effectiveTimeZone(p: Preferences = current): string {
   return p.timeZone || browserTimeZone();
+}
+
+/** The language Multi Language Texts are shown in: the chosen one, else the browser's. */
+export function contentLanguage(p: Preferences = current): string {
+  return p.contentLanguage || browserLanguage();
+}
+
+/** The browser's language as a code of base.language: its primary subtag in lower case, e.g. "de" of "de-AT". */
+export function browserLanguage(): string {
+  const tag = typeof navigator === "undefined" ? "" : navigator.language;
+  return (tag || "en").split("-")[0]!.toLowerCase();
 }
 
 export function browserTimeZone(): string {

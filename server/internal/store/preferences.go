@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"regexp"
 	"slices"
 	"time"
 
@@ -28,6 +29,11 @@ type Preferences struct {
 	// VolumeUnit is optional in the schema (added in v13): "" = the browser's
 	// convention.
 	VolumeUnit string `bson:"volumeUnit,omitempty" json:"volumeUnit"`
+	// ContentLanguage is the code of the language (base.language) Multi
+	// Language Texts are shown in. Optional in the schema (added in v15): ""
+	// = the browser's language. Only its form is checked: a language deleted
+	// later falls back like a text that lacks it.
+	ContentLanguage string `bson:"contentLanguage,omitempty" json:"contentLanguage"`
 	// OpenInSubTab: records opened from a list open in a sub-tab. Optional in
 	// the schema (added in v7), so it is left out while false.
 	OpenInSubTab bool `bson:"openInSubTab,omitempty" json:"openInSubTab"`
@@ -47,6 +53,10 @@ var preferenceChoices = map[string][]string{
 	"lengthUnit":         {"mm", "cm", "m", "in", "yd"},
 	"volumeUnit":         {"ml", "l", "m³", "gal", "ft³"},
 }
+
+// LanguagePattern is the form of a language code (base.language code, the
+// schema type mltext), kept equal to the schema files (a test checks it).
+var LanguagePattern = regexp.MustCompile(`^[a-z]{2,3}(-[a-z0-9]{2,8})*$`)
 
 // PreferencesError names the preference that is not allowed.
 type PreferencesError struct {
@@ -78,6 +88,9 @@ func (p Preferences) Check() error {
 	}
 	if p.VolumeUnit != "" && !slices.Contains(preferenceChoices["volumeUnit"], p.VolumeUnit) {
 		return &PreferencesError{Field: "volumeUnit"}
+	}
+	if p.ContentLanguage != "" && (len(p.ContentLanguage) > 35 || !LanguagePattern.MatchString(p.ContentLanguage)) {
+		return &PreferencesError{Field: "contentLanguage"}
 	}
 	if p.ThousandsSeparator == p.DecimalSeparator {
 		return &PreferencesError{Field: "thousandsSeparator"}

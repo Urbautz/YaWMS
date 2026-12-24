@@ -1,0 +1,145 @@
+{
+  "name": "mas.item",
+  "version": 2,
+  "changelog": ["v1: initial", "v2: gtin is one text of up to 20 characters; further GTINs of before are other IDs of type GTIN"],
+  "history": true,
+  "jsonSchema": {
+    "bsonType": "object",
+    "description": "Item: the master data of a good of a company (SKU), with its IDs, texts, weights and measures, customs data and values",
+    "required": ["_id", "company", "sku", "dataStatus", "itemType", "foldable", "nestable", "container", "customs", "createdAt", "updatedAt", "version"],
+    "additionalProperties": false,
+    "properties": {
+      "_id": { "bsonType": "objectId", "description": "Primary key" },
+      "company": { "bsonType": "string", "description": "Code of the company the item belongs to (base.company)", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
+      "sku": { "bsonType": "string", "description": "Stock keeping unit: the company's item number, unique per company; case kept", "pattern": "^\\S(.*\\S)?$", "minLength": 1, "maxLength": 40 },
+      "gtin": { "bsonType": "string", "description": "EAN/GTIN/UPC of the item; not unique", "minLength": 1, "maxLength": 20 },
+      "otherIds": {
+        "bsonType": "array",
+        "description": "Further IDs of the item, each a free type name and a value, e.g. MPN: A-100; not unique",
+        "maxItems": 50,
+        "items": {
+          "bsonType": "object",
+          "description": "One ID",
+          "required": ["type", "value"],
+          "additionalProperties": false,
+          "properties": {
+            "type": { "bsonType": "string", "description": "What kind of ID it is, free text, e.g. MPN", "minLength": 1, "maxLength": 40 },
+            "value": { "bsonType": "string", "description": "The ID", "minLength": 1, "maxLength": 100 }
+          }
+        }
+      },
+      "description": { "yawmsType": "mltext" },
+      "description2": { "yawmsType": "mltext" },
+      "dataStatus": { "enum": ["new", "receivable", "storable", "shippable"], "description": "Data check status: what the item's data is good enough for; how it may change: statuses below" },
+      "itemType": { "bsonType": "string", "description": "Code of an item type that can be assigned (mas.itemtype)", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
+      "abcClass": { "enum": ["A", "B", "C", "obsolete"], "description": "Optional ABC class, or obsolete" },
+      "netWeightMg": { "bsonType": ["int", "long"], "description": "Optional net weight in mg", "minimum": 0 },
+      "grossWeightMg": { "bsonType": ["int", "long"], "description": "Optional gross weight in mg; never below the net weight (checked in Go)", "minimum": 0 },
+      "foldable": { "bsonType": "bool", "description": "The item can be folded (folded measures)" },
+      "net": {
+        "bsonType": "object",
+        "description": "Optional net measures in mm: the item itself",
+        "required": ["lengthMm", "widthMm", "heightMm"],
+        "additionalProperties": false,
+        "properties": {
+          "lengthMm": { "bsonType": ["int", "long"], "description": "Length in mm", "minimum": 1 },
+          "widthMm": { "bsonType": ["int", "long"], "description": "Width in mm", "minimum": 1 },
+          "heightMm": { "bsonType": ["int", "long"], "description": "Height in mm", "minimum": 1 }
+        }
+      },
+      "gross": {
+        "bsonType": "object",
+        "description": "Optional gross measures in mm: the item with its packaging",
+        "required": ["lengthMm", "widthMm", "heightMm"],
+        "additionalProperties": false,
+        "properties": {
+          "lengthMm": { "bsonType": ["int", "long"], "description": "Length in mm", "minimum": 1 },
+          "widthMm": { "bsonType": ["int", "long"], "description": "Width in mm", "minimum": 1 },
+          "heightMm": { "bsonType": ["int", "long"], "description": "Height in mm", "minimum": 1 }
+        }
+      },
+      "folded": {
+        "bsonType": "array",
+        "description": "Measures in mm of the folded item, one per way of folding; only if foldable",
+        "maxItems": 10,
+        "items": {
+          "bsonType": "object",
+          "description": "Folded measures in mm",
+          "required": ["lengthMm", "widthMm", "heightMm"],
+          "additionalProperties": false,
+          "properties": {
+            "lengthMm": { "bsonType": ["int", "long"], "description": "Length in mm", "minimum": 1 },
+            "widthMm": { "bsonType": ["int", "long"], "description": "Width in mm", "minimum": 1 },
+            "heightMm": { "bsonType": ["int", "long"], "description": "Height in mm", "minimum": 1 }
+          }
+        }
+      },
+      "nestable": { "bsonType": "bool", "description": "The item can be stacked in itself (nested, e.g. buckets)" },
+      "nestOverheadMm": { "bsonType": ["int", "long"], "description": "Optional height in mm that each further nested item adds; only if nestable", "minimum": 0 },
+      "container": { "bsonType": "bool", "description": "Smaller items can be put in it (inner measures)" },
+      "inner": {
+        "bsonType": "object",
+        "description": "Optional inner measures in mm; only if container; within the net (else gross) measures, checked in Go",
+        "required": ["lengthMm", "widthMm", "heightMm"],
+        "additionalProperties": false,
+        "properties": {
+          "lengthMm": { "bsonType": ["int", "long"], "description": "Length in mm", "minimum": 1 },
+          "widthMm": { "bsonType": ["int", "long"], "description": "Width in mm", "minimum": 1 },
+          "heightMm": { "bsonType": ["int", "long"], "description": "Height in mm", "minimum": 1 }
+        }
+      },
+      "customs": {
+        "bsonType": "object",
+        "description": "Customs data",
+        "required": ["dualUse", "dangerousGoods", "excise", "cbam", "eudr"],
+        "additionalProperties": false,
+        "properties": {
+          "commodityCode": { "bsonType": "string", "description": "Optional commodity code (HS, CN, TARIC …)", "pattern": "^[0-9]{6,14}$" },
+          "supplementaryUnit": { "enum": ["p/st", "pa", "100 p/st", "1000 p/st", "kg", "g", "l", "l alc. 100 %", "m", "m²", "m³", "1000 m³", "ct/l", "c/k", "1000 kWh", "TJ", "GT", "ce/el", "kg N", "kg P2O5", "kg K2O", "kg H2O2", "kg NaOH", "kg KOH", "kg U", "kg met.am.", "kg 90 % sdt", "GI F/S"], "description": "Optional supplementary unit (EU Combined Nomenclature)" },
+          "supplementaryFactor": { "bsonType": ["int", "long", "decimal"], "description": "Optional supplementary units per item", "minimum": 0, "exclusiveMinimum": true },
+          "description": { "bsonType": "string", "description": "Optional description of the goods for customs", "minLength": 1, "maxLength": 512 },
+          "originCountry": { "bsonType": "string", "description": "Optional default country of origin, ISO 3166-1 alpha-2", "pattern": "^[A-Z]{2}$" },
+          "dualUse": { "bsonType": "bool", "description": "Dual-use goods (export control)" },
+          "dangerousGoods": { "bsonType": "bool", "description": "Dangerous goods" },
+          "excise": { "bsonType": "bool", "description": "Subject to excise duty" },
+          "cbam": { "bsonType": "bool", "description": "Subject to the Carbon Border Adjustment Mechanism (CBAM)" },
+          "eudr": { "bsonType": "bool", "description": "Subject to the EU Deforestation Regulation (EUDR)" }
+        }
+      },
+      "values": {
+        "bsonType": "object",
+        "description": "Optional values of one piece, in the currency of the company (base.company currency)",
+        "additionalProperties": false,
+        "properties": {
+          "purchase": { "bsonType": ["int", "long", "decimal"], "description": "Purchase value", "minimum": 0 },
+          "standard": { "bsonType": ["int", "long", "decimal"], "description": "Standard value", "minimum": 0 },
+          "customs": { "bsonType": ["int", "long", "decimal"], "description": "Customs value", "minimum": 0 },
+          "sales": { "bsonType": ["int", "long", "decimal"], "description": "Sales value", "minimum": 0 },
+          "insurance": { "bsonType": ["int", "long", "decimal"], "description": "Insurance value", "minimum": 0 }
+        }
+      },
+      "createdAt": { "bsonType": "date", "description": "When the document was created" },
+      "updatedAt": { "bsonType": "date", "description": "When the document was last changed" },
+      "version": { "bsonType": ["int", "long"], "description": "Document version: 1 on creation, +1 on every change", "minimum": 1, "maximum": 9223372036854775807 }
+    }
+  },
+  "statuses": {
+    "dataStatus": {
+      "values": [
+        { "value": "new", "title": "New" },
+        { "value": "receivable", "title": "Can be received" },
+        { "value": "storable", "title": "Can be stored in" },
+        { "value": "shippable", "title": "Can be shipped" }
+      ],
+      "initial": ["new", "receivable", "storable", "shippable"],
+      "transitions": { "new": ["receivable", "storable", "shippable"], "receivable": ["new", "storable", "shippable"], "storable": ["new", "receivable", "shippable"], "shippable": ["new", "receivable", "storable"] }
+    }
+  },
+  "indexes": [
+    { "name": "company_sku_unique", "keys": { "company": 1, "sku": 1 }, "unique": true },
+    { "name": "company_gtin", "keys": { "company": 1, "gtin": 1 } },
+    { "name": "otherIds_value", "keys": { "otherIds.value": 1 } },
+    { "name": "itemType", "keys": { "itemType": 1 } },
+    { "name": "dataStatus", "keys": { "dataStatus": 1 } }
+  ]
+}

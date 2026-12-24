@@ -497,6 +497,7 @@ func TestPreferences(t *testing.T) {
 	// Not before the password is changed.
 	c.expect("GET", "/api/preferences", "", http.StatusConflict, `"passwordChangeRequired"`)
 	c.expect("POST", "/api/preferences", valid, http.StatusConflict, `"passwordChangeRequired"`)
+	c.expect("GET", "/api/languages", "", http.StatusConflict, `"passwordChangeRequired"`)
 	c.expect("POST", "/api/password", `{"currentPassword":"initial-pw","newPassword":"new-pw-1"}`, http.StatusNoContent)
 
 	// None saved yet: null, and the page embeds null. No selection is needed.
@@ -515,6 +516,16 @@ func TestPreferences(t *testing.T) {
 		t.Fatalf("saved %+v by %q", p, f.actor)
 	}
 	c.expect("GET", "/api/preferences", "", http.StatusOK, `"weightUnit":"lb"`, `"currencyNegative":"trailing"`)
+	c.expect("POST", "/api/preferences", strings.Replace(valid, `"lengthUnit":"in"`, `"lengthUnit":"in","contentLanguage":"DE"`, 1),
+		http.StatusUnprocessableEntity, `"field":"contentLanguage"`)
+	c.expect("POST", "/api/preferences", strings.Replace(valid, `"lengthUnit":"in"`, `"lengthUnit":"in","contentLanguage":"pt-br"`, 1), http.StatusNoContent)
+	if p := f.user.Preferences; p == nil || p.ContentLanguage != "pt-br" {
+		t.Fatalf("content language: %+v", p)
+	}
+
+	// The languages to choose from for texts in several languages.
+	c.expect("POST", "/api/languages", "", http.StatusMethodNotAllowed)
+	c.expect("GET", "/api/languages", "", http.StatusOK, `{"languages":[{"code":"en","name":"English"},{"code":"de","name":"German"}]}`)
 
 	c.expect("POST", "/api/session/selection", `{"warehouse":"WH1","role":"ADMIN"}`, http.StatusNoContent)
 	c.expect("GET", "/", "", http.StatusOK, `<script type="application/json" id="preferences">`, `"timeZone":"Europe/Vienna"`, `"lengthUnit":"in"`)
@@ -701,8 +712,8 @@ func TestMenuAPI(t *testing.T) {
 	// The chosen role counts, not all roles of the user.
 	c.expect("POST", "/api/session/selection", `{"warehouse":"WH1","role":"ADMIN"}`, http.StatusNoContent)
 	body := c.expect("GET", "/api/menu", "", http.StatusOK, `"role":"ADMIN"`, `"id":"base.config"`, `"write.permissions"`)
-	if strings.Count(body, `"name":"write"`) != 13 {
-		t.Errorf("ADMIN should have write on all 10 Base and 3 Masterdata items: %s", body)
+	if strings.Count(body, `"name":"write"`) != 15 {
+		t.Errorf("ADMIN should have write on all 11 Base and 4 Masterdata items: %s", body)
 	}
 
 	// A role taken away from the user, or deleted, grants nothing.

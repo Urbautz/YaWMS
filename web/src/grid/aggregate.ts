@@ -44,6 +44,8 @@ export function aggChoices(f: FieldDef): AggFn[] {
     case "choice":
       return ["distinct", "none"];
     case "codes":
+    case "rows":
+    case "mltext":
       return ["none"];
     default:
       return ["distinct", "min", "max", "none"];

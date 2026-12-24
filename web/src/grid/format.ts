@@ -2,8 +2,10 @@
 // values, by the user's preferences (prefs.ts): separators, date and time
 // format, time zone, and weights and lengths in the preferred units.
 
-import { allCodes, type Choice, type FieldDef, type Scalar } from "./types.ts";
+import { allCodes, type Choice, currencyKey, type FieldDef, mltextLang, mltextText, type Scalar } from "./types.ts";
 import {
+  browserLanguage,
+  contentLanguage,
   decimalInput,
   displayUnit,
   formatCurrency,
@@ -77,7 +79,7 @@ export function fieldUnit(f: FieldDef): string {
   return displayUnit(f.unit);
 }
 
-/** A field's title with its (preferred) unit or its currency: "Max. load (lb)", "Price (EUR)". */
+/** A field's title with its (preferred) unit or its currency: "Max. load (lb)", "Price (EUR)". The currency of a record's company (currencyOf) is with each amount. */
 export function fieldTitle(f: FieldDef): string {
   const u = f.currency ?? fieldUnit(f);
   return u ? `${f.title} (${u})` : f.title;
@@ -93,15 +95,73 @@ export function linkHref(f: FieldDef, v: unknown): string | undefined {
   return f.link && typeof v === "string" && /^https?:\/\/\S+$/i.test(v) ? v : undefined;
 }
 
-/** A value of field f as text, for cells, tooltips and the clipboard. */
-export function formatValue(f: FieldDef, v: unknown): string {
+/** The rows of a table value; [] for none. */
+export function tableRows(v: unknown): Record<string, unknown>[] {
+  return Array.isArray(v) ? v.filter((r): r is Record<string, unknown> => typeof r === "object" && r !== null) : [];
+}
+
+/**
+ * The text of a Multi Language Text to show: in the content language (the
+ * user's, else the browser's), else the browser's, else English, else the
+ * first one; "" if it has none. Any other value as text.
+ */
+export function mltextShown(v: unknown, lang = contentLanguage()): string {
+  if (!Array.isArray(v)) return v === null || v === undefined ? "" : String(v);
+  const rows = tableRows(v);
+  const pick = (l: string) => rows.find((r) => r[mltextLang] === l);
+  const r = pick(lang) ?? pick(browserLanguage()) ?? pick("en") ?? rows[0];
+  return r ? String(r[mltextText] ?? "") : "";
+}
+
+/**
+ * The rows of a table field f as text: the values of each row joined with
+ * f.join ("MPN:A-100"), the rows with ", "; a yes/no column by its title
+ * where it is yes. Numbers that all have the same unit show it once, at the
+ * end: "600 × 400 × 300 mm".
+ */
+export function tableText(f: FieldDef, v: unknown): string {
+  const subs = f.fields ?? [];
+  const units = new Set(subs.map((sf) => sf.unit ?? ""));
+  const shared = units.size === 1 && subs.every(isNumeric) ? (subs[0]?.unit ?? "") : "";
+  return tableRows(v)
+    .map((r) => {
+      const parts = subs
+        .map((sf) => {
+          const x = r[sf.name];
+          if (x === null || x === undefined || x === "") return "";
+          if (sf.type === "bool") return x === true ? sf.title : ""; // "Bolt · 4 · Spare"
+          return shared ? formatMeasure(x, shared) : formatValue(sf, x);
+        })
+        .filter((x) => x !== "");
+      const text = parts.join(f.join ?? " ");
+      const u = shared ? displayUnit(shared) : "";
+      return u && text ? `${text} ${u}` : text;
+    })
+    .join(", ");
+}
+
+/** The currency of amounts of field f in row: fixed (currency), or that of the row's company (currencyOf); "" if none. */
+export function currencyOf(f: FieldDef, row?: Record<string, unknown>): string {
+  if (f.currency) return f.currency;
+  const c = f.currencyOf ? row?.[currencyKey(f.currencyOf)] : undefined;
+  return typeof c === "string" ? c : "";
+}
+
+/** A value of field f (of row, for the currency of its company) as text, for cells, tooltips and the clipboard. */
+export function formatValue(f: FieldDef, v: unknown, row?: Record<string, unknown>): string {
   if (v === null || v === undefined) return "";
   switch (f.type) {
     case "bool":
       return v ? strings.yes : strings.no;
     case "number":
-    case "int":
-      return f.currency ? formatCurrency(v, f.currency) : formatNumber(v, f.unit);
+    case "int": {
+      const currency = currencyOf(f, row);
+      return currency ? formatCurrency(v, currency) : formatNumber(v, f.unit);
+    }
+    case "mltext":
+      return mltextShown(v);
+    case "rows":
+      return tableText(f, v);
     case "choice":
       return choiceOf(f, v)?.title ?? String(v);
     case "codes":

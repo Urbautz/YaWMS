@@ -1,6 +1,6 @@
 {
   "name": "base.user",
-  "version": 14,
+  "version": 15,
   "changelog": [
     "v1: initial",
     "v2: optional mustChangePassword (set for the bootstrapped admin user)",
@@ -15,7 +15,8 @@
     "v11: descriptions only: base.view is now sys.view",
     "v12: menu point ids may contain uppercase letters (individual collections, ind.<name>)",
     "v13: optional preferences.volumeUnit: the unit volumes are shown and entered in",
-    "v14: optional lastSelection.company: the company chosen at the last login, or \"*\" for any"
+    "v14: optional lastSelection.company: the company chosen at the last login, or \"*\" for any",
+    "v15: optional preferences.contentLanguage: the language Multi Language Texts are shown in"
   ],
   "history": true,
   "historyExclude": ["passwordHash"],
@@ -91,6 +92,7 @@
           "weightUnit": { "enum": ["mg", "g", "kg", "lb"], "description": "Unit weights are shown and entered in" },
           "lengthUnit": { "enum": ["mm", "cm", "m", "in", "yd"], "description": "Unit lengths are shown and entered in" },
           "volumeUnit": { "enum": ["ml", "l", "m³", "gal", "ft³"], "description": "Optional: unit volumes are shown and entered in; missing = the browser's convention" },
+          "contentLanguage": { "bsonType": "string", "description": "Optional: code of the language (base.language) Multi Language Texts are shown in; missing = the browser's language", "pattern": "^[a-z]{2,3}(-[a-z0-9]{2,8})*$", "maxLength": 35 },
           "openInSubTab": { "bsonType": "bool", "description": "Optional: records opened from a list open in a sub-tab, not in the detail panel; missing = false" }
         }
       },

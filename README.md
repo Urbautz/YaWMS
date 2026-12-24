@@ -108,7 +108,7 @@ The **first time** on a new database, start it with `-init`:
 .\bin\yawms.exe dad -init
 ```
 
-`-init` writes the initial data: the `admin` user, the system configuration, a first company and warehouse, and the master data to start with (device types, handling unit types, item types). Every later start is without it:
+`-init` writes the initial data: the `admin` user, the system configuration, a first company and warehouse, and the master data to start with (device types, handling unit types, item types, languages). Every later start is without it:
 
 ```powershell
 .\bin\yawms.exe dad

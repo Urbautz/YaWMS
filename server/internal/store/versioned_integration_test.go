@@ -77,7 +77,7 @@ func TestVersionedLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res.Created) != 17+len(seedItemTypes()) || !res.AdminHasInitialPassword {
+	if len(res.Created) != 17+len(seedItemTypes())+len(seedLanguages) || !res.AdminHasInitialPassword {
 		t.Fatalf("first bootstrap: %+v", res)
 	}
 	if res, err = Bootstrap(ctx, s, BootstrapOptions{AdminPassword: "wms"}); err != nil || len(res.Created) != 0 {
@@ -308,7 +308,7 @@ func TestCompanyWarehouseAccess(t *testing.T) {
 		}
 	}
 
-	_, err = s.InsertVersioned(ctx, CollCompany, bson.D{e("code", "ACME"), e("name", "Acme"), e("own", true), e("address", addr()), e("active", true)}, "test")
+	_, err = s.InsertVersioned(ctx, CollCompany, bson.D{e("code", "ACME"), e("name", "Acme"), e("own", true), e("address", addr()), e("currency", "EUR"), e("active", true)}, "test")
 	if !mongo.IsDuplicateKeyError(err) {
 		t.Errorf("second own company: want duplicate key error, got %v", err)
 	}
@@ -316,7 +316,7 @@ func TestCompanyWarehouseAccess(t *testing.T) {
 		t.Error("company without address must be rejected")
 	}
 	if _, err := s.InsertVersioned(ctx, CollCompany, bson.D{e("code", "ACME"), e("name", "Acme"), e("own", false),
-		e("address", addr()), e("vatId", "DE123456789"), e("gln", "4012345000009"), e("active", true)}, "test"); err != nil {
+		e("address", addr()), e("currency", "USD"), e("vatId", "DE123456789"), e("gln", "4012345000009"), e("active", true)}, "test"); err != nil {
 		t.Errorf("3PL client: %v", err)
 	}
 

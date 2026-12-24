@@ -4,8 +4,12 @@
 //
 // The shapes match the server's list API (server/internal/list).
 
-/** codes: a list of codes (e.g. a user's roles); in a filter, eq means "contains". */
-export type FieldType = "code" | "string" | "text" | "number" | "int" | "bool" | "datetime" | "date" | "choice" | "codes";
+/**
+ * codes: a list of codes (e.g. a user's roles); in a filter, eq means "contains".
+ * rows: a small table, rows of the sub-fields (fields); mltext: a Multi
+ * Language Text, rows of a language (lang) and the text in it (text).
+ */
+export type FieldType = "code" | "string" | "text" | "number" | "int" | "bool" | "datetime" | "date" | "choice" | "codes" | "rows" | "mltext";
 
 export type Op =
   | "eq"
@@ -25,8 +29,20 @@ export type Op =
 /** A single value: text, number (decimals may come as strings), bool or null (no value). */
 export type Scalar = string | number | boolean | null;
 
-/** A value of a record's field: a list of codes for codes fields. */
-export type FieldValue = Scalar | string[];
+/** A row of a table field (rows, mltext): its sub-fields' values. */
+export type TableRow = Record<string, Scalar>;
+
+/** A value of a record's field: a list of codes for codes fields, rows for tables. */
+export type FieldValue = Scalar | string[] | TableRow[];
+
+/** The sub-fields of a Multi Language Text. */
+export const mltextLang = "lang";
+export const mltextText = "text";
+
+/** The key of a row under which the currency of the company that the reference field ref names comes (FieldDef.currencyOf). */
+export function currencyKey(ref: string): string {
+  return `${ref}@currency`;
+}
 
 /** The value of a codes field that stands for all (also those added later). */
 export const allCodes = "*";
@@ -90,6 +106,17 @@ export interface FieldDef {
   description?: string;
   /** The list whose records the field names by their key, e.g. base.devicetype. */
   refersTo?: string;
+  /** Tables (rows, mltext): the sub-fields of a row, and at most so many rows. */
+  fields?: FieldDef[];
+  maxRows?: number;
+  /** Put between the values of a row where rows are shown as text: "MPN:A-100", "600 × 400 × 300 mm". */
+  join?: string;
+  /** The field is used only while this bool field is true: hidden otherwise, and its value removed on save. */
+  shownIf?: string;
+  /** Bool fields that cannot be true while this bool field is (both ways): the form disables them while it is ticked. */
+  excludes?: string[];
+  /** The number is an amount in the currency of the company this reference field names (row[currencyKey(currencyOf)]). */
+  currencyOf?: string;
   /** The filter operators the field allows. */
   ops: Op[];
   groupable: boolean;
@@ -243,6 +270,8 @@ export interface QueryRequest {
   aggregate?: string[];
   /** RFC 3339: the data as it was at this time (from the history). */
   asOf?: string;
+  /** The language Multi Language Texts are sorted by. */
+  lang?: string;
 }
 
 export interface QueryResult {

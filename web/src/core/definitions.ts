@@ -5,6 +5,7 @@
 export type PropertyType =
   | "text"
   | "longtext"
+  | "mltext"
   | "int"
   | "number"
   | "currency"
@@ -15,7 +16,11 @@ export type PropertyType =
   | "status"
   | "reference"
   | "selector"
-  | "link";
+  | "link"
+  | "rows";
+
+/** The types a column of a table (rows) can have (store.ColumnTypes). */
+export const columnTypes: readonly PropertyType[] = ["text", "int", "number", "currency", "date", "bool", "choice", "link"];
 
 /** Whether values of type t name records of another list: they always have an index (store.PropertyType.IsReference). */
 export function isReference(t: PropertyType): boolean {
@@ -64,6 +69,9 @@ export interface Property {
   refersTo?: string;
   /** A filter group as JSON. */
   filter?: string;
+  /** A table (rows): its columns, always active and shown, without index and default; and its rows at most. */
+  columns?: Property[];
+  maxRows?: number;
 }
 
 /** Own values and transitions of a status field of YaWMS. */
@@ -146,7 +154,7 @@ export function draftOf(info: CollectionInfo | undefined): Definition {
 
 /** Whether a property of type t can have an index, and a unique one (store.Indexable). */
 export function indexable(t: PropertyType): { index: boolean; unique: boolean } {
-  if (t === "longtext") return { index: false, unique: false };
+  if (t === "longtext" || t === "mltext" || t === "rows") return { index: false, unique: false };
   if (t === "bool" || t === "choice" || t === "status" || t === "selector") return { index: true, unique: false };
   return { index: true, unique: true };
 }

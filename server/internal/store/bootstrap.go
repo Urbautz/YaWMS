@@ -39,6 +39,10 @@ const (
 	HighValueSelector = "HIGHVALUE"
 )
 
+// DefaultCurrency is the currency of the own company created at the first
+// start, and of companies from before base.company v3.
+const DefaultCurrency = "EUR"
+
 // seedSelectors are the selectors of the initial data, all Store-In, and the
 // selector field each can be used on.
 var seedSelectors = []struct{ code, name, description, usableOn string }{
@@ -157,7 +161,7 @@ var ErrNotInitialized = errors.New("the database has no initial data: start Dad 
 
 // Bootstrap writes the initial data, which is what `yawms dad -init` does: the
 // system configuration, the device types WEB, FORKLIFT, PALLET_JACK and
-// MANUAL, the ADMIN role, the own company, a first warehouse, the Store-In
+// MANUAL, the languages of ISO 639-1 (seedLanguages), the ADMIN role, the own company, a first warehouse, the Store-In
 // selectors PALLETRACK and PICKSHELF, the handling unit types EUR1 and PB6440
 // with them and with the stacking of PB6440 on EUR1, the tree of item types
 // (seedItemTypeTree), and the admin user.
@@ -210,6 +214,13 @@ func Bootstrap(ctx context.Context, s *Store, opts BootstrapOptions) (BootstrapR
 			}, nil
 		}})
 	}
+	// A language keeps being active or not: admins deactivate those not used.
+	for _, l := range seedLanguages {
+		steps = append(steps, seedStep{coll: CollLanguage, filter: bson.D{e("code", l[0])}, label: "base.language " + l[0], keep: []string{"active"},
+			doc: func() (bson.D, error) {
+				return bson.D{e("code", l[0]), e("name", l[1]), e("active", true)}, nil
+			}})
+	}
 	// Before the handling unit types and item types, which name them.
 	for _, sel := range seedSelectors {
 		steps = append(steps, seedStep{coll: CollSelector, filter: bson.D{e("code", sel.code)}, label: "base.selector " + sel.code, doc: func() (bson.D, error) {
@@ -239,6 +250,7 @@ func Bootstrap(ctx context.Context, s *Store, opts BootstrapOptions) (BootstrapR
 				e("description", "The warehouse operator itself, for stock it owns (created by YaWMS at first start)"),
 				e("own", true),
 				e("address", PlaceholderAddress()),
+				e("currency", DefaultCurrency),
 				e("active", true),
 			}, nil
 		}},

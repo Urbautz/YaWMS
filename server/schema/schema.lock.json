@@ -1,11 +1,11 @@
 {
   "base.collection": {
-    "version": 5,
-    "validatorSha256": "981592495b34c5e68350c6da720eabadbdc9cd4f2ff1106e9acbbfa697e44b76"
+    "version": 7,
+    "validatorSha256": "7e5a39ec3e2133b8d77e95e023cfa4aad449c6b38b2231c39f43970b63faa61d"
   },
   "base.company": {
-    "version": 2,
-    "validatorSha256": "605cd60be7f48c8dc0e2d08f3a3919225f1d815410a65c3f426e223124145a3f"
+    "version": 3,
+    "validatorSha256": "f44960777dcb7c0fdd30c37110f8b93ec136b6e709466faa60eecbcfd12aa40e"
   },
   "base.config": {
     "version": 3,
@@ -18,6 +18,10 @@
   "base.devicetype": {
     "version": 3,
     "validatorSha256": "658a81821c6ae6d991c3bb322647edcc6d82a6c55a846eadab103e1b6fdb0855"
+  },
+  "base.language": {
+    "version": 1,
+    "validatorSha256": "f639e264cabbd0368c54563979b2f165d3aeb12f02b7c5fed36effbb33283f55"
   },
   "base.role": {
     "version": 4,
@@ -36,8 +40,8 @@
     "validatorSha256": "707d0f1ab3cfce6b914374137c19b8cec739309ed17bbf30a47ed96df85a5bb0"
   },
   "base.user": {
-    "version": 14,
-    "validatorSha256": "162fd393f37cf60c8624c19430ac472e8167cf48edfceaf9cec5708bc6096395"
+    "version": 15,
+    "validatorSha256": "5a1aa28fabfed528f3cbb4d78bb57545915ca581ecf5bef8eddb17b9cbdd6912"
   },
   "base.warehouse": {
     "version": 2,
@@ -50,6 +54,10 @@
   "mas.hutstack": {
     "version": 1,
     "validatorSha256": "2ea522a2a92cbe83bf3daa80e24688fed44d2703abc33b83b39d6e56aa1b55d8"
+  },
+  "mas.item": {
+    "version": 2,
+    "validatorSha256": "21e691166e0081d228562d4913aee7c729e29abc92a2fe33f2bb66823bcc8ec6"
   },
   "mas.itemtype": {
     "version": 1,

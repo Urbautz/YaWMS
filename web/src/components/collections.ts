@@ -29,6 +29,7 @@ import {
   exportOf,
   importedDefinition,
   individualPrefix,
+  columnTypes,
   type Issue,
   issueIndex,
   keyFrom,
@@ -137,6 +138,11 @@ const strings = {
   start: "Start",
   behavesLike: "Behaves like",
   addValue: "Add value",
+  maxRows: "Rows at most",
+  columns: "Columns",
+  addColumn: "Add column",
+  newColumn: "New column",
+  removed: "removed",
   transitions: "Allowed changes",
   fromTo: "From \\ to",
   allow: (from: string, to: string) => `${from} to ${to}`,
@@ -148,8 +154,9 @@ const strings = {
   types: {
     text: "Text",
     longtext: "Long text",
-    int: "Whole number",
-    number: "Number",
+    mltext: "Text (Multi-Language)",
+    int: "Integer",
+    number: "Decimal",
     currency: "Currency",
     date: "Date",
     datetime: "Date and time",
@@ -159,6 +166,7 @@ const strings = {
     reference: "Reference",
     selector: "Selector",
     link: "Link",
+    rows: "Table",
   } as Record<PropertyType, string>,
   systemTypes: { code: "Code", string: "Text", text: "Long text" } as Record<string, string>,
   fieldNames: {
@@ -190,6 +198,8 @@ const strings = {
     active: "Active",
     index: "Index",
     unique: "Unique",
+    columns: "Columns",
+    maxRows: "Rows at most",
   } as Record<string, string>,
   reasons: {
     required: "is missing",
@@ -846,6 +856,7 @@ function collectionPanel(
     switch (p.type) {
       case "text":
       case "longtext":
+      case "mltext":
         return strings.characters(p.minLength, p.maxLength);
       case "int":
         return join(dimensionTitle(p.unit), measured());
@@ -860,6 +871,8 @@ function collectionPanel(
         return (p.options ?? []).filter((o) => !o.inactive).map((o) => o.title).join(", ");
       case "reference":
         return join(titleOf(p.refersTo ?? ""), p.filter ? strings.filtered : "");
+      case "rows":
+        return (p.columns ?? []).map((c) => c.title).join(", ");
       default:
         return "";
     }
@@ -887,6 +900,18 @@ function collectionPanel(
       const p = d.properties[Number(parts[1])];
       names.push(p?.title || p?.name || strings.newProperty);
       rest = parts.slice(2);
+      // A column: "columns.<i>…", or "columns.removed.<name>" of the saved property.
+      if (rest[0] === "columns" && rest.length > 1) {
+        if (rest[1] === "removed") {
+          const was = info?.custom?.properties.find((x) => x.name === p?.name)?.columns?.find((c) => c.name === rest[2]);
+          names.push(`${was?.title ?? rest[2] ?? ""} (${strings.removed})`);
+          rest = [];
+        } else {
+          const c = p?.columns?.[Number(rest[1])];
+          names.push(c?.title || c?.name || strings.newColumn);
+          rest = rest.slice(2);
+        }
+      }
     } else if (parts[0] === "statuses") {
       const f = /^\d+$/.test(parts[1] ?? "") ? d.statuses[Number(parts[1])]?.field : parts[1];
       names.push(info?.fields.find((x) => x.name === f)?.title ?? f ?? "");
@@ -1199,12 +1224,17 @@ interface Editor<T> {
   snapshot(): T;
 }
 
-/** The form of property p (changed in place). */
-function propertyForm(p: Property, ctx: FormContext): Editor<Property> {
+/**
+ * The form of property p (changed in place). As a column of a table
+ * (column, with the column as saved): only the types of columns, and of the
+ * checks only Required (not for yes/no: a row stores only yes), without
+ * defaults.
+ */
+function propertyForm(p: Property, ctx: FormContext, column?: { saved: Property | undefined }): Editor<Property> {
   // Name, type and unit are fixed once the property is saved; the name of a
   // record (nameProperty) is always a text called "name".
-  const saved = ctx.info?.custom?.properties.find((x) => x.name === p.name);
-  const fixed = saved !== undefined || (p.name === nameProperty().name && !ctx.info?.system);
+  const saved = column ? column.saved : ctx.info?.custom?.properties.find((x) => x.name === p.name);
+  const fixed = saved !== undefined || (!column && p.name === nameProperty().name && !ctx.info?.system);
   let auto = !fixed && p.name === nameFrom(p.title);
   let merge: () => void = () => undefined;
   let check: () => string | undefined = () => undefined;
@@ -1228,7 +1258,8 @@ function propertyForm(p: Property, ctx: FormContext): Editor<Property> {
     },
     { maxLength: 60 },
   );
-  const type = select(Object.entries(strings.types), p.type, (v) => {
+  const types = Object.entries(strings.types).filter(([t]) => !column || columnTypes.includes(t as PropertyType));
+  const type = select(types, p.type, (v) => {
     if (isReference(p.type) && !p.unique) delete p.index; // it had the index of every reference
     p.type = v as PropertyType;
     if (p.type === "status" && !p.hidden && p.active) p.required = true; // a status usually always has a value
@@ -1263,8 +1294,9 @@ function propertyForm(p: Property, ctx: FormContext): Editor<Property> {
   });
   const boxOf = (l: HTMLLabelElement) => l.querySelector("input")!;
   const sync = () => {
+    if (column && p.type === "bool") p.required = false;
     boxOf(required).checked = p.required;
-    boxOf(required).disabled = !p.required && (p.hidden || !p.active);
+    boxOf(required).disabled = (!p.required && (p.hidden || !p.active)) || (column !== undefined && p.type === "bool");
     boxOf(hidden).disabled = !p.hidden && p.required;
     boxOf(active).disabled = p.active && p.required;
     const can = indexable(p.type);
@@ -1283,14 +1315,14 @@ function propertyForm(p: Property, ctx: FormContext): Editor<Property> {
     field(strings.type, type),
     field(strings.description, desc, "cx-wide"),
     special,
-    el("div", "cx-checks cx-wide", required, hidden, active, unique, index),
+    column ? el("div", "cx-checks cx-wide", required) : el("div", "cx-checks cx-wide", required, hidden, active, unique, index),
   );
 
   const fill = () => {
     special.replaceChildren();
     merge = () => undefined;
     check = () => undefined;
-    const number = (label: string, key: "minLength" | "maxLength" | "decimals", max: number) =>
+    const number = (label: string, key: "minLength" | "maxLength" | "decimals" | "maxRows", max: number) =>
       special.append(
         field(
           label,
@@ -1311,8 +1343,9 @@ function propertyForm(p: Property, ctx: FormContext): Editor<Property> {
     switch (p.type) {
       case "text":
       case "longtext":
+      case "mltext":
         number(strings.minLength, "minLength", 10000);
-        number(strings.maxLength, "maxLength", p.type === "text" ? 1000 : 10000);
+        number(strings.maxLength, "maxLength", p.type === "longtext" ? 10000 : 1000);
         break;
       case "link":
         number(strings.maxLength, "maxLength", 2000);
@@ -1350,7 +1383,7 @@ function propertyForm(p: Property, ctx: FormContext): Editor<Property> {
         limit(strings.latest, "max", "date");
         break;
       case "bool":
-        special.append(field(strings.defaultValue, select([["", strings.no], ["true", strings.yes]], p.default === "true" ? "true" : "", (v) => (p.default = v))));
+        if (!column) special.append(field(strings.defaultValue, select([["", strings.no], ["true", strings.yes]], p.default === "true" ? "true" : "", (v) => (p.default = v))));
         break;
       case "choice":
       case "status": {
@@ -1367,7 +1400,7 @@ function propertyForm(p: Property, ctx: FormContext): Editor<Property> {
         });
         special.append(editor.element);
         let choices: HTMLSelectElement | undefined;
-        if (p.type === "choice") {
+        if (p.type === "choice" && !column) {
           const fillDefault = () => {
             const now = editor.read().values.filter((v) => !v.inactive);
             const keep = choices?.value ?? p.default ?? "";
@@ -1387,14 +1420,14 @@ function propertyForm(p: Property, ctx: FormContext): Editor<Property> {
           const r = editor.read();
           p.options = r.values;
           if (choices) p.default = choices.value;
-          else {
+          else if (p.type === "status") {
             p.initial = r.initial;
             p.transitions = r.transitions;
           }
         };
         check = () => {
           if ((p.options ?? []).length === 0) return strings.issue(strings.values, strings.reasons.required!);
-          if (!choices && (p.initial ?? []).length === 0) return strings.issue(strings.start, strings.reasons.required!);
+          if (p.type === "status" && (p.initial ?? []).length === 0) return strings.issue(strings.start, strings.reasons.required!);
           return undefined;
         };
         break;
@@ -1402,6 +1435,15 @@ function propertyForm(p: Property, ctx: FormContext): Editor<Property> {
       case "reference":
         check = referenceField(p, saved, special, ctx, titleOf);
         break;
+      case "rows": {
+        p.maxRows ??= 20;
+        number(strings.maxRows, "maxRows", 100);
+        const cols = columnsEditor(p, saved, ctx);
+        special.append(cols.element);
+        merge = cols.merge;
+        check = cols.check;
+        break;
+      }
     }
   };
   fill();
@@ -1422,6 +1464,72 @@ function propertyForm(p: Property, ctx: FormContext): Editor<Property> {
       if (p.title === "") return fail(strings.title, "required", title);
       if (!propertyNameRE.test(p.name)) return fail(strings.name, p.name === "" ? "required" : "invalid", name);
       return check();
+    },
+  };
+}
+
+/**
+ * The columns of the table p (saved: as it was saved), each in the form of a
+ * property (propertyForm as a column), with buttons to move and delete it,
+ * and one to add one. merge takes the forms' values into p.columns.
+ */
+function columnsEditor(p: Property, saved: Property | undefined, ctx: FormContext): { element: HTMLElement; merge(): void; check(): string | undefined } {
+  p.columns ??= [];
+  const cols = p.columns;
+  const blank = (): Property => ({ name: "", title: "", type: "text", active: true, required: false, hidden: false });
+  if (cols.length === 0) cols.push(blank()); // a table has at least one
+  const box = el("div", "cx-columns cx-wide");
+  let forms: Editor<Property>[] = [];
+  const merge = () => forms.forEach((f) => f.snapshot());
+  const render = (focus?: number) => {
+    merge();
+    forms = cols.map((c) => propertyForm(c, ctx, { saved: saved?.columns?.find((x) => x.name === c.name && c.name !== "") }));
+    box.replaceChildren(
+      el("div", "cx-label", strings.columns),
+      ...cols.map((c, i) => {
+        const name = () => c.title || strings.newColumn;
+        const heading = el("span", "cx-column-title", name());
+        forms[i]!.element.addEventListener("input", () => (heading.textContent = name()));
+        const move = (to: number) => {
+          merge();
+          cols.splice(to, 0, ...cols.splice(i, 1));
+          render(to);
+        };
+        const tools = actions(
+          action("arrow_upward", strings.up(name()), () => move(i - 1), ctx.locked || i === 0),
+          action("arrow_downward", strings.down(name()), () => move(i + 1), ctx.locked || i === cols.length - 1),
+          action("delete", strings.remove(name()), () => {
+            merge();
+            cols.splice(i, 1);
+            render();
+          }, ctx.locked),
+        );
+        return el("section", "cx-column", el("div", "cx-column-head", heading, tools), forms[i]!.element);
+      }),
+      button(strings.addColumn, "g-button cx-add", () => {
+        merge();
+        cols.push(blank());
+        render(cols.length - 1);
+      }, "add"),
+    );
+    box.querySelector<HTMLButtonElement>(".cx-add")!.disabled = ctx.locked || cols.length >= 10;
+    if (focus !== undefined) box.querySelectorAll<HTMLElement>(".cx-column")[focus]?.querySelector<HTMLElement>("input")?.focus();
+  };
+  render();
+  return {
+    element: box,
+    merge,
+    check: () => {
+      if (cols.length === 0) return strings.issue(strings.columns, strings.reasons.required!);
+      const names = new Set<string>();
+      for (const [i, f] of forms.entries()) {
+        const problem = f.read();
+        const title = cols[i]!.title || strings.newColumn;
+        if (problem) return `${title}: ${problem}`;
+        if (names.has(cols[i]!.name.toLowerCase())) return strings.issue(`${title} › ${strings.name}`, strings.reasons.duplicate!);
+        names.add(cols[i]!.name.toLowerCase());
+      }
+      return undefined;
     },
   };
 }

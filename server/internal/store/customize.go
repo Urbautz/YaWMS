@@ -366,6 +366,16 @@ func (c CustomCollection) checkRecords(ctx context.Context, db *mongo.Database, 
 			continue
 		}
 		path, field := fmt.Sprintf("properties.%d", i), FieldName(c.Collection, p.Name)
+		if p.Type == PropRows {
+			// A removed column says so; the rest of the shape is checked below.
+			n := len(out)
+			if err := c.checkColumnRecords(path, field, p, *q, count); err != nil {
+				return nil, err
+			}
+			if len(out) > n {
+				continue
+			}
+		}
 		if err := violated(path, field); err != nil {
 			return nil, err
 		}
@@ -419,6 +429,66 @@ func (c CustomCollection) checkRecords(ctx context.Context, db *mongo.Database, 
 		}
 	}
 	return out, nil
+}
+
+// checkColumnRecords reports, with count, the records that the changed
+// columns of the table p (stored as field, before: q) would break: values in
+// a removed column (path "<path>.columns.removed.<name>"), more decimals than
+// a column now allows, days outside its new limits, and amounts of a column
+// whose currency changed. The other limits are part of the schema of p.
+func (c CustomCollection) checkColumnRecords(path, field string, p, q Property, count func(path, reason string, filter bson.D) error) error {
+	in := func(col string, cond bson.D) bson.D {
+		return bson.D{e(field, bson.D{e("$elemMatch", bson.D{e(col, cond)})})}
+	}
+	for _, old := range q.Columns {
+		if !slices.ContainsFunc(p.Columns, func(x Property) bool { return x.Name == old.Name }) {
+			if err := count(path+".columns.removed."+old.Name, IssueInUse, in(old.Name, bson.D{e("$exists", true)})); err != nil {
+				return err
+			}
+		}
+	}
+	for j, col := range p.Columns {
+		k := slices.IndexFunc(q.Columns, func(x Property) bool { return x.Name == col.Name })
+		if k < 0 {
+			continue
+		}
+		old, at := q.Columns[k], fmt.Sprintf("%s.columns.%d", path, j)
+		if col.Decimals != nil && (old.Decimals == nil || *old.Decimals > *col.Decimals) {
+			value := "$$r." + col.Name
+			if err := count(at+".decimals", IssueViolated, bson.D{
+				e(field, bson.D{e("$type", "array")}),
+				e("$expr", bson.D{e("$anyElementTrue", bson.A{bson.D{e("$map", bson.D{
+					e("input", "$"+field), e("as", "r"),
+					e("in", bson.D{e("$and", bson.A{
+						bson.D{e("$isNumber", value)},
+						bson.D{e("$ne", bson.A{value, bson.D{e("$trunc", bson.A{value, *col.Decimals})}})},
+					})}),
+				})}})}),
+			}); err != nil {
+				return err
+			}
+		}
+		if col.Type == PropDate && (col.Min != old.Min || col.Max != old.Max) {
+			var or bson.A
+			if col.Min != "" {
+				or = append(or, in(col.Name, bson.D{e("$lt", col.Min)}))
+			}
+			if col.Max != "" {
+				or = append(or, in(col.Name, bson.D{e("$gt", col.Max)}))
+			}
+			if len(or) > 0 {
+				if err := count(at, IssueViolated, bson.D{e("$or", or)}); err != nil {
+					return err
+				}
+			}
+		}
+		if col.Currency != old.Currency {
+			if err := count(at+".currency", IssueInUse, in(col.Name, bson.D{e("$exists", true)})); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // sharedValues counts the records whose value of field another record has too.

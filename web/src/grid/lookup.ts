@@ -204,8 +204,13 @@ function attachSuggestions(
       () => undefined, // no suggestions; typing still works
     );
   };
+  // A click on the input opens the list; one on its label, which the
+  // browser passes on to the input as a click, only focuses it.
+  let pressed = false;
+  input.addEventListener("pointerdown", () => (pressed = true));
   input.addEventListener("click", () => {
-    if (!isOpen()) search("");
+    if (pressed && !isOpen()) search("");
+    pressed = false;
   });
   input.addEventListener("input", () => {
     clearTimeout(timer);

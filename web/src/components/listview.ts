@@ -71,8 +71,8 @@ import "../grid/grid.ts";
 import "../grid/record.ts";
 import type { YawmsFilterBar } from "../grid/filterbar.ts";
 import type { YawmsGrid } from "../grid/grid.ts";
-import { formatCount, formatTime } from "../grid/format.ts";
-import { effectiveTimeZone, formatDecimal, preferences } from "../grid/prefs.ts";
+import { formatCount, formatTime, mltextShown } from "../grid/format.ts";
+import { contentLanguage, effectiveTimeZone, formatDecimal, preferences } from "../grid/prefs.ts";
 import { copyText } from "../grid/clipboard.ts";
 import { iconButton, type MenuEntry, openMenu, separator } from "../grid/popup.ts";
 import { recordName, type SelectionRef, type YawmsRecord } from "../grid/record.ts";
@@ -193,16 +193,17 @@ export async function call<T>(method: "GET" | "POST", url: string, body?: unknow
   throw new DataError(code || (res.status === 401 ? "notLoggedIn" : "unavailable"), (res.body ?? {}) as Record<string, unknown>);
 }
 
-/** The DataSource of list id on the server, with the preferred time zone for days. */
+/** The DataSource of list id on the server, with the preferred time zone for days and the content language for sorting texts. */
 export function remoteSource(id: string): DataSource {
   const base = `/api/list/${encodeURIComponent(id)}`;
   const timeZone = effectiveTimeZone();
+  const lang = contentLanguage();
   const need = <T>(v: T | undefined): T => {
     if (v === undefined) throw new DataError("unknownList");
     return v;
   };
   return {
-    query: async (q, signal) => need(await call("POST", `${base}/query`, { ...q, timeZone }, signal)),
+    query: async (q, signal) => need(await call("POST", `${base}/query`, { ...q, timeZone, lang }, signal)),
     values: async (field, filter, search, prefix, signal, asOf) =>
       need(await call<{ values: [] }>("POST", `${base}/values`, { field, filter, search, prefix, timeZone, ...(asOf ? { asOf } : {}) }, signal)).values,
     row: async (rowId, asOf) =>
@@ -337,7 +338,7 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
     host.saveState({ ...state });
     menus?.update();
   };
-  const label = (row: Row) => String(row[meta.key] ?? row[meta.label] ?? meta.title);
+  const label = (row: Row) => String(row[meta.key] ?? (mltextShown(row[meta.label]) || meta.title));
   // Read when the view is built: saving the settings rebuilds every tab.
   const subTabs = host.openRecord !== undefined && preferences().openInSubTab === true;
 
@@ -953,7 +954,7 @@ export async function deleteRows(meta: ListMeta, source: DataSource, grid: Yawms
   if (!meta.canDelete || rows.length === 0) return [];
   if (!window.confirm(strings.deleteConfirm(rows.length, listTitle, meta.history))) return [];
   started?.();
-  const label = (row: Row) => String(row[meta.key] ?? row[meta.label] ?? meta.title);
+  const label = (row: Row) => String(row[meta.key] ?? (mltextShown(row[meta.label]) || meta.title));
   let done = 0;
   const failed: string[] = [];
   const deleted: string[] = [];

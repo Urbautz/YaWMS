@@ -49,6 +49,7 @@ func itemTypeList() *List {
 		Unique:      []string{"code"},
 		References: []Reference{
 			{Collection: store.CollItemType, Field: "parent", Title: "Subtypes", List: store.CollItemType},
+			{Collection: store.CollItem, Field: "itemType", Title: "Items", List: store.CollItem},
 		},
 		verify: verifyItemType,
 	}

@@ -58,10 +58,27 @@
 
 import { copyText } from "./clipboard.ts";
 import { maxPickTargets, optionItems, pickCodes } from "./codepicker.ts";
-import { choiceOf, codesSummary, codeText, fieldTitle, fieldUnit, formatTime, formatValue, fromLocalInput, isNumeric, linkHref, numberInput, parseNumberInput, toLocalInput } from "./format.ts";
+import {
+  choiceOf,
+  codesSummary,
+  codeText,
+  fieldTitle,
+  fieldUnit,
+  formatTime,
+  formatValue,
+  fromLocalInput,
+  isNumeric,
+  linkHref,
+  mltextShown,
+  numberInput,
+  parseNumberInput,
+  tableRows,
+  tableText,
+  toLocalInput,
+} from "./format.ts";
 import { attachChoices, attachLookup, attachMultiple, type Suggestion } from "./lookup.ts";
 import { icon, iconButton, type MenuEntry, openMenu } from "./popup.ts";
-import { compareDecimal, convert } from "./prefs.ts";
+import { compareDecimal, contentLanguage, convert } from "./prefs.ts";
 import { showSecret } from "./secret.ts";
 import {
   allCodes,
@@ -73,9 +90,12 @@ import {
   type HistoryEntry,
   type HistoryResult,
   type Lock,
+  mltextLang,
+  mltextText,
   type RecordAction,
   type Row,
   type Scalar,
+  type TableRow,
   type Use,
 } from "./types.ts";
 
@@ -133,6 +153,13 @@ export const strings = {
   actionFailed: "That did not work. Try again.",
   initialSecret: "Initial password",
   remove: (code: string) => `Remove ${code}`,
+  addRow: "Add a row",
+  removeRow: (n: number) => `Remove row ${n}`,
+  cell: (title: string, n: number) => `${title}, row ${n}`,
+  rowError: (n: number, title: string, why: string) => `Row ${n}, ${title}: ${why}`,
+  notWith: (titles: string) => `Not possible together with ${titles}.`,
+  maxRows: (n: number) => `At most ${n} rows.`,
+  duplicateRow: "Already in another row.",
   pick: (field: string) => `Choose ${field} from a list`,
   failed: "The record could not be saved. Try again.",
   loadFailed: "The record could not be loaded.",
@@ -165,6 +192,10 @@ export const strings = {
     sameType: "Must differ from the upper type and the carrier.",
     notOnLower: "Each type needs its own entry for this carrier.",
     cycle: "Must not be the type itself or a type below it.",
+    incomplete: "Enter length, width and height, or none of them.",
+    excludes: "Not possible together with another option that is ticked.",
+    belowNet: "Must not be less than the net weight.",
+    inUse: "Cannot be changed while other records depend on it.",
   } as Record<string, string>,
   tooShortN: (n: number) => `At least ${n} characters.`,
   tooLongN: (n: number) => `At most ${n} characters.`,
@@ -496,9 +527,46 @@ export class YawmsRecord extends HTMLElement {
     this.values = {};
     for (const f of this.editable()) {
       const v = value(f);
-      this.values[f.name] = isNumeric(f) && v !== null && !Array.isArray(v) ? numberInput(f, v) : v;
+      if (isTable(f)) this.values[f.name] = inputRows(f, v);
+      else this.values[f.name] = isNumeric(f) && v !== null && !Array.isArray(v) ? numberInput(f, v) : v;
     }
-    this.initial = { ...this.values };
+    // A copy: the rows of a table are changed in place.
+    this.initial = Object.fromEntries(Object.entries(this.values).map(([k, x]) => [k, Array.isArray(x) ? structuredClone(x) : x]));
+  }
+
+  /** Whether field f is in use: not while the yes/no field it depends on (shownIf) is no. */
+  private inUse(f: FieldDef): boolean {
+    if (!f.shownIf) return true;
+    const v = this.mode !== "view" && f.shownIf in this.values ? this.values[f.shownIf] : this.row?.[f.shownIf];
+    return v === true;
+  }
+
+  /** The value of the field name as it is now: being edited, else the record's. */
+  private current(name: string): unknown {
+    return this.mode !== "view" && name in this.values ? this.values[name] : this.row?.[name];
+  }
+
+  /** The yes/no fields that cannot be yes together with f (FieldDef.excludes, both ways). */
+  private excluded(f: FieldDef): FieldDef[] {
+    if (f.type !== "bool") return [];
+    return this.cfg.fields.filter((x) => x.type === "bool" && x !== f && (f.excludes?.includes(x.name) || x.excludes?.includes(f.name)));
+  }
+
+  /** Whether the yes/no field f cannot be ticked: one it excludes is yes. Ticked, it can always be unticked. */
+  private blocked(f: FieldDef): boolean {
+    return this.current(f.name) !== true && this.excluded(f).some((x) => this.current(x.name) === true);
+  }
+
+  /** After a yes/no field changed: shows and hides the fields that depend on one, and enables those that exclude one. */
+  private updateShown(): void {
+    for (const el of this.body.querySelectorAll<HTMLElement>(".rec-field[data-shown-of]")) {
+      const f = this.cfg.fields.find((x) => x.name === el.dataset.shownOf);
+      if (f) el.hidden = !this.inUse(f);
+    }
+    for (const box of this.body.querySelectorAll<HTMLInputElement>("input.rec-check[data-field]")) {
+      const f = this.cfg.fields.find((x) => x.name === box.dataset.field);
+      if (f && this.excluded(f).length > 0) box.disabled = this.blocked(f);
+    }
   }
 
   private render(): void {
@@ -531,7 +599,12 @@ export class YawmsRecord extends HTMLElement {
         dl.append(h);
       }
       group = f.group;
-      dl.append(this.fieldEl(f));
+      const el = this.fieldEl(f);
+      if (f.shownIf) {
+        el.dataset.shownOf = f.name;
+        el.hidden = !this.inUse(f);
+      }
+      dl.append(el);
     }
     // An invisible submit button lets Enter in a text field save.
     const submit = document.createElement("button");
@@ -835,8 +908,29 @@ export class YawmsRecord extends HTMLElement {
           out.append(more);
         } else out.append(...codes.map((c) => codeChip(f, c)));
         out.classList.add("rec-chips");
+      } else if (isTable(f)) {
+        const rows = tableRows(v);
+        if (rows.length === 0) {
+          out.textContent = "—";
+          out.classList.add("rec-none");
+        } else {
+          // A row each: "de Kiste" (the language as a chip), "MPN:A-100"
+          const ul = document.createElement("ul");
+          ul.className = "rec-rows";
+          for (const r of rows) {
+            const li = document.createElement("li");
+            if (f.type === "mltext") {
+              const chip = document.createElement("span");
+              chip.className = "rec-chip rec-lang";
+              chip.textContent = String(r[mltextLang] ?? "");
+              li.append(chip, document.createTextNode(String(r[mltextText] ?? "")));
+            } else li.textContent = tableText(f, [r]);
+            ul.append(li);
+          }
+          out.append(ul);
+        }
       } else {
-        const text = formatValue(f, v);
+        const text = formatValue(f, v, this.row);
         const href = linkHref(f, v);
         if (href) {
           const a = document.createElement("a");
@@ -856,10 +950,15 @@ export class YawmsRecord extends HTMLElement {
     const help = document.createElement("p");
     help.className = "rec-help";
     help.id = `${id}-help`;
-    const helpText = err || f.description || (f.type === "code" && !f.refersTo ? strings.codeHint : "");
+    const helpText = err || helpOf(f);
     help.textContent = helpText;
     help.classList.toggle("rec-error", err !== "");
     help.hidden = helpText === "";
+    if (isTable(f)) {
+      wrap.classList.toggle("rec-invalid", err !== "");
+      wrap.append(this.tableEditor(f, id, wrap, help), help);
+      return wrap;
+    }
 
     let control: HTMLElement;
     const v = this.values[f.name] ?? null;
@@ -868,6 +967,7 @@ export class YawmsRecord extends HTMLElement {
       box.type = "checkbox";
       box.className = "rec-check";
       box.checked = v === true;
+      box.disabled = this.blocked(f);
       box.addEventListener("change", () => this.setValue(f, box.checked, wrap, help));
       control = box;
     } else if (f.type === "text") {
@@ -1071,6 +1171,159 @@ export class YawmsRecord extends HTMLElement {
   }
 
   /**
+   * The editor of table f (rows, mltext): a line of inputs per row, one for
+   * each sub-field, and a button at its end that removes the row; the "+"
+   * after the column headings adds one. A sub-field that names records (the language
+   * of a text) offers them as you type; yes/no is a checkbox, a choice a
+   * list, a day the browser's date input. The first input gets id, for the
+   * field's label.
+   */
+  private tableEditor(f: FieldDef, id: string, wrap: HTMLElement, help: HTMLElement): HTMLElement {
+    const subs = f.fields ?? [];
+    const rows = (): TableRow[] => {
+      const v = this.values[f.name];
+      return Array.isArray(v) ? (v as TableRow[]) : [];
+    };
+    const set = (next: TableRow[]) => this.setValue(f, next, wrap, help);
+    const { targets } = this.cfg.source;
+
+    const box = document.createElement("div");
+    box.className = "rec-table";
+    const table = document.createElement("table");
+    const add = iconButton("add", strings.addRow, "g-button rec-row-button rec-row-add");
+    const plus = document.createElement("th");
+    plus.append(add);
+    const head = document.createElement("tr");
+    for (const sf of subs) {
+      const th = document.createElement("th");
+      th.scope = "col";
+      th.className = `rec-t-${sf.type}`; // the width of its cells
+      th.textContent = fieldTitle(sf);
+      head.append(th);
+    }
+    head.append(plus);
+    const thead = document.createElement("thead");
+    thead.append(head);
+    const tbody = document.createElement("tbody");
+    table.append(thead, tbody);
+
+    const input = (sf: FieldDef, r: TableRow, i: number): HTMLElement => {
+      const cell = document.createElement("div");
+      cell.className = "rec-input";
+      const label = strings.cell(fieldTitle(sf), i + 1);
+      const changed = (v: Scalar) => {
+        r[sf.name] = v;
+        set(rows());
+      };
+      let ctl: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
+      if (sf.type === "bool") {
+        const b = document.createElement("input");
+        b.type = "checkbox";
+        b.className = "rec-check";
+        b.checked = r[sf.name] === true;
+        b.addEventListener("change", () => changed(b.checked));
+        ctl = b;
+      } else if (sf.type === "choice") {
+        const s = document.createElement("select");
+        const now = String(r[sf.name] ?? "");
+        const options = (sf.options ?? []).filter((o) => !o.inactive || o.value === now);
+        s.append(new Option("", ""), ...options.map((o) => new Option(o.title, o.value)));
+        if (now && !options.some((o) => o.value === now)) s.append(new Option(now, now));
+        s.value = now;
+        s.addEventListener("change", () => changed(s.value));
+        ctl = s;
+      } else {
+        const t = document.createElement(sf.type === "text" ? "textarea" : "input");
+        if (t instanceof HTMLTextAreaElement) t.rows = 2;
+        else {
+          t.type = sf.type === "date" ? "date" : "text";
+          t.autocomplete = "off";
+          if (isNumeric(sf)) t.inputMode = "decimal";
+          if (sf.type === "date") {
+            if (sf.min) t.min = sf.min;
+            if (sf.max) t.max = sf.max;
+          }
+        }
+        t.spellcheck = sf.type === "string" || sf.type === "text";
+        t.value = String(r[sf.name] ?? "");
+        if (sf.maxLength) t.maxLength = sf.maxLength;
+        if (sf.type === "code") t.classList.add("rec-code");
+        t.addEventListener("input", () => {
+          if (sf.type === "code" && t instanceof HTMLInputElement) {
+            const pos = t.selectionStart;
+            t.value = sf.lowercase ? t.value.toLowerCase() : t.value.toUpperCase();
+            t.setSelectionRange(pos, pos);
+          }
+          changed(t.value);
+        });
+        ctl = t;
+      }
+      ctl.classList.add("rec-control");
+      ctl.dataset.field = f.name;
+      ctl.setAttribute("aria-label", label);
+      cell.append(ctl);
+      if (sf.refersTo && targets && ctl instanceof HTMLInputElement) {
+        const text = ctl;
+        attachLookup(
+          cell,
+          text,
+          (search, signal) => targets(`${f.name}.${sf.name}`, search, signal),
+          (code) => {
+            text.value = code;
+            changed(code);
+          },
+        );
+        cell.classList.add("rec-hinted");
+        cell.append(icon("arrow_drop_down", "rec-type-hint rec-caret"));
+      }
+      return cell;
+    };
+
+    const draw = (focus?: number) => {
+      tbody.replaceChildren(
+        ...rows().map((r, i) => {
+          const tr = document.createElement("tr");
+          const td = document.createElement("td");
+          const x = iconButton("close", strings.removeRow(i + 1), "g-button rec-row-button rec-row-remove");
+          x.addEventListener("click", () => {
+            const next = rows().filter((_, k) => k !== i);
+            set(next);
+            draw(Math.min(i, next.length - 1));
+          });
+          td.append(x);
+          for (const sf of subs) {
+            const cell = document.createElement("td");
+            cell.className = `rec-t-${sf.type}`;
+            cell.append(input(sf, r, i));
+            tr.append(cell);
+          }
+          tr.append(td);
+          return tr;
+        }),
+      );
+      const controls = tbody.querySelectorAll<HTMLElement>(".rec-control");
+      controls[0]?.setAttribute("id", id);
+      if (wrap.classList.contains("rec-invalid")) controls.forEach((c) => c.setAttribute("aria-invalid", "true"));
+      if (!help.hidden) controls.forEach((c) => c.setAttribute("aria-describedby", help.id));
+      add.disabled = f.maxRows !== undefined && rows().length >= f.maxRows;
+      if (rows().length === 0) add.id = id; // the label leads to "+" while there is no row
+      else add.removeAttribute("id");
+      if (focus === undefined) return;
+      const row = tbody.rows[focus];
+      (row?.querySelector<HTMLElement>(".rec-control") ?? add).focus();
+    };
+    add.addEventListener("click", () => {
+      set([...rows(), emptyRow(f, rows())]);
+      draw(rows().length - 1);
+      // A Multi Language Text: the text, its language is set.
+      if (f.type === "mltext" && rows().at(-1)?.[mltextLang]) tbody.rows[rows().length - 1]?.querySelectorAll<HTMLElement>(".rec-control")[1]?.focus();
+    });
+    draw();
+    box.append(table);
+    return box;
+  }
+
+  /**
    * The values of the choice field f: those it cannot get greyed out (for a
    * status, those its saved value may not change to). Inactive values only
    * while the record has one.
@@ -1088,6 +1341,7 @@ export class YawmsRecord extends HTMLElement {
   /** Records an edit and checks it at once (shown when the field had an error, or on save). */
   private setValue(f: FieldDef, v: FieldValue, wrap: HTMLElement, help: HTMLElement): void {
     this.values[f.name] = v;
+    if (f.type === "bool") this.updateShown();
     if (this.errors[f.name] !== undefined) {
       const err = this.check(f, this.values[f.name] ?? null);
       if (err) this.errors[f.name] = err;
@@ -1096,7 +1350,7 @@ export class YawmsRecord extends HTMLElement {
       const control = wrap.querySelector(".rec-control");
       if (err) control?.setAttribute("aria-invalid", "true");
       else control?.removeAttribute("aria-invalid");
-      help.textContent = err || f.description || (f.type === "code" && !f.refersTo ? strings.codeHint : "");
+      help.textContent = err || helpOf(f);
       help.classList.toggle("rec-error", err !== "");
       help.hidden = help.textContent === "";
     }
@@ -1105,8 +1359,14 @@ export class YawmsRecord extends HTMLElement {
   /** The client-side check of one value: "" if fine, else the message. */
   private check(f: FieldDef, v: FieldValue): string {
     const r = strings.reasons;
+    if (!this.inUse(f)) return ""; // not saved
+    if (isTable(f)) return this.checkRows(f, v);
+    if (v === true) {
+      const both = this.excluded(f).filter((x) => this.current(x.name) === true);
+      if (both.length > 0) return strings.notWith(both.map((x) => x.title).join(", "));
+    }
     if (Array.isArray(v)) {
-      for (const c of v) {
+      for (const c of v as string[]) {
         if (c === allCodes && f.all) continue;
         if (f.maxLength && [...c].length > f.maxLength) return `${codeText(c)}: ${strings.tooLongN(f.maxLength)}`;
         if (f.pattern && !new RegExp(f.pattern).test(c)) return `${codeText(c)}: ${r.pattern!}`;
@@ -1140,11 +1400,49 @@ export class YawmsRecord extends HTMLElement {
     return "";
   }
 
+  /** The client-side check of the rows of table f: the first problem, as "Row 2, Value: Required.". */
+  private checkRows(f: FieldDef, v: FieldValue): string {
+    const r = strings.reasons;
+    const { rows, at } = rowsOut(f, v);
+    if (rows.length === 0) return f.required ? r.required! : "";
+    if (f.maxRows && rows.length > f.maxRows) return strings.maxRows(f.maxRows);
+    const langs = new Set<string>();
+    for (const [i, row] of rows.entries()) {
+      const n = at[i]! + 1;
+      for (const sf of f.fields ?? []) {
+        const x = row[sf.name];
+        if (x === undefined) {
+          if (sf.required) return strings.rowError(n, sf.title, r.required!);
+          continue;
+        }
+        const raw = (tableRows(v)[at[i]!] ?? {})[sf.name];
+        const err = this.check(sf, isNumeric(sf) ? String(raw ?? "") : x);
+        if (err) return strings.rowError(n, sf.title, err);
+      }
+      if (f.type === "mltext") {
+        const lang = String(row[mltextLang] ?? "");
+        if (langs.has(lang)) return strings.rowError(n, (f.fields ?? []).find((x) => x.name === mltextLang)?.title ?? mltextLang, strings.duplicateRow);
+        langs.add(lang);
+      }
+    }
+    return "";
+  }
+
   /** The values that differ from the record (edit) or are set (create), ready to send. */
   private changed(): Record<string, FieldValue> {
     const out: Record<string, FieldValue> = {};
     for (const f of this.editable()) {
+      // Removed by the server anyway while the field it depends on is no.
+      if (!this.inUse(f)) continue;
       let v = this.values[f.name] ?? null;
+      if (isTable(f)) {
+        if (this.mode === "edit" && JSON.stringify(v) === JSON.stringify(this.initial[f.name] ?? null)) continue; // untouched
+        const { rows } = rowsOut(f, v);
+        if (this.mode === "create") {
+          if (rows.length > 0) out[f.name] = rows;
+        } else if (JSON.stringify(rows) !== JSON.stringify(rowsOut(f, toValue(f, this.row?.[f.name])).rows)) out[f.name] = rows.length > 0 ? rows : null;
+        continue;
+      }
       if (Array.isArray(v)) {
         if (this.mode === "create" || !sameValue(v, toValue(f, this.row?.[f.name]))) out[f.name] = v;
         continue;
@@ -1286,7 +1584,17 @@ export class YawmsRecord extends HTMLElement {
         const fields = (err.details.fields ?? {}) as Record<string, string>;
         for (const [name, reason] of Object.entries(fields)) {
           if (name === "") continue;
-          this.errors[name] = strings.reasons[reason] ?? strings.reasons.invalid!;
+          const why = strings.reasons[reason] ?? strings.reasons.invalid!;
+          // A sub-field of a row: "folded.1.heightMm", shown at the table.
+          const t = this.cfg.fields.find((x) => isTable(x) && name.startsWith(`${x.name}.`));
+          if (t) {
+            const [i, sub] = name.slice(t.name.length + 1).split(".");
+            const sf = t.fields?.find((x) => x.name === sub);
+            const n = (rowsOut(t, this.values[t.name] ?? null).at[Number(i)] ?? Number(i)) + 1;
+            this.errors[t.name] ??= strings.rowError(n, sf?.title ?? sub ?? "", reason === "duplicate" ? strings.duplicateRow : why);
+            continue;
+          }
+          this.errors[name] = why;
         }
         this.problem(fields[""] === "rejected" ? strings.rejected : strings.fixFields);
         return;
@@ -1505,12 +1813,12 @@ export class YawmsRecord extends HTMLElement {
     const first = !prev || e.op === "create";
     for (const f of this.cfg.fields) {
       if (f.readOnly) continue; // managed by the store: version, times
-      const now = formatValue(f, e.row[f.name]);
+      const now = historyText(f, e.row);
       if (first) {
         if (now === "") continue;
         appendChange(dl, f.title, undefined, now);
       } else {
-        const before = formatValue(f, prev.row[f.name]);
+        const before = historyText(f, prev.row);
         if (before !== now) appendChange(dl, f.title, before, now);
       }
     }
@@ -1625,9 +1933,9 @@ export class YawmsRecord extends HTMLElement {
   }
 }
 
-/** "Code · Name" of row. */
+/** "Code · Name" of row; a name in several languages (Multi Language Text) in the content language. */
 export function recordName(row: Row | undefined, keyField: string, labelField: string): string {
-  return [row?.[keyField], row?.[labelField]].filter((x) => x !== undefined && x !== null && x !== "").join(" · ");
+  return [row?.[keyField], mltextShown(row?.[labelField])].filter((x) => x !== undefined && x !== null && x !== "").join(" · ");
 }
 
 /** Why saving one of several records failed, in a few words. */
@@ -1723,12 +2031,76 @@ function toCodes(v: unknown): string[] {
 
 /** A value of field f as the record form keeps it: codes as a list, the rest as a scalar. */
 function toValue(f: FieldDef, v: unknown): FieldValue {
+  if (isTable(f)) return tableRows(v).map((r) => Object.fromEntries((f.fields ?? []).map((sf) => [sf.name, toScalar(r[sf.name])])));
   return f.type === "codes" ? toCodes(v) : toScalar(v);
+}
+
+/** Whether f is a table: its value rows of sub-fields (rows, mltext). */
+function isTable(f: FieldDef): boolean {
+  return f.type === "rows" || f.type === "mltext";
+}
+
+/**
+ * The rows of table f as the editor keeps them: the text of each input
+ * (numbers in the preferred unit). An empty Multi Language Text gets a row
+ * in the content language, ready to type.
+ */
+function inputRows(f: FieldDef, v: FieldValue): TableRow[] {
+  const text = (sf: FieldDef, x: unknown): Scalar => (sf.type === "bool" ? x === true : isNumeric(sf) ? numberInput(sf, x) : String(x ?? ""));
+  const rows: TableRow[] = tableRows(v).map((r) => Object.fromEntries((f.fields ?? []).map((sf) => [sf.name, text(sf, r[sf.name])])));
+  if (rows.length === 0 && f.type === "mltext") rows.push(emptyRow(f, []));
+  return rows;
+}
+
+/** A new row of table f: empty; for a Multi Language Text in the content language, unless a row has it. */
+function emptyRow(f: FieldDef, rows: readonly TableRow[]): TableRow {
+  const row: TableRow = Object.fromEntries((f.fields ?? []).map((sf) => [sf.name, sf.type === "bool" ? false : ""]));
+  const lang = contentLanguage();
+  if (f.type === "mltext" && !rows.some((r) => r[mltextLang] === lang)) row[mltextLang] = lang;
+  return row;
+}
+
+/**
+ * The rows of table f to send: the values trimmed, numbers parsed, empty
+ * values and "no" left out (a row stores only yes); rows without any value
+ * (a Multi Language Text: without a text) dropped. at: the position of each
+ * in v.
+ */
+function rowsOut(f: FieldDef, v: FieldValue): { rows: TableRow[]; at: number[] } {
+  const rows: TableRow[] = [];
+  const at: number[] = [];
+  for (const [i, r] of tableRows(v).entries()) {
+    const row: TableRow = {};
+    for (const sf of f.fields ?? []) {
+      let x = toScalar(r[sf.name]);
+      if (typeof x === "string") {
+        if (sf.type !== "text") x = x.trim();
+        if (x.trim() === "") continue;
+        if (isNumeric(sf)) x = parseNumberInput(sf, x) ?? x;
+      }
+      if (x !== null && x !== false) row[sf.name] = x;
+    }
+    const empty = f.type === "mltext" ? row[mltextText] === undefined : Object.keys(row).length === 0;
+    if (empty) continue;
+    rows.push(row);
+    at.push(i);
+  }
+  return { rows, at };
+}
+
+/** The value of f in row as the history shows it: a Multi Language Text in every language. */
+function historyText(f: FieldDef, row: Row): string {
+  return f.type === "mltext" ? tableText(f, row[f.name]) : formatValue(f, row[f.name], row);
+}
+
+/** What the help line under the input of f says while it has no error. */
+function helpOf(f: FieldDef): string {
+  return f.description || (f.type === "code" && !f.refersTo && !f.lowercase ? strings.codeHint : "");
 }
 
 /** Whether two values of the form are the same (lists: the same codes in the same order). */
 function sameValue(a: FieldValue, b: FieldValue): boolean {
-  if (Array.isArray(a) || Array.isArray(b)) return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((x, i) => x === b[i]);
+  if (Array.isArray(a) || Array.isArray(b)) return JSON.stringify(a) === JSON.stringify(b);
   return a === b;
 }
 
@@ -1776,7 +2148,8 @@ function addTypeHint(f: FieldDef, box: HTMLElement, control: HTMLElement, select
   if (control.type === "date" || control.type === "datetime-local") return;
   const numeric = f.type === "number" || f.type === "int";
   let hint: HTMLElement | undefined;
-  if (numeric && !f.currency && takesDecimals(f)) {
+  const money = f.currency !== undefined || f.currencyOf !== undefined;
+  if (numeric && !money && takesDecimals(f)) {
     // "#.#": the font has no icon for decimals.
     hint = document.createElement("span");
     hint.className = "rec-type-hint rec-hint-decimals";
@@ -1786,7 +2159,7 @@ function addTypeHint(f: FieldDef, box: HTMLElement, control: HTMLElement, select
     hint.append(icon("tag", "icon-sm"), dot, icon("tag", "icon-sm"));
     box.classList.add("rec-hinted-wide");
   } else {
-    const name = f.currency ? "payments" : f.link ? "link" : typeIcons[f.type];
+    const name = money ? "payments" : f.link ? "link" : typeIcons[f.type];
     if (name) hint = icon(name, "icon-sm rec-type-hint");
   }
   if (!hint) return;

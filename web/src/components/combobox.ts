@@ -99,7 +99,14 @@ export class YawmsCombobox extends HTMLElement {
     this.#list = list;
 
     input.addEventListener("focus", () => input.select());
-    input.addEventListener("click", () => this.#open(""));
+    // A click on the input opens the list; one on its label, which the
+    // browser passes on to the input as a click, only focuses it.
+    let pressed = false;
+    input.addEventListener("pointerdown", () => (pressed = true));
+    input.addEventListener("click", () => {
+      if (pressed) this.#open("");
+      pressed = false;
+    });
     input.addEventListener("input", () => this.#open(input.value));
     input.addEventListener("keydown", (ev) => this.#onKey(ev));
     input.addEventListener("blur", () => this.#commit());

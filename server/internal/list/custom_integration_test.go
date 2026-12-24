@@ -184,7 +184,8 @@ func TestIndividualCollections(t *testing.T) {
 		return strings.Join(out, " ")
 	}
 	if got := names(`{}`); got != "ind.pallet/Pallets/individual/7 ind.supplier/Suppliers/individual/2 base.company/Companies/yawms/0 base.devicetype/Device types/yawms/0 "+
-		"base.device/Devices/yawms/0 mas.hutstack/HU type stacking/yawms/0 mas.hut/Handling unit types/yawms/0 mas.itemtype/Item types/yawms/0 base.role/Roles/yawms/0 base.selector/Selectors/yawms/0 base.strategy/Strategies/yawms/0 base.user/Users/yawms/0 base.warehouse/Warehouses/yawms/0" {
+		"base.device/Devices/yawms/0 mas.hutstack/HU type stacking/yawms/0 mas.hut/Handling unit types/yawms/0 mas.itemtype/Item types/yawms/0 mas.item/Items/yawms/0 "+
+		"base.language/Languages/yawms/0 base.role/Roles/yawms/0 base.selector/Selectors/yawms/0 base.strategy/Strategies/yawms/0 base.user/Users/yawms/0 base.warehouse/Warehouses/yawms/0" {
 		t.Errorf("collections = %s", got)
 	}
 	if got := names(`{"filter":{"field":"history","op":"eq","value":false}}`); !strings.HasPrefix(got, "ind.pallet/") || strings.Contains(got, " ind.") {
@@ -193,7 +194,7 @@ func TestIndividualCollections(t *testing.T) {
 	if got := names(`{"search":"device t"}`); got != "base.devicetype/Device types/yawms/0" {
 		t.Errorf("search = %s", got)
 	}
-	if res, err := en.Query(ctx, colls, q(`{"group":["kind"]}`)); err != nil || len(res.Groups) != 2 || res.Groups[1].Count != 11 {
+	if res, err := en.Query(ctx, colls, q(`{"group":["kind"]}`)); err != nil || len(res.Groups) != 2 || res.Groups[1].Count != 13 {
 		t.Errorf("by kind: %+v, %v", res, err)
 	}
 	devID := collectionID("base.device").Hex()
@@ -384,5 +385,69 @@ func TestIndexedProperties(t *testing.T) {
 	}
 	if err := put(`{"values":{"code":"D","serial":"S1"}}`); err != nil {
 		t.Errorf("a serial twice, not unique: %v", err)
+	}
+}
+
+// TestTableProperties (MongoDB): an own property of type rows is a table
+// field: its columns are checked per row, it is searched in its texts and
+// filtered like other tables.
+func TestTableProperties(t *testing.T) {
+	t.Parallel()
+	ctx, _, s := testEngine(t)
+	live := store.NewLive(s.DB(), loadFiles(t))
+	if _, err := live.SaveCustom(ctx, store.CustomCollection{Collection: "ind.shelf", Title: "Shelves", Active: true, History: true, Properties: []store.Property{
+		store.NameProperty(),
+		{Name: "parts", Title: "Parts", Type: store.PropRows, Active: true, MaxRows: 3, Columns: []store.Property{
+			{Name: "part", Title: "Part", Type: store.PropText, Required: true, MaxLength: 20},
+			{Name: "qty", Title: "Quantity", Type: store.PropInt, Min: "1"},
+			{Name: "weight", Title: "Weight", Type: store.PropNumber, Unit: "kg"},
+			{Name: "spare", Title: "Spare", Type: store.PropBool},
+			{Name: "size", Title: "Size", Type: store.PropChoice, Options: []store.StatusValue{{Value: "s", Title: "Small"}, {Value: "l", Title: "Large"}}},
+		}},
+	}}, nil, "user:admin", "test", slog.New(slog.DiscardHandler)); err != nil {
+		t.Fatal(err)
+	}
+	d, err := live.Current(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cat := NewCatalog(d.All, d.Custom)
+	en := NewEngine(d.Store, cat)
+	l, _ := cat.Get("ind.shelf")
+	f, ok := l.Field("parts")
+	if !ok || f.Type != TypeRows || f.MaxRows != 3 || len(f.Fields) != 5 || !f.Fields[0].Required || f.Fields[2].Unit != "kg" || len(f.Fields[4].Options) != 2 {
+		t.Fatalf("parts = %+v", f)
+	}
+	if !slices.Contains(l.Search, "parts") {
+		t.Errorf("search = %v", l.Search)
+	}
+	put := func(js string) error {
+		t.Helper()
+		var req SaveRequest
+		if err := json.Unmarshal([]byte(js), &req); err != nil {
+			t.Fatal(err)
+		}
+		_, err := saveRow(ctx, en, l, req, "user:anna")
+		return err
+	}
+	if err := put(`{"values":{"code":"S1","parts":[{"part":"Bolt","qty":4,"weight":"0.25","size":"s"},{"part":"Nut","spare":true}]}}`); err != nil {
+		t.Fatal(err)
+	}
+	var ve *ValidationError
+	if err := put(`{"values":{"code":"S2","parts":[{"qty":0,"size":"x"}]}}`); !errors.As(err, &ve) ||
+		ve.Fields["parts.0.part"] != ReasonRequired || ve.Fields["parts.0.qty"] == "" || ve.Fields["parts.0.size"] != ReasonInvalid {
+		t.Errorf("a wrong row: %v", err)
+	}
+	if err := put(`{"values":{"code":"S3","parts":[{"part":"a"},{"part":"b"},{"part":"c"},{"part":"d"}]}}`); !errors.As(err, &ve) || ve.Fields["parts"] == "" {
+		t.Errorf("four rows: %v", err)
+	}
+	for search, want := range map[string]int{"bolt": 1, "nut": 1, "screw": 0} {
+		if res, err := en.Query(ctx, l, Query{Search: search}); err != nil || len(res.Rows) != want {
+			t.Errorf("search %q: %d rows, %v", search, len(res.Rows), err)
+		}
+	}
+	res, err := en.Query(ctx, l, Query{Filter: node(t, `{"field":"parts","op":"like","value":"n*"}`)})
+	if err != nil || len(res.Rows) != 1 {
+		t.Errorf("filter: %v, %v", res, err)
 	}
 }

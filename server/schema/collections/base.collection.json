@@ -1,12 +1,14 @@
 {
   "name": "base.collection",
-  "version": 5,
+  "version": 7,
   "changelog": [
     "v1: initial",
     "v2: the name of an individual collection is a property (name), required in those from before",
     "v3: optional index and unique of a property",
     "v4: collections of the area mas. (master data) can have own properties",
-    "v5: property type selector"
+    "v5: property type selector",
+    "v6: property type mltext (Multi Language Text)",
+    "v7: property type rows (a small table) with its columns and maxRows"
   ],
   "history": true,
   "jsonSchema": {
@@ -34,7 +36,7 @@
             "name": { "bsonType": "string", "description": "Name of the field; never changes", "pattern": "^[a-z][a-zA-Z0-9]{0,39}$" },
             "title": { "bsonType": "string", "description": "Display name", "minLength": 1, "maxLength": 60 },
             "description": { "bsonType": "string", "description": "Help text in the form", "maxLength": 500 },
-            "type": { "enum": ["text", "longtext", "int", "number", "currency", "date", "datetime", "bool", "choice", "status", "reference", "selector", "link"], "description": "Data type; never changes" },
+            "type": { "enum": ["text", "longtext", "int", "number", "currency", "date", "datetime", "bool", "choice", "status", "reference", "selector", "link", "mltext", "rows"], "description": "Data type; never changes" },
             "active": { "bsonType": "bool", "description": "false: lists and forms do not show it; its values are kept" },
             "required": { "bsonType": "bool", "description": "Checked when a record is saved; records from before stay as they are" },
             "hidden": { "bsonType": "bool", "description": "Not a column until the user adds it" },
@@ -52,7 +54,9 @@
             "initial": { "bsonType": "array", "description": "Status: the values a new record may have; the first one is the default", "maxItems": 200, "items": { "bsonType": "string", "description": "Value", "maxLength": 40 } },
             "transitions": { "bsonType": "array", "description": "Status: which value may change to which", "maxItems": 200, "items": { "yawmsType": "statusTransition" } },
             "refersTo": { "bsonType": "string", "description": "Reference: the list whose records it names by their code, e.g. base.devicetype", "maxLength": 64 },
-            "filter": { "bsonType": "string", "description": "Reference: only records matching this filter can be chosen (JSON of a list filter)", "maxLength": 10000 }
+            "filter": { "bsonType": "string", "description": "Reference: only records matching this filter can be chosen (JSON of a list filter)", "maxLength": 10000 },
+            "columns": { "bsonType": "array", "description": "Rows: the columns of a row, in display order", "maxItems": 10, "items": { "yawmsType": "propertyColumn" } },
+            "maxRows": { "bsonType": ["int", "long"], "description": "Rows: rows at most", "minimum": 1, "maximum": 100 }
           }
         }
       },

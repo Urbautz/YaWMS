@@ -96,6 +96,10 @@ func (f *fakeBackend) SetPersonalDefault(_ context.Context, userID bson.ObjectID
 	return f.user.ListDefaults, nil
 }
 
+func (f *fakeBackend) Languages(context.Context) ([]store.Language, error) {
+	return []store.Language{{Code: "en", Name: "English"}, {Code: "de", Name: "German"}}, nil
+}
+
 func (f *fakeBackend) CommandHistory(context.Context, bson.ObjectID) ([]store.CommandEntry, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

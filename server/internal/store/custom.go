@@ -57,7 +57,16 @@ const (
 	// be used on the property's collection: references without settings.
 	PropSelector PropertyType = "selector"
 	PropLink     PropertyType = "link"
+	// PropMLText is a Multi Language Text (schema type mltext): a text per
+	// language of base.language, each of the property's lengths.
+	PropMLText PropertyType = "mltext"
+	// PropRows is a small table: up to MaxRows rows, each an object of
+	// the property's Columns.
+	PropRows PropertyType = "rows"
 )
+
+// ColumnTypes are the types a column of a table (PropRows) can have.
+var ColumnTypes = []PropertyType{PropText, PropInt, PropNumber, PropCurrency, PropDate, PropBool, PropChoice, PropLink}
 
 // IsReference reports whether values of type t name records of another
 // list by their code: references and selectors. They always have an index.
@@ -135,6 +144,12 @@ type Property struct {
 	// Filter, a filter tree of that list as JSON, limits them.
 	RefersTo string `bson:"refersTo,omitempty" json:"refersTo,omitempty"`
 	Filter   string `bson:"filter,omitempty" json:"filter,omitempty"`
+	// Columns are the columns of a table (PropRows), at most maxColumns,
+	// each of a type of ColumnTypes; MaxRows bounds its rows. A column is
+	// always active and shown, has no index and no default; Required means
+	// every row has a value in it (never for yes/no: a row stores only yes).
+	Columns []Property `bson:"columns,omitempty" json:"columns,omitempty"`
+	MaxRows int        `bson:"maxRows,omitempty" json:"maxRows,omitempty"`
 }
 
 // Transition lists the values that From may change to.
@@ -174,6 +189,9 @@ const (
 	maxTitle       = 60
 	maxDescription = 500
 	maxDecimals    = 10
+	maxColumns     = 10
+	maxRowsLimit   = 100
+	defaultMaxRows = 20
 )
 
 // textLimits are the default and the greatest maximum length per text type.
@@ -181,6 +199,7 @@ var textLimits = map[PropertyType]struct{ standard, max int }{
 	PropText:     {100, 1000},
 	PropLongText: {1000, 10000},
 	PropLink:     {1000, 2000},
+	PropMLText:   {100, 1000},
 }
 
 var (
@@ -328,6 +347,34 @@ func (p Property) schema() (bson.D, bool) {
 	switch p.Type {
 	case PropText, PropLongText, PropLink:
 		return text(p.MinLength, p.MaxLength), true
+	case PropMLText:
+		t := text(max(p.MinLength, 1), p.MaxLength)
+		return bson.D{e("bsonType", "array"), e("maxItems", int32(50)), e("items", bson.D{
+			e("bsonType", "object"),
+			e("required", bson.A{"lang", "text"}),
+			e("additionalProperties", false),
+			e("properties", bson.D{
+				e("lang", bson.D{e("bsonType", "string"), e("pattern", LanguagePattern.String()), e("maxLength", int32(35))}),
+				e("text", t),
+			}),
+		})}, true
+	case PropRows:
+		// Required columns are checked when a record is saved, like
+		// required properties: the validator checks only the shape.
+		cols := bson.D{}
+		for _, c := range p.Columns {
+			if s, ok := c.schema(); ok {
+				cols = append(cols, e(c.Name, s))
+			}
+		}
+		if len(cols) == 0 || p.MaxRows < 1 {
+			return nil, false
+		}
+		return bson.D{e("bsonType", "array"), e("maxItems", int32(p.MaxRows)), e("items", bson.D{
+			e("bsonType", "object"),
+			e("additionalProperties", false),
+			e("properties", cols),
+		})}, true
 	case PropInt:
 		return limits(bson.D{e("bsonType", bson.A{"int", "long"})}, func(s string) any {
 			if n, err := strconv.ParseInt(s, 10, 64); err == nil {
@@ -405,7 +452,7 @@ func UniqueIndexName(field string) string { return uniqueIndexPrefix + field }
 // unique one.
 func Indexable(t PropertyType) (index, unique bool) {
 	switch t {
-	case PropLongText:
+	case PropLongText, PropMLText, PropRows:
 		return false, false
 	case PropBool, PropChoice, PropStatus, PropSelector:
 		return true, false
@@ -583,13 +630,13 @@ func (c *CustomCollection) normalize() {
 			x.Transitions = []Transition{}
 		}
 	}
-	for i := range c.Properties {
-		p := c.Properties[i]
+	var property func(p Property, column bool) Property
+	property = func(p Property, column bool) Property {
 		trim(&p.Name, &p.Title, &p.Description, &p.Min, &p.Max, &p.Unit, &p.Currency, &p.Default)
 		n := Property{Name: p.Name, Title: p.Title, Description: p.Description, Type: p.Type,
 			Active: p.Active, Required: p.Required, Hidden: p.Hidden, Index: p.Index || p.Type.IsReference(), Unique: p.Unique}
 		switch p.Type {
-		case PropText, PropLongText, PropLink:
+		case PropText, PropLongText, PropLink, PropMLText:
 			n.MaxLength = p.MaxLength
 			if n.MaxLength == 0 {
 				n.MaxLength = textLimits[p.Type].standard
@@ -616,8 +663,27 @@ func (c *CustomCollection) normalize() {
 			n.Options, n.Initial, n.Transitions = values(p.Options, false), p.Initial, p.Transitions
 		case PropReference:
 			n.RefersTo, n.Filter = p.RefersTo, p.Filter
+		case PropRows:
+			n.MaxRows = p.MaxRows
+			if n.MaxRows == 0 {
+				n.MaxRows = defaultMaxRows
+			}
+			if !column {
+				for _, col := range p.Columns {
+					n.Columns = append(n.Columns, property(col, true))
+				}
+			}
 		}
-		c.Properties[i] = n
+		if column {
+			n.Active, n.Hidden, n.Index, n.Unique, n.Default = true, false, false, false, ""
+			if n.Type == PropBool {
+				n.Required = false // not ticked: no value
+			}
+		}
+		return n
+	}
+	for i := range c.Properties {
+		c.Properties[i] = property(c.Properties[i], false)
 	}
 }
 
@@ -729,6 +795,63 @@ func (c CustomCollection) check(base *Collection, old *CustomCollection) []Issue
 			add(path+"unique", IssueNoIndex)
 		}
 		out = append(out, p.checkSettings(path)...)
+		if p.Type == PropRows {
+			out = append(out, p.checkColumns(path, was)...)
+		}
+	}
+	return out
+}
+
+// checkColumns checks the columns of the table p (path "properties.<i>."):
+// names and titles, their types and settings, and that the type and unit
+// of a column that was saved (in was) stay.
+func (p Property) checkColumns(path string, was *Property) []Issue {
+	var out []Issue
+	add := func(field, reason string) { out = append(out, Issue{Path: path + field, Reason: reason}) }
+	names, titles := map[string]bool{}, map[string]bool{}
+	for j, c := range p.Columns {
+		at := fmt.Sprintf("columns.%d.", j)
+		lower := strings.ToLower(c.Name)
+		switch {
+		case c.Name == "":
+			add(at+"name", IssueRequired)
+		case !propertyNameRE.MatchString(c.Name):
+			add(at+"name", IssueInvalid)
+		case names[lower]:
+			add(at+"name", IssueDuplicate)
+		}
+		names[lower] = true
+		switch t := strings.ToLower(c.Title); {
+		case c.Title == "":
+			add(at+"title", IssueRequired)
+		case len([]rune(c.Title)) > maxTitle:
+			add(at+"title", IssueTooLong)
+		case titles[t]:
+			add(at+"title", IssueDuplicate)
+		}
+		titles[strings.ToLower(c.Title)] = true
+		if len([]rune(c.Description)) > maxDescription {
+			add(at+"description", IssueTooLong)
+		}
+		if !slices.Contains(ColumnTypes, c.Type) {
+			add(at+"type", IssueInvalid)
+			continue
+		}
+		var old *Property
+		if was != nil {
+			if k := slices.IndexFunc(was.Columns, func(x Property) bool { return x.Name == c.Name }); k >= 0 {
+				old = &was.Columns[k]
+			}
+		}
+		if old != nil && old.Type != c.Type {
+			add(at+"type", IssueImmutable)
+		}
+		if old != nil && old.Type == c.Type && old.Unit != c.Unit {
+			add(at+"unit", IssueImmutable)
+		} else if (old == nil || old.Unit != c.Unit) && c.Unit != "" && !slices.Contains(Units, c.Unit) {
+			add(at+"unit", IssueInvalid)
+		}
+		out = append(out, c.checkSettings(path+at)...)
 	}
 	return out
 }
@@ -750,7 +873,7 @@ func (p Property) checkSettings(path string) []Issue {
 	var out []Issue
 	add := func(field, reason string) { out = append(out, Issue{Path: path + field, Reason: reason}) }
 	switch p.Type {
-	case PropText, PropLongText, PropLink:
+	case PropText, PropLongText, PropLink, PropMLText:
 		if p.MaxLength < 1 || p.MaxLength > textLimits[p.Type].max {
 			add("maxLength", IssueRange)
 		} else if p.MinLength < 0 || p.MinLength > p.MaxLength {
@@ -818,6 +941,16 @@ func (p Property) checkSettings(path string) []Issue {
 		}
 		if len(p.Filter) > 10000 {
 			add("filter", IssueTooLong)
+		}
+	case PropRows:
+		if p.MaxRows < 1 || p.MaxRows > maxRowsLimit {
+			add("maxRows", IssueRange)
+		}
+		switch {
+		case len(p.Columns) == 0:
+			add("columns", IssueRequired)
+		case len(p.Columns) > maxColumns:
+			add("columns", IssueTooMany)
 		}
 	case PropDateTime, PropSelector:
 	default:

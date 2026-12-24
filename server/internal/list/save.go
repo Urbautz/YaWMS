@@ -64,6 +64,8 @@ const (
 	ReasonInitial    = "initial"
 	// ReasonFiltered: the document exists, but the field's filter excludes it.
 	ReasonFiltered = "filtered"
+	// ReasonExcludes: a bool field is true together with one it excludes (Field.Excludes).
+	ReasonExcludes = "excludes"
 	ReasonDecimals = "decimals"
 	ReasonTooSmall = "tooSmall"
 	ReasonTooLarge = "tooLarge"
@@ -113,7 +115,21 @@ func (l *List) Validate(values map[string]json.RawMessage, create bool) (Changes
 			errs[f.Name] = ReasonImmutable
 			continue
 		}
-		v, empty, reason := f.parseInput(raw)
+		var v any
+		var empty bool
+		var reason string
+		if isTable(f.Type) {
+			var sub map[string]string
+			v, empty, reason, sub = f.parseRows(raw)
+			for k, r := range sub {
+				errs[k] = r
+			}
+			if len(sub) > 0 {
+				continue
+			}
+		} else {
+			v, empty, reason = f.parseInput(raw)
+		}
 		switch {
 		case reason != "":
 			errs[f.Name] = reason
@@ -281,12 +297,91 @@ func (f *Field) parseCodes(raw json.RawMessage) (v any, empty bool, reason strin
 		case f.Pattern != "" && !compiledPattern(f.Pattern).MatchString(s):
 			return nil, false, ReasonPattern
 		}
+		if f.check != nil {
+			if reason := f.check(s); reason != "" {
+				return nil, false, reason
+			}
+		}
 		out = append(out, s)
 	}
 	if len(out) > 1 && slices.Contains(out, any(store.AccessAll)) && f.All {
 		return nil, false, ReasonInvalid // "*" stands alone
 	}
 	return out, false, ""
+}
+
+// parseRows decodes the rows of a table field (TypeRows, TypeMLText): a JSON
+// array of objects, each value checked by its sub-field. Rows without any
+// value are dropped; none left is "empty". Refused values are reported per
+// sub-field in sub, keyed "<field>.<row>.<sub-field>" (e.g. otherIds.2.value,
+// the row counted among those sent); a Multi Language Text with a language
+// twice has the second one refused (ReasonDuplicate).
+func (f *Field) parseRows(raw json.RawMessage) (v any, empty bool, reason string, sub map[string]string) {
+	var in []map[string]json.RawMessage // null: none
+	if err := json.Unmarshal(raw, &in); err != nil {
+		return nil, false, ReasonInvalid, nil
+	}
+	sub = map[string]string{}
+	out := bson.A{}
+	var langs []string
+	for i, row := range in {
+		at := func(name string) string { return fmt.Sprintf("%s.%d.%s", f.Name, i, name) }
+		for k := range row {
+			if _, ok := f.subField(k); !ok {
+				sub[at(k)] = ReasonUnknown
+			}
+		}
+		d := bson.D{}
+		var missing []string
+		for j := range f.Fields {
+			sf := &f.Fields[j]
+			raw, sent := row[sf.Name]
+			if !sent {
+				raw = json.RawMessage("null")
+			}
+			v, empty, reason := sf.parseInput(raw)
+			switch {
+			case reason != "":
+				sub[at(sf.Name)] = reason
+			case empty && sf.Required:
+				missing = append(missing, sf.Name)
+			case !empty:
+				d = append(d, bson.E{Key: sf.Name, Value: v})
+			}
+		}
+		if len(d) == 0 && !hasPrefix(sub, f.Name+"."+fmt.Sprint(i)+".") {
+			continue // an empty row
+		}
+		for _, m := range missing {
+			sub[at(m)] = ReasonRequired
+		}
+		if f.Type == TypeMLText {
+			if lang, ok := lookup(d, MLTextLang).(string); ok {
+				if slices.Contains(langs, lang) {
+					sub[at(MLTextLang)] = ReasonDuplicate
+				}
+				langs = append(langs, lang)
+			}
+		}
+		out = append(out, d)
+	}
+	if len(sub) > 0 {
+		return nil, false, "", sub
+	}
+	if f.MaxRows > 0 && len(out) > f.MaxRows {
+		return nil, false, ReasonTooLongText, nil
+	}
+	return out, len(out) == 0, "", nil
+}
+
+// hasPrefix reports whether a key of m starts with prefix.
+func hasPrefix(m map[string]string, prefix string) bool {
+	for k := range m {
+		if strings.HasPrefix(k, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // linkRE is what a link field takes: a web address, never another scheme

@@ -196,6 +196,38 @@
   }
 }
 
+/* The columns of a table property, each a property form of its own */
+.cx-columns {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-4);
+
+  & > .cx-label {
+    color: var(--c-text-muted);
+    font-size: var(--fs-sm);
+  }
+}
+
+.cx-column {
+  align-self: stretch;
+  padding: var(--sp-4);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius);
+}
+
+.cx-column-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  margin-bottom: var(--sp-4);
+}
+
+.cx-column-title {
+  flex: 1;
+  font-weight: 600;
+}
+
 .cx-error {
   margin: var(--sp-4) var(--sp-5) 0;
 }

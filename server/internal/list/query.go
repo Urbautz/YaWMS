@@ -55,6 +55,10 @@ type Query struct {
 	// AsOf, an RFC 3339 time, asks for the documents as they were then,
 	// rebuilt from the history (history.go); empty: as they are now.
 	AsOf string `json:"asOf,omitempty"`
+	// Lang is the language (base.language code) Multi Language Texts are
+	// sorted by: the text in it, else the first one. Empty or unknown: the
+	// first one.
+	Lang string `json:"lang,omitempty"`
 	// scope limits the documents beyond the request: the companies of the
 	// session (scope.go). Set by the Engine.
 	scope bson.D
@@ -122,7 +126,7 @@ func (l *List) Compile(q Query) (*Compiled, error) {
 		path = append(path, d)
 	}
 
-	sort, err := l.sortDoc(q.Sort)
+	sort, sortKeys, err := l.sortDoc(q.Sort, q.Lang)
 	if err != nil {
 		return nil, err
 	}
@@ -174,13 +178,17 @@ func (l *List) Compile(q Query) (*Compiled, error) {
 			}},
 		}
 	} else {
+		var rows bson.A
+		if len(sortKeys) > 0 {
+			rows = append(rows, bson.D{{Key: "$addFields", Value: sortKeys}})
+		}
 		facet = bson.D{
-			{Key: "rows", Value: bson.A{
+			{Key: "rows", Value: append(rows,
 				bson.D{{Key: "$sort", Value: sort}},
 				bson.D{{Key: "$skip", Value: offset}},
 				bson.D{{Key: "$limit", Value: limit}},
 				bson.D{{Key: "$project", Value: l.projection()}},
-			}},
+			)},
 			{Key: "total", Value: bson.A{bson.D{{Key: "$count", Value: "n"}}}},
 		}
 	}
@@ -208,26 +216,64 @@ func location(name string) (*time.Location, error) {
 }
 
 // sortDoc returns the $sort document: the requested keys (else the list's
-// default), then _id, so that pages are stable.
-func (l *List) sortDoc(sorts []Sort) (bson.D, error) {
+// default), then _id, so that pages are stable. A Multi Language Text is
+// sorted by its text in lang: keys are the fields to add before the sort
+// ($addFields), mltextSortKey(field) each.
+func (l *List) sortDoc(sorts []Sort, lang string) (sort, keys bson.D, err error) {
 	if len(sorts) == 0 {
 		sorts = l.DefaultSort
 	}
 	if len(sorts) > maxSort {
-		return nil, &FilterError{Path: []int{}, Reason: ReasonSort}
+		return nil, nil, &FilterError{Path: []int{}, Reason: ReasonSort}
+	}
+	if len(lang) > 35 {
+		lang = ""
 	}
 	d := bson.D{}
 	for _, s := range sorts {
-		if _, ok := l.Field(s.Field); !ok || hasKey(d, s.Field) {
-			return nil, &FilterError{Path: []int{}, Field: s.Field, Reason: ReasonSort}
+		f, ok := l.Field(s.Field)
+		if !ok || hasKey(d, s.Field) {
+			return nil, nil, &FilterError{Path: []int{}, Field: s.Field, Reason: ReasonSort}
 		}
 		dir := 1
 		if s.Desc {
 			dir = -1
 		}
-		d = append(d, bson.E{Key: s.Field, Value: dir})
+		key := s.Field
+		if f.Type == TypeMLText {
+			key = mltextSortKey(f.Name)
+			keys = append(keys, bson.E{Key: key, Value: mltextIn(f.Name, lang)})
+		}
+		d = append(d, bson.E{Key: key, Value: dir})
 	}
-	return append(d, bson.E{Key: "_id", Value: 1}), nil
+	return append(d, bson.E{Key: "_id", Value: 1}), keys, nil
+}
+
+// mltextSortKey is the field a Multi Language Text is sorted by (never
+// stored: the projection after the sort drops it).
+func mltextSortKey(name string) string { return "_sort_" + strings.ReplaceAll(name, ".", "~") }
+
+// mltextIn is the expression of the text of the Multi Language Text field
+// name in lang, else its first text; null if it has none.
+func mltextIn(name, lang string) bson.D {
+	first := bson.D{{Key: "$first", Value: "$$t." + MLTextText}}
+	if lang == "" {
+		return bson.D{{Key: "$let", Value: bson.D{
+			{Key: "vars", Value: bson.D{{Key: "t", Value: bson.D{{Key: "$ifNull", Value: bson.A{"$" + name, bson.A{}}}}}}},
+			{Key: "in", Value: first},
+		}}}
+	}
+	inLang := bson.D{{Key: "$first", Value: bson.D{{Key: "$map", Value: bson.D{
+		{Key: "input", Value: bson.D{{Key: "$filter", Value: bson.D{
+			{Key: "input", Value: "$$t"},
+			{Key: "cond", Value: bson.D{{Key: "$eq", Value: bson.A{"$$this." + MLTextLang, lang}}}},
+		}}}},
+		{Key: "in", Value: "$$this." + MLTextText},
+	}}}}}
+	return bson.D{{Key: "$let", Value: bson.D{
+		{Key: "vars", Value: bson.D{{Key: "t", Value: bson.D{{Key: "$ifNull", Value: bson.A{"$" + name, bson.A{}}}}}}},
+		{Key: "in", Value: bson.D{{Key: "$ifNull", Value: bson.A{inLang, first}}}},
+	}}}
 }
 
 func hasKey(d bson.D, k string) bool {
@@ -281,7 +327,7 @@ func (fn AggFn) prefix() string {
 // allowsAgg reports whether fn applies to the field's type. Lists of codes
 // have none.
 func (f *Field) allowsAgg(fn AggFn) bool {
-	if f.Type == TypeCodes {
+	if f.Type == TypeCodes || isTable(f.Type) {
 		return false
 	}
 	switch fn {
@@ -299,7 +345,7 @@ func (f *Field) allowsAgg(fn AggFn) bool {
 
 // defaultAggs are the functions of a field named without one.
 func (f *Field) defaultAggs() []AggFn {
-	if f.Type == TypeCodes {
+	if f.Type == TypeCodes || isTable(f.Type) {
 		return nil
 	}
 	if f.summable() {

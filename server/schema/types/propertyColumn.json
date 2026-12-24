@@ -1,0 +1,39 @@
+{
+  "name": "propertyColumn",
+  "version": 1,
+  "changelog": ["v1: initial"],
+  "description": "A column of an own property of type rows (a small table)",
+  "jsonSchema": {
+    "bsonType": "object",
+    "description": "Column of a table property; always active and shown, without index and default",
+    "required": ["name", "title", "type", "active", "required", "hidden"],
+    "additionalProperties": false,
+    "properties": {
+      "name": { "bsonType": "string", "description": "Name of the value in a row; never changes", "pattern": "^[a-z][a-zA-Z0-9]{0,39}$" },
+      "title": { "bsonType": "string", "description": "Column heading", "minLength": 1, "maxLength": 60 },
+      "description": { "bsonType": "string", "description": "Help text", "maxLength": 500 },
+      "type": { "enum": ["text", "int", "number", "currency", "date", "bool", "choice", "link"], "description": "Data type; never changes" },
+      "active": { "bsonType": "bool", "description": "Always true" },
+      "required": { "bsonType": "bool", "description": "Every row has a value in it; checked when a record is saved" },
+      "hidden": { "bsonType": "bool", "description": "Always false" },
+      "minLength": { "bsonType": ["int", "long"], "description": "Texts: characters at least", "minimum": 0 },
+      "maxLength": { "bsonType": ["int", "long"], "description": "Texts: characters at most", "minimum": 1, "maximum": 2000 },
+      "min": { "bsonType": "string", "description": "Smallest number (decimal text) or first day (YYYY-MM-DD)", "maxLength": 40 },
+      "max": { "bsonType": "string", "description": "Greatest number or last day", "maxLength": 40 },
+      "decimals": { "bsonType": ["int", "long"], "description": "Numbers: decimals at most", "minimum": 0, "maximum": 10 },
+      "unit": { "bsonType": "string", "description": "Numbers: unit, e.g. kg", "maxLength": 20 },
+      "currency": { "bsonType": "string", "description": "Amounts: ISO 4217 code, e.g. EUR", "pattern": "^[A-Z]{3}$" },
+      "options": { "bsonType": "array", "description": "Choice: the values, in display order", "maxItems": 200, "items": {
+        "bsonType": "object",
+        "description": "Value of the choice, as statusValue",
+        "required": ["value", "title"],
+        "additionalProperties": false,
+        "properties": {
+          "value": { "bsonType": "string", "description": "What is stored; never changes", "pattern": "^[a-z0-9][a-z0-9_]{0,39}$" },
+          "title": { "bsonType": "string", "description": "Display name", "minLength": 1, "maxLength": 60 },
+          "inactive": { "bsonType": "bool", "description": "Records keep the value, but none can get it any more" }
+        }
+      } }
+    }
+  }
+}

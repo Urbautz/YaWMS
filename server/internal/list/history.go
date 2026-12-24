@@ -119,8 +119,14 @@ func (en *Engine) History(ctx context.Context, l *List, id string) (HistoryResul
 		res.More = true
 		docs = docs[:maxHistory]
 	}
+	rows := make([]Row, 0, len(docs))
 	for _, d := range docs {
-		res.Entries = append(res.Entries, l.historyEntry(d))
+		e := l.historyEntry(d)
+		res.Entries = append(res.Entries, e)
+		rows = append(rows, e.Row)
+	}
+	if err := en.addCurrencies(ctx, l, rows); err != nil {
+		return HistoryResult{}, err
 	}
 	return res, nil
 }
@@ -149,6 +155,9 @@ func (en *Engine) RowAsOf(ctx context.Context, l *List, id, asOf string) (Row, e
 	e := l.historyEntry(d)
 	if e.Op == "delete" || !l.inScope(ctx, e.Row) {
 		return nil, store.ErrNotFound
+	}
+	if err := en.addCurrencies(ctx, l, []Row{e.Row}); err != nil {
+		return nil, err
 	}
 	return e.Row, nil
 }

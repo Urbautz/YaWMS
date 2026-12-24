@@ -33,6 +33,8 @@ type backend interface {
 	SaveSelection(ctx context.Context, sessionID string, userID bson.ObjectID, sel store.Selection, actor string) error
 	// SavePreferences returns a *store.PreferencesError if p is not allowed.
 	SavePreferences(ctx context.Context, userID bson.ObjectID, p store.Preferences, actor string) error
+	// Languages returns the active languages, by name.
+	Languages(ctx context.Context) ([]store.Language, error)
 	// SetFavorite stars a menu point or takes the star away, and returns the
 	// favorites; store.ErrUnknownMenuPoint or store.ErrTooManyFavorites if refused.
 	SetFavorite(ctx context.Context, userID bson.ObjectID, id string, favorite bool, actor string) ([]string, error)
@@ -249,6 +251,10 @@ func (b *dbBackend) SetSharedDefault(ctx context.Context, list, kind string, id 
 
 func (b *dbBackend) SetPersonalDefault(ctx context.Context, userID bson.ObjectID, list, kind string, id *bson.ObjectID, standard bool, actor string) ([]store.ListDefault, error) {
 	return b.s.SetPersonalDefault(ctx, userID, list, kind, id, standard, actor)
+}
+
+func (b *dbBackend) Languages(ctx context.Context) ([]store.Language, error) {
+	return b.s.Languages(ctx)
 }
 
 func (b *dbBackend) CommandHistory(ctx context.Context, userID bson.ObjectID) ([]store.CommandEntry, error) {

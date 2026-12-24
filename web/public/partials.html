@@ -135,7 +135,7 @@
         <span class="icon icon-sm" aria-hidden="true" translate="no">tune</span>Formats
       </button>
       <button type="button" class="settings-tab" role="tab" id="settings-tab-lists" aria-controls="settings-lists" aria-selected="false" tabindex="-1">
-        <span class="icon icon-sm" aria-hidden="true" translate="no">table_rows</span>Lists
+        <span class="icon icon-sm" aria-hidden="true" translate="no">table_rows</span>UI Settings
       </button>
     </div>
 
@@ -172,6 +172,7 @@
         <label class="settings-field">Volumes<select name="volumeUnit"></select></label>
         <p class="settings-note">Weights, lengths and volumes are shown, filtered and entered in these units, and stored exactly as before.</p>
       </fieldset>
+
     </div>
 
     <div class="settings-body" role="tabpanel" id="settings-lists" aria-labelledby="settings-tab-lists" hidden>
@@ -179,6 +180,14 @@
         <legend><span class="icon icon-sm" aria-hidden="true" translate="no">open_in_new</span>Opening records</legend>
         <label class="settings-check"><input type="checkbox" name="openInSubTab">Always open records in a sub-tab</label>
         <p class="settings-note">Otherwise a record opens in the panel next to the list, with a button to move it to a sub-tab.</p>
+      </fieldset>
+
+      <fieldset class="settings-group">
+        <legend><span class="icon icon-sm" aria-hidden="true" translate="no">translate</span>Text (Multi-Language)</legend>
+        <div class="settings-field">
+          <label for="settings-lang-input">Language</label>
+          <yawms-combobox id="settings-lang" input-id="settings-lang-input" icon="translate"></yawms-combobox>
+        </div>
       </fieldset>
     </div>
 

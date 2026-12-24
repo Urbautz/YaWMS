@@ -43,7 +43,11 @@ func (en *Engine) Query(ctx context.Context, l *List, q Query) (Result, error) {
 	if len(out) == 0 {
 		return l.decodeResult(c, facetResult{}), nil
 	}
-	return l.decodeResult(c, out[0]), nil
+	res := l.decodeResult(c, out[0])
+	if err := en.addCurrencies(ctx, l, res.Rows); err != nil {
+		return Result{}, err
+	}
+	return res, nil
 }
 
 // Values returns the distinct values of a field with their counts.
@@ -97,7 +101,58 @@ func (en *Engine) row(ctx context.Context, l *List, id string) (Row, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list %s row %s: %w", l.ID, id, err)
 	}
-	return l.encode(d), nil
+	row := l.encode(d)
+	if err := en.addCurrencies(ctx, l, []Row{row}); err != nil {
+		return nil, err
+	}
+	return row, nil
+}
+
+// addCurrencies gives the rows of l the currencies of the companies its
+// amount fields name (Field.CurrencyOf), under CurrencyKey: what the client
+// shows the amounts in. A company that does not exist (any more) gives none.
+func (en *Engine) addCurrencies(ctx context.Context, l *List, rows []Row) error {
+	var refs []string
+	for _, f := range l.Fields {
+		if f.CurrencyOf != "" && !slices.Contains(refs, f.CurrencyOf) {
+			refs = append(refs, f.CurrencyOf)
+		}
+	}
+	if len(refs) == 0 || len(rows) == 0 {
+		return nil
+	}
+	codes := bson.A{}
+	for _, r := range rows {
+		for _, ref := range refs {
+			if c, ok := r[ref].(string); ok && !slices.Contains(codes, any(c)) {
+				codes = append(codes, c)
+			}
+		}
+	}
+	var docs []struct {
+		Code     string `bson:"code"`
+		Currency string `bson:"currency"`
+	}
+	cur, err := en.s.DB().Collection(store.CollCompany).Find(ctx, bson.D{{Key: "code", Value: bson.D{{Key: "$in", Value: codes}}}},
+		options.Find().SetProjection(bson.D{{Key: "code", Value: 1}, {Key: "currency", Value: 1}}))
+	if err != nil {
+		return fmt.Errorf("list %s: currencies: %w", l.ID, err)
+	}
+	if err := cur.All(ctx, &docs); err != nil {
+		return fmt.Errorf("list %s: currencies: %w", l.ID, err)
+	}
+	currency := make(map[string]string, len(docs))
+	for _, d := range docs {
+		currency[d.Code] = d.Currency
+	}
+	for _, r := range rows {
+		for _, ref := range refs {
+			if c, ok := currency[fmt.Sprint(r[ref])]; ok && c != "" {
+				r[CurrencyKey(ref)] = c
+			}
+		}
+	}
+	return nil
 }
 
 // derivedRow is Row for a list with stages.
@@ -136,6 +191,9 @@ func (en *Engine) Save(ctx context.Context, l *List, req SaveRequest, actor stri
 	if err != nil {
 		return nil, "", err
 	}
+	if create {
+		l.applyShownIf(Row{}, &ch, true)
+	}
 	if err := en.checkReferences(ctx, l, ch.Set); err != nil {
 		return nil, "", err
 	}
@@ -170,6 +228,8 @@ func (en *Engine) Save(ctx context.Context, l *List, req SaveRequest, actor stri
 	if err != nil {
 		return nil, "", err
 	}
+	l.applyShownIf(row, &ch, false)
+	l.dropEmptyGroups(row, &ch)
 	if len(ch.Set) == 0 && len(ch.Unset) == 0 {
 		if v, _ := row["version"].(int64); v != req.Version {
 			return nil, "", store.ErrVersionConflict
@@ -194,20 +254,96 @@ func (en *Engine) Save(ctx context.Context, l *List, req SaveRequest, actor stri
 	return row, "", err
 }
 
+// applyShownIf removes the values of the fields that are used only while a
+// bool field is true (Field.ShownIf), where it is not true after the changes
+// ch to row (the record as it is; empty for a new one): they are not set,
+// and those the record has are removed.
+func (l *List) applyShownIf(row Row, ch *Changes, create bool) {
+	state := row.with(*ch)
+	for i := range l.Fields {
+		f := &l.Fields[i]
+		if f.ShownIf == "" || state[f.ShownIf] == true {
+			continue
+		}
+		ch.Set = slices.DeleteFunc(ch.Set, func(e bson.E) bool { return e.Key == f.Name })
+		if _, has := row[f.Name]; has && !create && !slices.Contains(ch.Unset, f.Name) {
+			ch.Unset = append(ch.Unset, f.Name)
+		}
+	}
+}
+
+// dropEmptyGroups removes an embedded object as a whole (e.g. net, the
+// measures) where the changes ch remove the last of its fields: so that no
+// empty object is left, which its schema may refuse. Objects with parts the
+// list leaves out (List.Omitted) are not touched.
+func (l *List) dropEmptyGroups(row Row, ch *Changes) {
+	state := row.with(*ch)
+	groups := map[string]bool{}
+	for _, name := range ch.Unset {
+		if top, _, ok := strings.Cut(name, "."); ok {
+			groups[top] = true
+		}
+	}
+	for g := range groups {
+		if slices.ContainsFunc(l.Omitted, func(o string) bool { return strings.HasPrefix(o, g+".") }) {
+			continue
+		}
+		left := false
+		for _, f := range l.Fields {
+			if _, has := state[f.Name]; has && strings.HasPrefix(f.Name, g+".") {
+				left = true
+				break
+			}
+		}
+		if left {
+			continue
+		}
+		ch.Unset = append(slices.DeleteFunc(ch.Unset, func(n string) bool { return strings.HasPrefix(n, g+".") }), g)
+	}
+}
+
 // verify runs the list's verify on row, the record as it is (empty for a new
 // one), with the changes ch: a *ValidationError if it refuses them.
 func (en *Engine) verify(ctx context.Context, l *List, id bson.ObjectID, row Row, ch Changes) error {
-	if l.verify == nil {
-		return nil
-	}
-	errs, err := l.verify(ctx, en.s.DB(), id, row.with(ch))
-	if err != nil {
-		return fmt.Errorf("list %s: verify: %w", l.ID, err)
+	r := row.with(ch)
+	errs := l.checkExcludes(r, ch)
+	if l.verify != nil {
+		more, err := l.verify(ctx, en.s.DB(), id, r)
+		if err != nil {
+			return fmt.Errorf("list %s: verify: %w", l.ID, err)
+		}
+		for k, v := range more {
+			if _, ok := errs[k]; !ok {
+				errs[k] = v
+			}
+		}
 	}
 	if len(errs) > 0 {
 		return &ValidationError{Fields: errs}
 	}
 	return nil
+}
+
+// checkExcludes returns the bool fields of r, as it would be saved, that are
+// true together with one they exclude (Field.Excludes): the ones the save
+// sets (ch), or both if it sets neither.
+func (l *List) checkExcludes(r Row, ch Changes) map[string]string {
+	errs := map[string]string{}
+	for _, f := range l.Fields {
+		for _, x := range f.Excludes {
+			if r[f.Name] != true || r[x] != true {
+				continue
+			}
+			setF, setX := hasKey(ch.Set, f.Name), hasKey(ch.Set, x)
+			if setF || !setX {
+				errs[f.Name] = ReasonExcludes
+			}
+			if setX || !setF {
+				errs[x] = ReasonExcludes
+			}
+		}
+	}
+	return errs
 }
 
 // checkLocks returns ErrLocked if the document id is locked against a
@@ -273,7 +409,37 @@ func (en *Engine) checkReferences(ctx context.Context, l *List, set bson.D) erro
 	errs := map[string]string{}
 	for _, e := range set {
 		f, ok := l.Field(e.Key)
-		if !ok || f.RefersTo == "" {
+		if !ok {
+			continue
+		}
+		if isTable(f.Type) {
+			// The values of each sub-field that refers to a list, reported at the table.
+			for i := range f.Fields {
+				sf := &f.Fields[i]
+				if sf.RefersTo == "" || errs[f.Name] != "" {
+					continue
+				}
+				codes := bson.A{}
+				rows, _ := e.Value.(bson.A)
+				for _, r := range rows {
+					if c := lookup(r.(bson.D), sf.Name); c != nil && !slices.Contains(codes, c) {
+						codes = append(codes, c)
+					}
+				}
+				if len(codes) == 0 {
+					continue
+				}
+				reason, err := en.referenceReason(ctx, l, sf, codes)
+				if err != nil {
+					return err
+				}
+				if reason != "" {
+					errs[f.Name] = reason
+				}
+			}
+			continue
+		}
+		if f.RefersTo == "" {
 			continue
 		}
 		target, ok := en.cat.Get(f.RefersTo)
@@ -293,36 +459,51 @@ func (en *Engine) checkReferences(ctx context.Context, l *List, set bson.D) erro
 			errs[f.Name] = ReasonNoReference
 			continue
 		}
-		// exists: every code names a document (codes are unique).
-		exists := func(filter bson.D) (bool, error) {
-			n, err := en.s.DB().Collection(target.Collection).CountDocuments(ctx, filter)
-			if err != nil {
-				return false, fmt.Errorf("list %s: check %s: %w", l.ID, f.Name, err)
-			}
-			return n >= int64(len(codes)), nil
-		}
-		key := bson.D{{Key: target.Key, Value: bson.D{{Key: "$in", Value: codes}}}}
-		scope := target.scopeFilter(ctx)
-		found, err := exists(and(key, f.targetFilter, scope))
+		reason, err := en.referenceReason(ctx, l, f, codes)
 		if err != nil {
 			return err
 		}
-		if found {
-			continue
-		}
-		errs[f.Name] = ReasonNoReference
-		if len(f.targetFilter) > 0 || len(scope) > 0 {
-			if found, err = exists(key); err != nil {
-				return err
-			} else if found {
-				errs[f.Name] = ReasonFiltered
-			}
+		if reason != "" {
+			errs[f.Name] = reason
 		}
 	}
 	if len(errs) > 0 {
 		return &ValidationError{Fields: errs}
 	}
 	return nil
+}
+
+// referenceReason checks that every one of codes names a document that the
+// reference field f (of l, or a sub-field of one of its tables) may name:
+// "" if so, else ReasonNoReference, or ReasonFiltered where the document
+// exists but the field's filter or the session's companies exclude it.
+func (en *Engine) referenceReason(ctx context.Context, l *List, f *Field, codes bson.A) (string, error) {
+	target, ok := en.cat.Get(f.RefersTo)
+	if !ok { // a disabled individual collection
+		return ReasonNoReference, nil
+	}
+	// exists: every code names a document (codes are unique).
+	exists := func(filter bson.D) (bool, error) {
+		n, err := en.s.DB().Collection(target.Collection).CountDocuments(ctx, filter)
+		if err != nil {
+			return false, fmt.Errorf("list %s: check %s: %w", l.ID, f.Name, err)
+		}
+		return n >= int64(len(codes)), nil
+	}
+	key := bson.D{{Key: target.Key, Value: bson.D{{Key: "$in", Value: codes}}}}
+	scope := target.scopeFilter(ctx)
+	found, err := exists(and(key, f.targetFilter, scope))
+	if err != nil || found {
+		return "", err
+	}
+	if len(f.targetFilter) > 0 || len(scope) > 0 {
+		if found, err = exists(key); err != nil {
+			return "", err
+		} else if found {
+			return ReasonFiltered, nil
+		}
+	}
+	return ReasonNoReference, nil
 }
 
 // codeList returns the values of a codes field, parsed (bson.A) or its
@@ -368,7 +549,7 @@ func (en *Engine) TargetsN(ctx context.Context, l *List, name, search string, li
 		limit = maxTargets
 	}
 	out := []Target{}
-	f, ok := l.Field(name)
+	f, ok := l.fieldOrSub(name)
 	if !ok || f.RefersTo == "" || f.ReadOnly {
 		return nil, &FilterError{Path: []int{}, Field: name, Reason: ReasonUnknownField}
 	}

@@ -47,6 +47,8 @@ import (
 //	                             null until first saved
 //	POST /api/preferences        {…store.Preferences} → 204
 //	                             422 {"error": "invalidPreferences", "field"}
+//	GET  /api/languages          → {"languages": [{"code", "name"}]}: the active languages (base.language), by
+//	                             name, for the content language of the preferences
 //	GET  /api/favorites          → {"favorites": [menu point id, …]}: the menu points the user starred
 //	POST /api/favorites          {"id", "favorite": true|false} → 200 {"favorites": […]}: stars the menu
 //	                             point (at the end) or takes the star away
@@ -134,6 +136,8 @@ func (h *handler) serveSession(w http.ResponseWriter, r *http.Request) {
 		h.menu(w, r)
 	case "/api/preferences":
 		h.preferences(w, r)
+	case "/api/languages":
+		h.languages(w, r)
 	case "/api/favorites":
 		h.favorites(w, r)
 	case "/api/scratchpad":
@@ -403,6 +407,28 @@ func (h *handler) menu(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, menuResponse{Role: st.selection.Role.Code, Areas: auth.MenuFor(perms, cat.Menu()...)})
+}
+
+// languages answers the active languages: the content languages a user can
+// choose in the settings, whatever the role may read.
+func (h *handler) languages(w http.ResponseWriter, r *http.Request) {
+	if !allowMethods(w, r, http.MethodGet, http.MethodHead) {
+		return
+	}
+	st, db := h.snapshot()
+	if st.mustChangePassword {
+		writeJSONError(w, http.StatusConflict, "passwordChangeRequired")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), apiTimeout)
+	defer cancel()
+	langs, err := db.Languages(ctx)
+	if err != nil {
+		h.log.Error("cannot read the languages", "user", st.username, "err", err)
+		writeJSONError(w, http.StatusServiceUnavailable, "unavailable")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"languages": langs})
 }
 
 type preferencesResponse struct {

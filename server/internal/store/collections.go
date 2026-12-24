@@ -18,9 +18,11 @@ const (
 	CollWarehouse  = "base.warehouse"
 	CollStrategy   = "base.strategy" // strategies: where to store stock, how to pick … (logic comes later)
 	CollSelector   = "base.selector" // which strategy a process uses
+	CollLanguage   = "base.language" // the languages of Multi Language Texts (languages.go)
 	CollHUType     = "mas.hut"       // handling unit types (pallets, boxes …)
 	CollHUStack    = "mas.hutstack"  // which handling unit types go on or into which
 	CollItemType   = "mas.itemtype"  // the tree of item types (goods, handling unit types …)
+	CollItem       = "mas.item"      // the items: master data of the goods of a company (SKU)
 	CollView       = "sys.view"      // saved views and filters of the lists (views.go)
 	CollComment    = "sys.comment"   // comments on records (notes.go)
 	CollDocument   = "sys.document"  // files attached to records (notes.go)

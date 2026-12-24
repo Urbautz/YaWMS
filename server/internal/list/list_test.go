@@ -464,6 +464,10 @@ func TestListsMatchSchema(t *testing.T) {
 			if p.required != always && !f.ReadOnly && !(always && strings.Contains(f.Name, ".")) {
 				t.Errorf("%s.%s: Required = %v, schema says %v", id, f.Name, f.Required, p.required)
 			}
+			if isTable(f.Type) {
+				checkTableSchema(t, id, f, ps)
+				continue
+			}
 			if f.Type == TypeCodes {
 				if lookup(ps, "bsonType") != "array" {
 					t.Errorf("%s.%s: codes, but the schema has no array", id, f.Name)
@@ -482,7 +486,7 @@ func TestListsMatchSchema(t *testing.T) {
 					keys = append(keys, o.Value)
 				}
 				// A status field gets its values from the schema file; a plain choice has them in Go.
-				if f.Type != TypeChoice || !slices.Equal(enum, keys) || f.IsStatus() && f.Default != "parked" {
+				if f.Type != TypeChoice || !slices.Equal(enum, keys) || f.IsStatus() && f.Default != f.Initial[0] {
 					t.Errorf("%s.%s: %+v, schema values %v", id, f.Name, f, enum)
 				}
 			}
@@ -512,6 +516,44 @@ func TestListsMatchSchema(t *testing.T) {
 			if _, ok := l.Field(lk.Field); !ok {
 				t.Errorf("%s: lock on %s, which is not a field", id, lk.Field)
 			}
+		}
+	}
+}
+
+// checkTableSchema checks the sub-fields of the table field f against ps,
+// the schema of its array: every property of the rows is a sub-field, with
+// the same required flag and pattern, and lengths within the schema's (a
+// Multi Language Text may be stricter than its type).
+func checkTableSchema(t *testing.T, id string, f *Field, ps bson.D) {
+	t.Helper()
+	items, _ := lookup(ps, "items").(bson.D)
+	if lookup(ps, "bsonType") != "array" || items == nil {
+		t.Errorf("%s.%s: a table, but the schema has no array of objects", id, f.Name)
+		return
+	}
+	if mx := lookup(ps, "maxItems"); mx == nil || toInt64(mx) != int64(f.MaxRows) {
+		t.Errorf("%s.%s: MaxRows = %d, schema maxItems %v", id, f.Name, f.MaxRows, mx)
+	}
+	sub := schemaProps(items, "", true, nil)
+	for _, p := range sub {
+		sf, ok := f.subField(p.name)
+		if !ok {
+			t.Errorf("%s.%s: schema property %s is not a sub-field", id, f.Name, p.name)
+			continue
+		}
+		if p.required != sf.Required {
+			t.Errorf("%s.%s.%s: Required = %v, schema says %v", id, f.Name, sf.Name, sf.Required, p.required)
+		}
+		if pat, _ := lookup(p.schema, "pattern").(string); pat != sf.Pattern {
+			t.Errorf("%s.%s.%s: Pattern = %q, schema %q", id, f.Name, sf.Name, sf.Pattern, pat)
+		}
+		if ml := lookup(p.schema, "maxLength"); ml != nil && int64(sf.MaxLength) > toInt64(ml) {
+			t.Errorf("%s.%s.%s: MaxLength = %d, schema %v", id, f.Name, sf.Name, sf.MaxLength, ml)
+		}
+	}
+	for _, sf := range f.Fields {
+		if !slices.ContainsFunc(sub, func(p schemaProp) bool { return p.name == sf.Name }) {
+			t.Errorf("%s.%s: sub-field %s is not in the schema", id, f.Name, sf.Name)
 		}
 	}
 }
