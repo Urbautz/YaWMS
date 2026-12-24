@@ -1,6 +1,8 @@
 # YaWMS – Tech Stack
 
-> Status: **Draft v0.5** · Last updated: 2026-12-20
+> Status: **Draft v0.6** · Last updated: 2026-12-24
+>
+> v0.6: Icons are Google's Material Symbols font (npm `material-symbols`, Apache-2.0) instead of Material Icons: it has the icons of a warehouse (pallet, forklift, stacks …). Still a font asset only, with the list of its icon names for the icon picker.
 >
 > v0.5: Icons are Google's Material Icons font (npm `material-icons`, Apache-2.0) instead of an SVG sprite. Text font is Chocolate Classical Sans (OFL-1.1). Both are font assets only, with no runtime code; see §9 and the License section of the README.
 >
@@ -135,13 +137,13 @@ Resolvers stay thin: they call into `internal/domain` and keep no business logic
 | Routing | In-house hash/History-API router | |
 | State | Module-level stores with a small observable/event API | No state library. |
 | Styling | Plain CSS with **custom properties** (design tokens) and native CSS nesting | No CSS framework or preprocessor. Light and dark theme via tokens. |
-| Icons | **Material Icons** icon font (filled style) from the npm package `material-icons` (Apache-2.0) | Only `material-icons.woff2` is shipped; the build copies it and its license to `dist/assets/fonts/`. Markup: `<span class="icon" aria-hidden="true" translate="no">name</span>` (`src/styles/icons.css`). In TypeScript, icon names are typed with the package's `MaterialIcon` type, so a misspelled name fails the type check. |
+| Icons | **Material Symbols** icon font (the Outlined family, a variable font, drawn filled) from the npm package `material-symbols` (Apache-2.0) | Only `material-symbols-outlined.woff2` is shipped (as `material-symbols.woff2`, about 4 MB); the build copies it and its license to `dist/assets/fonts/`, and writes the names of all its icons, which the package has only as a TypeScript type, to `material-symbols-names.json` there, for the **icon picker** (`src/grid/iconpicker.ts`): a dialog with every icon as a tile with its name, a search (every word must be part of the name), suggested icons first; Collections chooses a collection's icon with it. Markup: `<span class="icon" aria-hidden="true" translate="no">name</span>` (`src/styles/icons.css`); `.icon-outline` draws an icon as an outline (e.g. a star that is not set). In TypeScript, icon names can be typed with the package's `MaterialSymbol` type, so a misspelled name fails the type check. Names are those of fonts.google.com/icons: some of the older Material Icons are renamed (`push_pin` → `keep`, `expand_more` → `keyboard_arrow_down`, `people` → `group`). |
 | Text font | **Chocolate Classical Sans** (OFL-1.1), self-hosted from `public/assets/fonts/`, with the system font stack as fallback | `font-display: swap`: pages render at once with the system font. The file is ~12 MB (it covers CJK); a Latin-only WOFF2 subset would be far smaller if download size matters on handhelds. Only a Regular weight exists, so bold text is synthesized. |
 | i18n | In-house `t(key, params)` with JSON message catalogs; numbers, amounts, dates, times and units follow the **user's settings** (`base.user preferences`, DATA_MODEL §4), formatted by `src/grid/prefs.ts` | **Ships English only**, but every string is externalized from day one. Numbers are formatted and parsed as decimal strings (no binary floating point), unit conversions are exact; the `Intl` API supplies time zones, currency symbols and the browser's conventions (the defaults until the user saves settings). |
 | Build | **esbuild** (dev dependency) + `tsc --noEmit` for type checking | esbuild is a single binary with no transitive dependencies. Its serve mode provides the dev server. |
 | Lint/format | **Biome** (dev dependency) | One tool instead of ESLint + Prettier and their plugin trees. |
 | Unit tests | **`node:test`** (built into Node.js; runs TS natively through type stripping) | |
-| Runtime deps | **No runtime code**; font assets only (`material-icons`) | Anything at runtime needs an approved exception (see §9). |
+| Runtime deps | **No runtime code**; font assets only (`material-symbols`) | Anything at runtime needs an approved exception (see §9). |
 
 ### 5.1 Design guidelines (information density)
 
@@ -282,7 +284,7 @@ A new third-party dependency (Go module or npm package) is accepted only if **al
 | `typescript` | web | dev | Type checking |
 | `esbuild` | web | dev | Bundling, dev server |
 | `@biomejs/biome` | web | dev | Lint and format |
-| `material-icons` (Apache-2.0) | web | runtime (font asset, no code) | Material Icons font, self-hosted; its `MaterialIcon` type checks icon names |
+| `material-symbols` (Apache-2.0) | web | runtime (font asset, no code) | Material Symbols font, self-hosted; its `MaterialSymbol` type checks icon names |
 | Chocolate Classical Sans (OFL-1.1) | web | runtime (font asset, checked in) | Text font; not an npm package, the file lives in `web/public/assets/fonts/` |
 | `golangci-lint` | server | dev tool | Lint |
 

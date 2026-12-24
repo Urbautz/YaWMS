@@ -24,7 +24,7 @@ type Right struct {
 type Item struct {
 	ID    string `json:"id"` // resource name, "<area>.<name>", e.g. "base.user"
 	Title string `json:"title"`
-	Icon  string `json:"icon"` // Material Icons name
+	Icon  string `json:"icon"` // Material Symbols name
 	// Details are the item's detailed rights, beyond the standard ones.
 	Details []Right `json:"-"`
 }
@@ -68,7 +68,7 @@ var Menu = []Area{
 		{ID: "base.config", Title: "System configuration", Icon: "tune"},
 	}},
 	{ID: "mas", Title: "Masterdata", Icon: "fact_check", Items: []Item{
-		{ID: "mas.hut", Title: "Handling unit types", Icon: "view_in_ar"},
+		{ID: "mas.hut", Title: "Handling unit types", Icon: "pallet"},
 		{ID: "mas.hutstack", Title: "HU type stacking", Icon: "horizontal_split"},
 	}},
 	{ID: "topology", Title: "Topology", Icon: "account_tree"},

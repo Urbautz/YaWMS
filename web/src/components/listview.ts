@@ -840,7 +840,7 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
       entries.push(
         separator,
         { label: strings.getLink, icon: "link", run: () => void copyLink(row) },
-        { label: strings.addToScratchpad, icon: "push_pin", run: () => void putOnScratchpad(scratchpadObject(meta, row), meta.title, false) },
+        { label: strings.addToScratchpad, icon: "keep", run: () => void putOnScratchpad(scratchpadObject(meta, row), meta.title, false) },
       );
     }
     openMenu(grid.focusElement, entries, strings.rowMenu, { x, y });

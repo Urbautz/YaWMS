@@ -224,7 +224,7 @@ export function savedMenus(host: SavedMenuHost): SavedMenus {
       out.push({ label: strings.useAsMyDefault(active.name), icon: "star", run: () => run(setDefault(list, kind, { id: active.id }), strings.defaultSet) });
     }
     if (!active && own !== "standard") {
-      out.push({ label: strings.standardAsMyDefault(kind), icon: "star_outline", run: () => run(setDefault(list, kind, { id: null, standard: true }), strings.defaultSet) });
+      out.push({ label: strings.standardAsMyDefault(kind), icon: "star", iconOutline: true, run: () => run(setDefault(list, kind, { id: null, standard: true }), strings.defaultSet) });
     }
     if (own !== undefined) {
       out.push({ label: strings.clearMyDefault, icon: "groups", run: () => run(setDefault(list, kind, { id: null }), strings.defaultSet) });

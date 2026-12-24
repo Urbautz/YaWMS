@@ -157,7 +157,7 @@ It includes third-party components that keep their own licenses (details in [LIC
 
 | Component | Used for | License | Copyright |
 |-----------|----------|---------|-----------|
-| [Material Icons](https://github.com/google/material-design-icons), via the npm package [material-icons](https://github.com/marella/material-icons) | Icon font | [Apache License 2.0](LICENSES/Apache-2.0.txt) | Google |
+| [Material Symbols](https://github.com/google/material-design-icons), via the npm package [material-symbols](https://github.com/marella/material-symbols) | Icon font | [Apache License 2.0](LICENSES/Apache-2.0.txt) | Google |
 | [Chocolate Classical Sans](https://github.com/MoonlitOwen/ChocolateSans) | Text font | [SIL Open Font License 1.1](LICENSES/OFL-1.1.txt) | The Chocolate Classical Sans Project Authors |
 
 Both fonts are embedded unmodified in the `yawms` binary, together with their license texts (served at `/assets/fonts/`). If you redistribute YaWMS or a build of it, keep those license texts with it.

@@ -639,7 +639,7 @@ export class YawmsGrid extends HTMLElement {
       separator,
       {
         label: strings.freezeHere,
-        icon: "push_pin",
+        icon: "keep",
         disabled: this.frozenCount === ci + 1 || ci >= maxFrozen || ci === this.cols.length - 1,
         run: () => this.setFrozen(ci + 1),
       },
@@ -872,7 +872,7 @@ export class YawmsGrid extends HTMLElement {
     const toggle = document.createElement("div");
     toggle.className = "g-cell g-check";
     toggle.setAttribute("role", "gridcell");
-    toggle.append(icon(node.expanded ? "expand_more" : "chevron_right", "icon-sm"));
+    toggle.append(icon(node.expanded ? "keyboard_arrow_down" : "chevron_right", "icon-sm"));
     toggle.title = node.expanded ? strings.collapse : strings.expand;
     this.freezeCell(toggle, -1);
     const cells: HTMLElement[] = [toggle];

@@ -32,15 +32,15 @@ YaWMS includes the following third-party components. They are NOT in
 the public domain: each remains under its own license, and copies and
 builds of YaWMS that include them must keep their license texts.
 
-1. Material Icons (icon font)
+1. Material Symbols (icon font)
    Copyright Google. https://github.com/google/material-design-icons
-   Obtained through the npm package "material-icons"
-   (https://github.com/marella/material-icons).
+   Obtained through the npm package "material-symbols"
+   (https://github.com/marella/material-symbols).
    License: Apache License, Version 2.0, see LICENSES/Apache-2.0.txt.
-   Used as: web/dist/assets/fonts/material-icons.woff2 (copied from
-   web/node_modules by the web build, unmodified) and embedded in the
-   yawms binary, together with its license text
-   (web/dist/assets/fonts/LICENSE-material-icons.txt).
+   Used as: web/dist/assets/fonts/material-symbols.woff2 (the file
+   material-symbols-outlined.woff2, copied from web/node_modules by the
+   web build, unmodified) and embedded in the yawms binary, together
+   with its license text (web/dist/assets/fonts/LICENSE-material-symbols.txt).
 
 2. Chocolate Classical Sans (text font)
    Copyright 2024 The Chocolate Classical Sans Project Authors.

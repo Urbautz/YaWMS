@@ -11,7 +11,7 @@
 //   429            too many attempts
 //   anything else  service unavailable
 
-import type { MaterialIcon } from "material-icons";
+import type { MaterialSymbol } from "material-symbols";
 import { byId, query } from "../core/dom.ts";
 
 /** All user-visible strings of this page's script, ready for the i18n catalog. */
@@ -43,8 +43,8 @@ const reveal = byId("reveal", HTMLButtonElement);
 const capsHint = byId("caps-hint", HTMLElement);
 const revealIcon = query(reveal, ".icon", HTMLElement);
 
-/** Sets the icon shown by an .icon element (a Material Icons ligature name). */
-function setIcon(el: HTMLElement, name: MaterialIcon): void {
+/** Sets the icon shown by an .icon element (a Material Symbols ligature name). */
+function setIcon(el: HTMLElement, name: MaterialSymbol): void {
   el.textContent = name;
 }
 

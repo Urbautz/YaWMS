@@ -109,7 +109,7 @@ async function askRemark(listTitle: string, what: string, current: string): Prom
   h.textContent = strings.dialogTitle;
   const obj = document.createElement("p");
   obj.className = "sp-dialog-object";
-  obj.append(icon("push_pin", "icon-sm"), text("sp-dialog-type", listTitle), text("sp-dialog-what", what));
+  obj.append(icon("keep", "icon-sm"), text("sp-dialog-type", listTitle), text("sp-dialog-what", what));
   const label = document.createElement("label");
   label.className = "sp-dialog-field";
   label.htmlFor = `${uid}-remark`;
@@ -133,7 +133,7 @@ async function askRemark(listTitle: string, what: string, current: string): Prom
   add.type = "submit";
   add.className = "primary";
   add.value = "add";
-  add.append(icon("push_pin", "icon-sm"), document.createTextNode(strings.add));
+  add.append(icon("keep", "icon-sm"), document.createTextNode(strings.add));
   foot.append(cancel, add);
   form.append(h, obj, label, input, foot);
   dlg.append(form);

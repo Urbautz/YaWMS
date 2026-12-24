@@ -148,7 +148,7 @@ export function renderNewTab(panel: HTMLElement, template: HTMLTemplateElement, 
       const note = document.createElement("span");
       note.className = area.planned ? "nt-badge" : "nt-count";
       note.textContent = area.planned ? strings.planned : strings.count(items.length);
-      toggle.append(icon(area.icon, "nt-area-icon"), text("nt-area-title", area.title), note, icon("expand_more", "nt-chevron"));
+      toggle.append(icon(area.icon, "nt-area-icon"), text("nt-area-title", area.title), note, icon("keyboard_arrow_down", "nt-chevron"));
       head.append(toggle);
 
       const content = document.createElement("div");
@@ -309,7 +309,7 @@ function favoritesGroup(menu: Menu, q: string, panelId: string): { group: HTMLEl
     const p = document.createElement("p");
     p.className = "nt-empty nt-favs-empty";
     if (getFavorites().length > 0) p.textContent = strings.favoritesElsewhere(menu.role);
-    else p.append(`${strings.favoritesHint[0]} `, icon("star_outline", "icon-sm"), ` ${strings.favoritesHint[1]}`);
+    else p.append(`${strings.favoritesHint[0]} `, icon("star", "icon-sm icon-outline"), ` ${strings.favoritesHint[1]}`);
     group.append(p);
   } else {
     const list = document.createElement("ul");
@@ -348,7 +348,7 @@ function itemEntry(item: MenuItem, group: "fav" | "area", areaTitle = ""): HTMLL
   star.classList.toggle("is-favorite", fav);
   star.title = fav ? strings.removeFavorite(item.title) : strings.addFavorite(item.title);
   star.setAttribute("aria-label", star.title);
-  star.append(icon(fav ? "star" : "star_outline", "icon-sm"));
+  star.append(icon("star", fav ? "icon-sm" : "icon-sm icon-outline"));
   li.append(b, star);
   return li;
 }

@@ -1,22 +1,24 @@
 /*
- * Icons: Google's Material Icons font (filled style), from the npm package
- * material-icons. Apache License 2.0; the license text ships next to the font
- * as /assets/fonts/LICENSE-material-icons.txt.
+ * Icons: Google's Material Symbols font (the Outlined family, a variable
+ * font), from the npm package material-symbols. Apache License 2.0; the
+ * license text ships next to the font as
+ * /assets/fonts/LICENSE-material-symbols.txt.
  *
  * Usage: <span class="icon" aria-hidden="true" translate="no">visibility</span>
  * The text is the icon's name (a font ligature); in TypeScript use the
- * MaterialIcon type from "material-icons" for it. Browse the names at
- * https://marella.github.io/material-icons/demo/
+ * MaterialSymbol type from "material-symbols" for it. Browse the names at
+ * https://fonts.google.com/icons
  *
- * build.mjs copies the font to dist/assets/fonts/.
+ * Icons are filled; .icon-outline draws one as an outline (FILL 0), e.g. a
+ * star that is not set. build.mjs copies the font to dist/assets/fonts/.
  */
 
 @font-face {
-  font-family: "Material Icons";
+  font-family: "Material Symbols";
   font-style: normal;
-  font-weight: 400;
+  font-weight: 100 700;
   font-display: block; /* never flash the icon names as text */
-  src: url("/assets/fonts/material-icons.woff2") format("woff2");
+  src: url("/assets/fonts/material-symbols.woff2") format("woff2");
 }
 
 .icon {
@@ -25,7 +27,9 @@
   width: 1em;
   height: 1em;
   overflow: hidden;
-  font-family: "Material Icons";
+  font-family: "Material Symbols";
+  font-variation-settings: "FILL" 1, "wght" 400, "GRAD" 0;
+  font-optical-sizing: auto;
   font-size: var(--icon-size);
   font-style: normal;
   font-weight: normal;
@@ -40,6 +44,10 @@
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
+}
+
+.icon-outline {
+  font-variation-settings: "FILL" 0, "wght" 400, "GRAD" 0;
 }
 
 .icon-sm {

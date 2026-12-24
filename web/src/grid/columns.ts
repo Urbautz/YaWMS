@@ -198,7 +198,7 @@ export function openColumnDialog(opts: ColumnDialogOptions): void {
     name.textContent = fieldTitle(f);
     check.append(box, name);
 
-    const pin = iconButton("push_pin", strings.freezeUpTo(f.title), "g-icon-button g-colpin");
+    const pin = iconButton("keep", strings.freezeUpTo(f.title), "g-icon-button g-colpin");
     pin.addEventListener("click", () => {
       const vi = visibleIndex(c.name);
       if (vi < 0) return;

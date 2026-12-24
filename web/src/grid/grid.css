@@ -2103,3 +2103,66 @@ yawms-record {
   margin: 0;
   color: var(--c-text-muted);
 }
+
+/* The icon picker (iconpicker.ts): the code picker's dialog, with tiles. */
+.ip-dialog {
+  width: min(760px, calc(100vw - 2 * var(--sp-6)));
+}
+
+.ip-list {
+  max-height: 60vh;
+  min-height: 50vh;
+}
+
+.ip-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: var(--sp-1);
+}
+
+.ip-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-1);
+  min-width: 0;
+  padding: var(--sp-2) var(--sp-1);
+  background: none;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  color: var(--c-text);
+  font: inherit;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--c-surface-3);
+  }
+
+  &:focus-visible {
+    outline: none;
+    border-color: var(--c-accent);
+    box-shadow: 0 0 0 3px var(--c-accent-ring);
+  }
+
+  &.ip-selected {
+    border-color: var(--c-accent);
+    color: var(--c-accent);
+  }
+}
+
+.ip-name {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--c-text-muted);
+  font-size: var(--fs-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ip-more {
+  height: 1px;
+}
+
+.ip-none {
+  margin-right: auto;
+}

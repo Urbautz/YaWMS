@@ -71,7 +71,9 @@ func TestHandlingUnitTypes(t *testing.T) {
 		t.Errorf("load space above the box: %v", err)
 	}
 
-	stack := func(js string) (Row, error) { return saveRow(ctx, en, stacks, SaveRequest{Values: vals(js)}, "user:test") }
+	stack := func(js string) (Row, error) {
+		return saveRow(ctx, en, stacks, SaveRequest{Values: vals(js)}, "user:test")
+	}
 	if _, err := stack(`{"upper":"BOXA","lower":"BOXA","perLayer":1,"maxLayers":1}`); !refused(err, "lower", ReasonSameType) {
 		t.Errorf("same type: %v", err)
 	}

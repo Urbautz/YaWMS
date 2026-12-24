@@ -254,7 +254,7 @@ export function noteTabs(meta: ListMeta): RelatedTab[] {
     return (await counting.result)?.[what];
   };
   return [
-    { title: strings.comments, icon: "chat_bubble_outline", count: count("comments"), ...notesPanel(meta, commentsPanel) },
+    { title: strings.comments, icon: "chat_bubble", count: count("comments"), ...notesPanel(meta, commentsPanel) },
     { title: strings.documents, icon: "attach_file", count: count("documents"), ...notesPanel(meta, documentsPanel) },
   ];
 }
@@ -660,7 +660,7 @@ function documentsPanel(meta: ListMeta): Panel {
           }
         }
         body.append(sub);
-        li.append(icon(bad ? "error_outline" : (fileTypes[extension(p.name)]?.icon ?? "attach_file"), "no-icon"), body);
+        li.append(icon(bad ? "error" : (fileTypes[extension(p.name)]?.icon ?? "attach_file"), bad ? "no-icon icon-outline" : "no-icon"), body);
         if (p.state !== "uploading") {
           const out = iconButton("close", strings.leaveOut(p.name));
           out.addEventListener("click", () => {

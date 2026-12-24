@@ -711,7 +711,7 @@ export class YawmsRecord extends HTMLElement {
       count.className = "rec-relcount";
       count.hidden = true;
       this.relatedCounts.push(count);
-      tab.append(icon(rel.icon ?? "table_rows", "icon-sm"), label, count, icon("expand_more", "icon-sm rec-relcaret"));
+      tab.append(icon(rel.icon ?? "table_rows", "icon-sm"), label, count, icon("keyboard_arrow_down", "icon-sm rec-relcaret"));
       tab.addEventListener("click", () => this.toggleRelated(i));
       const panel = document.createElement("div");
       panel.className = "rec-relpanel";
@@ -753,7 +753,7 @@ export class YawmsRecord extends HTMLElement {
       tab.classList.toggle("rec-reltab-open", open);
       tab.title = open ? strings.relatedClose(title) : strings.relatedOpen(title);
       const caret = tab.querySelector(".rec-relcaret");
-      if (caret) caret.textContent = open ? "expand_less" : "expand_more";
+      if (caret) caret.textContent = open ? "keyboard_arrow_up" : "keyboard_arrow_down";
       this.relatedPanels[i]!.hidden = !open;
     });
     if (visible && this.countsOf !== row.id) {
@@ -1563,7 +1563,7 @@ export class YawmsRecord extends HTMLElement {
     const pad = this.cfg.scratchpad;
     if (pad) {
       entries.push(
-        { label: strings.addToScratchpad, icon: "push_pin", run: () => pad(row, false) },
+        { label: strings.addToScratchpad, icon: "keep", run: () => pad(row, false) },
         { label: strings.addWithRemark, icon: "edit_note", run: () => pad(row, true) },
       );
     }

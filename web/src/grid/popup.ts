@@ -7,6 +7,8 @@
 export interface MenuEntry {
   label: string;
   icon?: string;
+  /** Draw the icon as an outline (.icon-outline). */
+  iconOutline?: boolean;
   /** A checkbox entry (menuitemcheckbox) with this state. */
   checked?: boolean;
   disabled?: boolean;
@@ -56,7 +58,7 @@ export function openMenu(anchor: HTMLElement, entries: readonly (MenuEntry | typ
       if (e.checked !== undefined) item.setAttribute("aria-checked", String(e.checked));
       if (e.disabled) item.setAttribute("aria-disabled", "true");
       const ic = document.createElement("span");
-      ic.className = "icon icon-sm";
+      ic.className = e.iconOutline ? "icon icon-sm icon-outline" : "icon icon-sm";
       ic.setAttribute("aria-hidden", "true");
       ic.translate = false;
       ic.textContent = e.checked === undefined ? (e.icon ?? "") : e.checked ? "check_box" : "check_box_outline_blank";

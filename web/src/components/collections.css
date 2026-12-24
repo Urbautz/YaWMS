@@ -85,6 +85,22 @@
   }
 }
 
+.cx-icon-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 200px;
+
+  & .cx-icon-name {
+    flex: 1;
+    text-align: left;
+  }
+
+  & .cx-none {
+    color: var(--c-text-muted);
+  }
+}
+
 .cx-prefix {
   color: var(--c-text-muted);
 }

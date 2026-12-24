@@ -49,6 +49,7 @@ import type { YawmsFilterBar } from "../grid/filterbar.ts";
 import { emptyFilter } from "../grid/filter.ts";
 import { formatCount } from "../grid/format.ts";
 import type { YawmsGrid } from "../grid/grid.ts";
+import { pickIcon } from "../grid/iconpicker.ts";
 import { localSource } from "../grid/local.ts";
 import { icon, iconButton, type MenuEntry, openMenu, separator } from "../grid/popup.ts";
 import { DataError, type FieldDef, type FilterGroup, type ListMeta, type Row, type ViewState } from "../grid/types.ts";
@@ -68,6 +69,8 @@ const strings = {
   title: "Title",
   description: "Description",
   icon: "Icon",
+  chooseIcon: "Choose an icon",
+  noIcon: "No icon",
   enabled: "Enabled",
   keepHistory: "Keep history",
   properties: "Properties",
@@ -221,10 +224,10 @@ const strings = {
 } as const;
 
 const propertyNameRE = /^[a-z][a-zA-Z0-9]{0,39}$/;
-/** Suggestions only: any Material icon can be typed. */
+/** Offered first in the icon picker: icons of a warehouse. */
 const icons = [
   "table_rows", "pallet", "inventory_2", "local_shipping", "forklift", "warehouse", "category", "build", "receipt_long", "description",
-  "people", "business", "place", "event", "schedule", "payments", "qr_code_2", "label", "shopping_cart", "factory", "science",
+  "group", "corporate_fare", "location_on", "event", "schedule", "payments", "qr_code_2", "label", "shopping_cart", "factory", "science",
   "thermostat", "warning", "verified", "assignment", "fact_check", "handyman", "straighten", "scale", "map",
 ];
 
@@ -634,19 +637,25 @@ function collectionPanel(
       },
       { maxLength: 60, required: true },
     );
-    const preview = icon(draft.icon, "cx-preview");
-    const ic = input(
-      draft.icon,
-      (v) => {
-        draft.icon = v.trim();
-        preview.textContent = draft.icon;
+    // The icon, chosen in the picker of all icons of the font.
+    const ic = el("button", "g-button cx-icon-pick");
+    ic.type = "button";
+    ic.setAttribute("aria-haspopup", "dialog");
+    const showIcon = () =>
+      ic.replaceChildren(
+        ...(draft.icon ? [icon(draft.icon, "cx-preview"), el("span", "cx-icon-name", draft.icon)] : [el("span", "cx-icon-name cx-none", strings.noIcon)]),
+        icon("keyboard_arrow_down", "icon-sm cx-icon-caret"),
+      );
+    showIcon();
+    ic.addEventListener("click", () => {
+      void pickIcon({ title: strings.chooseIcon, selected: draft.icon, suggested: icons, allowNone: true }).then((name) => {
+        if (name === undefined || name === draft.icon) return;
+        draft.icon = name;
+        showIcon();
         changed();
-      },
-      { maxLength: 50, spellcheck: false },
-    );
+      });
+    });
     const iconField = field(strings.icon, ic);
-    suggest(iconField, ic, icons);
-    ic.before(preview);
     const desc = input(
       draft.description,
       (v) => {

@@ -9,7 +9,9 @@
 //   src/password/password.ts -> dist/assets/password.js
 //   src/select/select.ts ->    dist/assets/select.js
 //   src/home/home.ts     ->    dist/assets/home.js    (home page, with the main menu)
-//   material-icons (npm) ->    dist/assets/fonts/     (icon font + its Apache-2.0 license)
+//   material-symbols (npm) ->  dist/assets/fonts/     (icon font + its Apache-2.0 license, and
+//                              material-symbols-names.json: the names of its icons, for the
+//                              icon picker, src/grid/iconpicker.ts)
 //
 // Type checking is separate: npm run build runs tsc --noEmit first.
 //
@@ -18,14 +20,17 @@
 //   node build.mjs --watch   development build, rebuilt on every change in src/
 //                            (public/ is copied once at start)
 
-import { cpSync, mkdirSync, rmSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import * as esbuild from "esbuild";
 
-// Icon font: only the filled style ("Material Icons") and only WOFF2, which
-// every target browser supports. The license travels with the font, so every
-// build (and the binary that embeds it) carries it.
-const iconFont = "node_modules/material-icons/iconfont/material-icons.woff2";
-const iconLicense = "node_modules/material-icons/LICENSE";
+// Icon font: only the Outlined family of Material Symbols (a variable font:
+// icons.css fills them) and only WOFF2, which every target browser supports.
+// The license travels with the font, so every build (and the binary that
+// embeds it) carries it.
+const iconFont = "node_modules/material-symbols/material-symbols-outlined.woff2";
+const iconLicense = "node_modules/material-symbols/LICENSE";
+// The names of the font's icons: the package has them only as a type.
+const iconTypes = "node_modules/material-symbols/index.d.ts";
 
 const watch = process.argv.includes("--watch");
 const dev = watch || process.argv.includes("--dev");
@@ -57,8 +62,11 @@ const options = {
 rmSync("dist", { recursive: true, force: true });
 cpSync("public", "dist", { recursive: true });
 mkdirSync("dist/assets/fonts", { recursive: true });
-cpSync(iconFont, "dist/assets/fonts/material-icons.woff2");
-cpSync(iconLicense, "dist/assets/fonts/LICENSE-material-icons.txt");
+cpSync(iconFont, "dist/assets/fonts/material-symbols.woff2");
+cpSync(iconLicense, "dist/assets/fonts/LICENSE-material-symbols.txt");
+const iconNames = [...readFileSync(iconTypes, "utf8").matchAll(/^\s*"([a-z0-9_]+)",?$/gm)].map((m) => m[1]);
+if (iconNames.length < 1000) throw new Error(`${iconTypes}: only ${iconNames.length} icon names found`);
+writeFileSync("dist/assets/fonts/material-symbols-names.json", JSON.stringify(iconNames));
 
 if (watch) {
   const ctx = await esbuild.context(options);

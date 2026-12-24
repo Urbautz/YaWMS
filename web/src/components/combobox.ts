@@ -16,7 +16,7 @@
 // "change" event fires when the choice changes (not when .value is set).
 //
 // Optional attributes:
-//   icon="warehouse"        a Material Icons name shown before the text
+//   icon="warehouse"        a Material Symbols name shown before the text
 //   label="Warehouse"       the input's accessible name, where no <label> points to it
 //   show="code"             the field shows only the chosen code (the list, and the
 //                           field's tooltip, show code and name)
@@ -75,7 +75,7 @@ export class YawmsCombobox extends HTMLElement {
     icon.className = "icon combo-icon";
     icon.setAttribute("aria-hidden", "true");
     icon.translate = false;
-    icon.textContent = "expand_more";
+    icon.textContent = "keyboard_arrow_down";
 
     const list = document.createElement("ul");
     list.id = this.#listId;

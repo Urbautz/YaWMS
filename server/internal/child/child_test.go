@@ -86,10 +86,11 @@ func TestControlProtocol(t *testing.T) {
 		{"/assets/login.css", "text/css"},
 		{"/assets/app.css", "text/css"},
 		{"/assets/favicon.svg", "image/svg+xml"},
-		{"/assets/fonts/material-icons.woff2", "font/woff2"},
+		{"/assets/fonts/material-symbols.woff2", "font/woff2"},
+		{"/assets/fonts/material-symbols-names.json", "application/json"},
 		{"/assets/fonts/ChocolateClassicalSans-Regular.ttf", "font/ttf"},
 		// Third-party licenses ship with the fonts they cover.
-		{"/assets/fonts/LICENSE-material-icons.txt", "text/plain"},
+		{"/assets/fonts/LICENSE-material-symbols.txt", "text/plain"},
 		{"/assets/fonts/OFL-ChocolateClassicalSans.txt", "text/plain"},
 	} {
 		res, _ := getPath(a.path, "s1", "tok")

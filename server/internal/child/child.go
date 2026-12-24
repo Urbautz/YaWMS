@@ -292,9 +292,10 @@ func setSecurityHeaders(w http.ResponseWriter) {
 const assetPrefix = "/assets/"
 
 // Font types are missing from Go's built-in MIME table, and the OS tables
-// it falls back to differ between machines.
+// it also reads differ between machines (on Windows they can override even
+// the built-in ones): the types of the assets are set here.
 func init() {
-	for ext, typ := range map[string]string{".woff2": "font/woff2", ".ttf": "font/ttf", ".txt": "text/plain; charset=utf-8"} {
+	for ext, typ := range map[string]string{".woff2": "font/woff2", ".ttf": "font/ttf", ".txt": "text/plain; charset=utf-8", ".json": "application/json"} {
 		if err := mime.AddExtensionType(ext, typ); err != nil {
 			panic(err)
 		}
