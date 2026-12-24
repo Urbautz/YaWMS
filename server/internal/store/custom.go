@@ -53,8 +53,27 @@ const (
 	PropChoice    PropertyType = "choice"
 	PropStatus    PropertyType = "status"
 	PropReference PropertyType = "reference"
-	PropLink      PropertyType = "link"
+	// PropSelector names selectors (base.selector), any number, that can
+	// be used on the property's collection: references without settings.
+	PropSelector PropertyType = "selector"
+	PropLink     PropertyType = "link"
 )
+
+// IsReference reports whether values of type t name records of another
+// list by their code: references and selectors. They always have an index.
+func (t PropertyType) IsReference() bool { return t == PropReference || t == PropSelector }
+
+// Target returns the list whose records the property names: base.selector
+// for a selector, RefersTo for a reference, else "".
+func (p Property) Target() string {
+	switch p.Type {
+	case PropReference:
+		return p.RefersTo
+	case PropSelector:
+		return CollSelector
+	}
+	return ""
+}
 
 // CustomCollection is a document of base.collection.
 type CustomCollection struct {
@@ -91,7 +110,7 @@ type Property struct {
 	Required bool `bson:"required" json:"required"`
 	// Hidden: not a column until the user adds it.
 	Hidden bool `bson:"hidden" json:"hidden"`
-	// Index: the values get an index (a reference always has one); Unique:
+	// Index: the values get an index (a reference or selector always has one); Unique:
 	// no two records have the same value, which needs the index. Records
 	// without a value do not count.
 	Index     bool `bson:"index,omitempty" json:"index,omitempty"`
@@ -336,6 +355,9 @@ func (p Property) schema() (bson.D, bool) {
 		return bson.D{e("enum", enumOf(p.Rules()))}, true
 	case PropReference:
 		return bson.D{e("bsonType", "string"), e("pattern", codePattern)}, p.RefersTo != ""
+	case PropSelector:
+		return bson.D{e("bsonType", "array"), e("uniqueItems", true),
+			e("items", bson.D{e("bsonType", "string"), e("pattern", codePattern)})}, true
 	}
 	return nil, false
 }
@@ -385,7 +407,7 @@ func Indexable(t PropertyType) (index, unique bool) {
 	switch t {
 	case PropLongText:
 		return false, false
-	case PropBool, PropChoice, PropStatus:
+	case PropBool, PropChoice, PropStatus, PropSelector:
 		return true, false
 	}
 	return true, true
@@ -398,7 +420,7 @@ func (p Property) index(field string) (mongo.IndexModel, bool) {
 	case p.Unique:
 		return mongo.IndexModel{Keys: keys, Options: options.Index().SetName(UniqueIndexName(field)).SetUnique(true).
 			SetPartialFilterExpression(bson.D{e(field, bson.D{e("$exists", true)})})}, true
-	case p.Type == PropReference:
+	case p.Type.IsReference():
 		return mongo.IndexModel{Keys: keys, Options: options.Index().SetName(refIndexPrefix + field)}, true
 	case p.Index:
 		return mongo.IndexModel{Keys: keys, Options: options.Index().SetName(indexPrefix + field)}, true
@@ -565,7 +587,7 @@ func (c *CustomCollection) normalize() {
 		p := c.Properties[i]
 		trim(&p.Name, &p.Title, &p.Description, &p.Min, &p.Max, &p.Unit, &p.Currency, &p.Default)
 		n := Property{Name: p.Name, Title: p.Title, Description: p.Description, Type: p.Type,
-			Active: p.Active, Required: p.Required, Hidden: p.Hidden, Index: p.Index || p.Type == PropReference, Unique: p.Unique}
+			Active: p.Active, Required: p.Required, Hidden: p.Hidden, Index: p.Index || p.Type.IsReference(), Unique: p.Unique}
 		switch p.Type {
 		case PropText, PropLongText, PropLink:
 			n.MaxLength = p.MaxLength
@@ -797,7 +819,7 @@ func (p Property) checkSettings(path string) []Issue {
 		if len(p.Filter) > 10000 {
 			add("filter", IssueTooLong)
 		}
-	case PropDateTime:
+	case PropDateTime, PropSelector:
 	default:
 		add("type", IssueInvalid)
 	}

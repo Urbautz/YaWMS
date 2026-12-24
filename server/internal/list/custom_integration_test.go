@@ -184,7 +184,7 @@ func TestIndividualCollections(t *testing.T) {
 		return strings.Join(out, " ")
 	}
 	if got := names(`{}`); got != "ind.pallet/Pallets/individual/7 ind.supplier/Suppliers/individual/2 base.company/Companies/yawms/0 base.devicetype/Device types/yawms/0 "+
-		"base.device/Devices/yawms/0 mas.hutstack/HU type stacking/yawms/0 mas.hut/Handling unit types/yawms/0 base.role/Roles/yawms/0 base.user/Users/yawms/0 base.warehouse/Warehouses/yawms/0" {
+		"base.device/Devices/yawms/0 mas.hutstack/HU type stacking/yawms/0 mas.hut/Handling unit types/yawms/0 base.role/Roles/yawms/0 base.selector/Selectors/yawms/0 base.strategy/Strategies/yawms/0 base.user/Users/yawms/0 base.warehouse/Warehouses/yawms/0" {
 		t.Errorf("collections = %s", got)
 	}
 	if got := names(`{"filter":{"field":"history","op":"eq","value":false}}`); !strings.HasPrefix(got, "ind.pallet/") || strings.Contains(got, " ind.") {
@@ -193,7 +193,7 @@ func TestIndividualCollections(t *testing.T) {
 	if got := names(`{"search":"device t"}`); got != "base.devicetype/Device types/yawms/0" {
 		t.Errorf("search = %s", got)
 	}
-	if res, err := en.Query(ctx, colls, q(`{"group":["kind"]}`)); err != nil || len(res.Groups) != 2 || res.Groups[1].Count != 8 {
+	if res, err := en.Query(ctx, colls, q(`{"group":["kind"]}`)); err != nil || len(res.Groups) != 2 || res.Groups[1].Count != 10 {
 		t.Errorf("by kind: %+v, %v", res, err)
 	}
 	devID := collectionID("base.device").Hex()

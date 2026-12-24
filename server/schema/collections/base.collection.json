@@ -1,11 +1,12 @@
 {
   "name": "base.collection",
-  "version": 4,
+  "version": 5,
   "changelog": [
     "v1: initial",
     "v2: the name of an individual collection is a property (name), required in those from before",
     "v3: optional index and unique of a property",
-    "v4: collections of the area mas. (master data) can have own properties"
+    "v4: collections of the area mas. (master data) can have own properties",
+    "v5: property type selector"
   ],
   "history": true,
   "jsonSchema": {
@@ -33,11 +34,11 @@
             "name": { "bsonType": "string", "description": "Name of the field; never changes", "pattern": "^[a-z][a-zA-Z0-9]{0,39}$" },
             "title": { "bsonType": "string", "description": "Display name", "minLength": 1, "maxLength": 60 },
             "description": { "bsonType": "string", "description": "Help text in the form", "maxLength": 500 },
-            "type": { "enum": ["text", "longtext", "int", "number", "currency", "date", "datetime", "bool", "choice", "status", "reference", "link"], "description": "Data type; never changes" },
+            "type": { "enum": ["text", "longtext", "int", "number", "currency", "date", "datetime", "bool", "choice", "status", "reference", "selector", "link"], "description": "Data type; never changes" },
             "active": { "bsonType": "bool", "description": "false: lists and forms do not show it; its values are kept" },
             "required": { "bsonType": "bool", "description": "Checked when a record is saved; records from before stay as they are" },
             "hidden": { "bsonType": "bool", "description": "Not a column until the user adds it" },
-            "index": { "bsonType": "bool", "description": "The values get an index; a reference always has one" },
+            "index": { "bsonType": "bool", "description": "The values get an index; a reference or selector always has one" },
             "unique": { "bsonType": "bool", "description": "No two records have the same value (records without one do not count); needs the index" },
             "minLength": { "bsonType": ["int", "long"], "description": "Texts: characters at least", "minimum": 0 },
             "maxLength": { "bsonType": ["int", "long"], "description": "Texts: characters at most", "minimum": 1, "maximum": 10000 },

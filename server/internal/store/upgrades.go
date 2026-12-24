@@ -37,6 +37,8 @@ var upgrades = map[string]UpgradeFunc{
 	CollCustom:    upgradeCustom, // custom.go
 	CollCompany:   requireAddress(CollCompany, 2),
 	CollWarehouse: requireAddress(CollWarehouse, 2),
+	CollSelector:  upgradeSelector,
+	CollHUType:    upgradeHUType,
 	// commandhistory.go
 	CollCommandHistory: upgradeCommandHistory,
 }
@@ -50,6 +52,96 @@ var formerNames = map[string]string{
 	CollDocument:           "base.document",
 	fileBucket + ".files":  "base.file.files",
 	fileBucket + ".chunks": "base.file.chunks",
+}
+
+// upgradeSelector v2: collections (none yet) replaces sorting and strategy.
+func upgradeSelector(ctx context.Context, s *Store, from int) error {
+	if from == 0 || from >= 2 {
+		return nil
+	}
+	cur, err := s.db.Collection(CollSelector).Find(ctx, bson.D{e("$or", bson.A{
+		bson.D{e("collections", bson.D{e("$exists", false)})},
+		bson.D{e("sorting", bson.D{e("$exists", true)})},
+		bson.D{e("strategy", bson.D{e("$exists", true)})},
+	})}, options.Find().SetProjection(bson.D{e("version", 1), e("collections", 1)}))
+	if err != nil {
+		return err
+	}
+	var docs []bson.D
+	if err := cur.All(ctx, &docs); err != nil {
+		return err
+	}
+	for _, d := range docs {
+		var set bson.D
+		if lookup(d, "collections") == nil {
+			set = bson.D{e("collections", bson.A{})}
+		}
+		if _, err := s.UpdateVersionedUnset(ctx, CollSelector, lookup(d, "_id"), versionOf(d), set,
+			[]string{"sorting", "strategy"}, ActorDad); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// upgradeHUType
+//
+//	v3: the selectors of a type are a list (a code in v2); EUR1 and PB6440
+//	    without any get theirs (seedStoreInSelectors), which Bootstrap
+//	    creates where they are missing.
+//	v4: huTypeSelector is renamed storeInSelector; its index goes.
+func upgradeHUType(ctx context.Context, s *Store, from int) error {
+	if from == 0 || from >= 4 {
+		return nil
+	}
+	const old = "huTypeSelector"
+	match := bson.A{bson.D{e(old, bson.D{e("$exists", true)})}}
+	if from < 3 {
+		seeded := bson.A{}
+		for code := range seedStoreInSelectors {
+			seeded = append(seeded, code)
+		}
+		match = append(match, bson.D{e("code", bson.D{e("$in", seeded)}),
+			e(old, bson.D{e("$exists", false)}), e("storeInSelector", bson.D{e("$exists", false)})})
+	}
+	var docs []bson.D
+	if err := findAll(ctx, s.db, CollHUType, bson.D{e("$or", match)},
+		options.Find().SetProjection(bson.D{e("code", 1), e("version", 1), e(old, 1)}), &docs); err != nil {
+		return err
+	}
+	for _, d := range docs {
+		var sel bson.A
+		switch v := lookup(d, old).(type) {
+		case string:
+			sel = bson.A{v}
+		case bson.A:
+			sel = v
+		default: // a seeded type without selectors (v3)
+			code, _ := lookup(d, "code").(string)
+			sel = bson.A{seedStoreInSelectors[code]}
+		}
+		if _, err := s.UpdateVersionedUnset(ctx, CollHUType, lookup(d, "_id"), versionOf(d),
+			bson.D{e("storeInSelector", sel)}, []string{old}, ActorDad); err != nil {
+			return fmt.Errorf("handling unit type %v: %w", lookup(d, "_id"), err)
+		}
+	}
+	return dropIndexIfExists(ctx, s.db, CollHUType, old)
+}
+
+// dropIndexIfExists drops the index name of coll, if it has one.
+func dropIndexIfExists(ctx context.Context, db *mongo.Database, coll, name string) error {
+	specs, err := db.Collection(coll).Indexes().ListSpecifications(ctx)
+	if err != nil {
+		return fmt.Errorf("indexes of %s: %w", coll, err)
+	}
+	for _, ix := range specs {
+		if ix.Name == name {
+			if err := db.Collection(coll).Indexes().DropOne(ctx, name); err != nil {
+				return fmt.Errorf("drop index %s of %s: %w", name, coll, err)
+			}
+		}
+	}
+	return nil
 }
 
 // requireAddress is the upgrade for the version in which address became

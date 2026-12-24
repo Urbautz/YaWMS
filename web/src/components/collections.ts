@@ -33,6 +33,7 @@ import {
   issueIndex,
   keyFrom,
   indexable,
+  isReference,
   moved,
   nameFrom,
   nameProperty,
@@ -156,6 +157,7 @@ const strings = {
     choice: "Choice",
     status: "Status",
     reference: "Reference",
+    selector: "Selector",
     link: "Link",
   } as Record<PropertyType, string>,
   systemTypes: { code: "Code", string: "Text", text: "Long text" } as Record<string, string>,
@@ -714,7 +716,7 @@ function collectionPanel(
           details: details(p),
           required: p.required,
           unique: p.unique === true,
-          index: p.index === true || p.type === "reference",
+          index: p.index === true || isReference(p.type),
           active: p.active,
           hidden: p.hidden,
           description: p.description,
@@ -1227,7 +1229,7 @@ function propertyForm(p: Property, ctx: FormContext): Editor<Property> {
     { maxLength: 60 },
   );
   const type = select(Object.entries(strings.types), p.type, (v) => {
-    if (p.type === "reference" && !p.unique) delete p.index; // it had the index of every reference
+    if (isReference(p.type) && !p.unique) delete p.index; // it had the index of every reference
     p.type = v as PropertyType;
     if (p.type === "status" && !p.hidden && p.active) p.required = true; // a status usually always has a value
     sync();
@@ -1249,7 +1251,7 @@ function propertyForm(p: Property, ctx: FormContext): Editor<Property> {
     p.active = v;
     sync();
   });
-  // Unique needs the index; a reference always has one; not every type can have them.
+  // Unique needs the index; a reference or selector always has one; not every type can have them.
   const index = checkbox(strings.index, p.index === true, (v) => {
     p.index = v;
     sync();
@@ -1268,11 +1270,11 @@ function propertyForm(p: Property, ctx: FormContext): Editor<Property> {
     const can = indexable(p.type);
     if (!can.unique) delete p.unique;
     if (!can.index) delete p.index;
-    if (p.type === "reference") p.index = true;
+    if (isReference(p.type)) p.index = true;
     boxOf(unique).checked = p.unique === true;
     boxOf(unique).disabled = !can.unique;
     boxOf(index).checked = p.index === true;
-    boxOf(index).disabled = !can.index || p.unique === true || p.type === "reference";
+    boxOf(index).disabled = !can.index || p.unique === true || isReference(p.type);
   };
   sync();
   form.append(

@@ -1,0 +1,35 @@
+{
+  "name": "base.selector",
+  "version": 2,
+  "changelog": [
+    "v1: initial",
+    "v2: collections (where the selector can be used) replaces sorting and strategy"
+  ],
+  "history": true,
+  "jsonSchema": {
+    "bsonType": "object",
+    "description": "Selector: decides for a process, e.g. where to store stock or how picking works; records of the collections it can be used on name it in their selector fields. Its logic comes later",
+    "required": ["_id", "code", "name", "type", "collections", "createdAt", "updatedAt", "version"],
+    "additionalProperties": false,
+    "properties": {
+      "_id": { "bsonType": "objectId", "description": "Primary key" },
+      "code": { "bsonType": "string", "description": "Unique selector code", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
+      "name": { "bsonType": "string", "description": "Display name", "minLength": 1, "maxLength": 100 },
+      "description": { "bsonType": "string", "description": "Optional description", "minLength": 0, "maxLength": 1000 },
+      "type": { "bsonType": "string", "description": "The process the selector is for", "enum": ["storeIn", "replenishment", "supply", "huType", "report"] },
+      "collections": {
+        "bsonType": "array",
+        "description": "The collections whose selector fields may name the selector, e.g. mas.hut",
+        "uniqueItems": true,
+        "items": { "bsonType": "string", "description": "Collection name", "pattern": "^(ind\\.[a-zA-Z][a-zA-Z0-9_-]{0,39}|(base|mas)\\.[a-z][a-z0-9]*)$" }
+      },
+      "createdAt": { "bsonType": "date", "description": "When the document was created" },
+      "updatedAt": { "bsonType": "date", "description": "When the document was last changed" },
+      "version": { "bsonType": ["int", "long"], "description": "Document version: 1 on creation, +1 on every change", "minimum": 1, "maximum": 9223372036854775807 }
+    }
+  },
+  "indexes": [
+    { "name": "code_unique", "keys": { "code": 1 }, "unique": true },
+    { "name": "collections", "keys": { "collections": 1 } }
+  ]
+}

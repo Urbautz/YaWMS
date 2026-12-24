@@ -64,4 +64,5 @@ test("indexable", () => {
   assert.deepEqual(indexable("longtext"), { index: false, unique: false });
   assert.deepEqual(indexable("status"), { index: true, unique: false });
   assert.deepEqual(indexable("reference"), { index: true, unique: true });
+  assert.deepEqual(indexable("selector"), { index: true, unique: false });
 });

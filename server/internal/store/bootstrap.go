@@ -25,7 +25,21 @@ const (
 	FirstWarehouseCode = "WH1"
 	EURPalletCode      = "EUR1"
 	PlasticBoxCode     = "PB6440"
+	// The Store-In selectors of the handling unit types: EUR1 goes to the
+	// pallet rack, PB6440 to the picking shelf.
+	PalletRackSelector = "PALLETRACK"
+	PickShelfSelector  = "PICKSHELF"
 )
+
+// seedSelectors are the selectors created at the first start.
+var seedSelectors = []struct{ code, name, description string }{
+	{PalletRackSelector, "Pallet rack", "Store-In of handling unit types that go to the pallet rack (created by YaWMS at first start)"},
+	{PickShelfSelector, "Picking shelf", "Store-In of handling unit types that go to the picking shelf (created by YaWMS at first start)"},
+}
+
+// seedStoreInSelectors are the Store-In selectors of the handling unit types
+// created at the first start, by type.
+var seedStoreInSelectors = map[string]string{EURPalletCode: PalletRackSelector, PlasticBoxCode: PickShelfSelector}
 
 // PlaceholderCountry marks an address that nobody has entered yet: "ZZ" is
 // the CLDR code for "unknown region", never a real country.
@@ -96,6 +110,7 @@ func eurPallet() bson.D {
 		e("maxStack", int64(1)),
 		e("deleteWhenEmpty", false),
 		e("reusable", true),
+		e("storeInSelector", bson.A{seedStoreInSelectors[EURPalletCode]}),
 		e("active", true),
 	}
 }
@@ -117,6 +132,7 @@ func plasticBox() bson.D {
 		e("maxStack", int64(5)),
 		e("deleteWhenEmpty", false),
 		e("reusable", true),
+		e("storeInSelector", bson.A{seedStoreInSelectors[PlasticBoxCode]}),
 		e("active", true),
 	}
 }
@@ -124,8 +140,9 @@ func plasticBox() bson.D {
 // Bootstrap creates the documents every installation needs, if they are
 // missing: the system configuration, the device types WEB, FORKLIFT,
 // PALLET_JACK and MANUAL, the ADMIN role, the
-// own company, a first warehouse, the handling unit types EUR1 and PB6440
-// with the stacking of PB6440 on EUR1, and the admin user. Existing documents are
+// own company, a first warehouse, the Store-In selectors PALLETRACK and
+// PICKSHELF, the handling unit types EUR1 and PB6440 with them and with the
+// stacking of PB6440 on EUR1, and the admin user. Existing documents are
 // never changed, so an administrator's edits (a new password, extra roles …)
 // are kept. All inserts are versioned, so each new document gets a "create"
 // history entry.
@@ -175,6 +192,18 @@ func Bootstrap(ctx context.Context, s *Store, opts BootstrapOptions) (BootstrapR
 				e("description", dt.description),
 				e("maxWeightKg", dt.maxWeightKg),
 				e("active", true),
+			}, nil
+		}})
+	}
+	// Before the handling unit types, which name them.
+	for _, sel := range seedSelectors {
+		steps = append(steps, step{CollSelector, bson.D{e("code", sel.code)}, "base.selector " + sel.code, func() (bson.D, error) {
+			return bson.D{
+				e("code", sel.code),
+				e("name", sel.name),
+				e("description", sel.description),
+				e("type", "storeIn"),
+				e("collections", bson.A{CollHUType}),
 			}, nil
 		}})
 	}

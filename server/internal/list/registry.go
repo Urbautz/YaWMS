@@ -76,6 +76,8 @@ func validTimeZone(s string) string {
 var systemLists = map[string]*List{
 	store.CollHUType:  huTypeList(),
 	store.CollHUStack: huStackList(),
+	store.CollStrategy: strategyList(),
+	store.CollSelector: selectorList(),
 	"base.devicetype": {
 		ID:         "base.devicetype",
 		Collection: "base.devicetype",

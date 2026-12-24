@@ -1,7 +1,7 @@
 {
   "base.collection": {
-    "version": 4,
-    "validatorSha256": "03bce755b66488f62c020358004636b14eb81d42bb128cfeea06c330eab14491"
+    "version": 5,
+    "validatorSha256": "981592495b34c5e68350c6da720eabadbdc9cd4f2ff1106e9acbbfa697e44b76"
   },
   "base.company": {
     "version": 2,
@@ -27,6 +27,14 @@
     "version": 2,
     "validatorSha256": "0293fa6315faf257ca399de0d3351bbef3245f2f418b603f3bff96bd42ef75d8"
   },
+  "base.selector": {
+    "version": 2,
+    "validatorSha256": "74c366055fc60f3edb43c829295616ab26402f0a21b7cff68ebdedce80f0aa0c"
+  },
+  "base.strategy": {
+    "version": 2,
+    "validatorSha256": "707d0f1ab3cfce6b914374137c19b8cec739309ed17bbf30a47ed96df85a5bb0"
+  },
   "base.user": {
     "version": 14,
     "validatorSha256": "162fd393f37cf60c8624c19430ac472e8167cf48edfceaf9cec5708bc6096395"
@@ -36,8 +44,8 @@
     "validatorSha256": "a184c1826b58513be30a8d7e05655651b9f4da8811d2655c0ec4555b2fa2d589"
   },
   "mas.hut": {
-    "version": 1,
-    "validatorSha256": "06bfd1de593c26986cb5b5cfdf1652f57cf7c4e72276a077e0f8de0c841510d5"
+    "version": 4,
+    "validatorSha256": "615a47864dc974a7a2dc86c39d894ef35ccec5ca4630b427800b4c7fe299d347"
   },
   "mas.hutstack": {
     "version": 1,

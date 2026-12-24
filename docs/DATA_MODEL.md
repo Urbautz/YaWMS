@@ -1,6 +1,8 @@
 # YaWMS – Data Model
 
-> Status: **Draft v0.9** · Last updated: 2026-12-24
+> Status: **Draft v0.10** · Last updated: 2026-12-24
+>
+> v0.10: strategies (`base.strategy`) and selectors (`base.selector`), placeholders for now: their logic (where to store stock, how picking works …) comes later. A selector names the collections it can be used on; the property type `selector` (`base.collection` v5) and `mas.hut storeInSelector` name any number of such selectors. The Store-In selectors `PALLETRACK` and `PICKSHELF` are created at the first start, for `EUR1` and `PB6440`.
 >
 > v0.9: the area `mas.` (master data) with the handling unit types (`mas.hut`) and their stacking (`mas.hutstack`); the EUR pallet is created at the first start. Own properties are possible on `mas.*` too (`base.collection` v4).
 >
@@ -165,15 +167,17 @@ History indexes: `docId_version_unique`, `changedAt`, `changedBy_changedAt`, and
 | Collection | Versioned | Schema version |
 |------------|-----------|----------------|
 | `base.schema` | no (managed by Dad) | 2 |
-| `base.collection` | yes | 4 |
+| `base.collection` | yes | 5 |
 | `base.company` | yes | 2 |
 | `base.config` | yes | 3 |
 | `base.devicetype` | yes | 3 |
 | `base.device` | yes | 3 |
 | `base.role` | yes | 4 |
+| `base.selector` | yes | 2 |
+| `base.strategy` | yes | 2 |
 | `base.user` | yes, `passwordHash` excluded | 14 |
 | `base.warehouse` | yes | 2 |
-| `mas.hut` | yes | 1 |
+| `mas.hut` | yes | 4 |
 | `mas.hutstack` | yes | 1 |
 | `sys.commandhistory` | no (runtime state) | 4 |
 | `sys.comment` | yes | 2 |
@@ -349,6 +353,30 @@ A new device is `parked`. `parked` and `in_use` may change to every other status
 
 Choosing a device for a session **claims** it (`store.ClaimDevice`): it becomes `in_use`, and `parked` again when the session ends or takes another device, unless somebody changed its status meanwhile. Offered are devices whose status is, or behaves like (§8), `parked` or `in_use`. A device of another user's session that was used within the last hour is refused, whatever its status; after an hour without a request that session is ended and the device is free. The user's own older session with the device ends at once.
 
+### `base.strategy`
+How a process decides, e.g. where to store stock. A placeholder for now: the logic of the strategies comes later. Menu point Base › Strategies.
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `code` | string | Unique, e.g. `FIFO` |
+| `name`, `description` | string | `description` optional |
+| `type` | `storeIn` \| `replenishment` \| `supply` \| `huType` \| `report` | The process the strategy is for (Store-In, Replenishment, Supply, HU-Type, Report) |
+| `condition` | string | optional, long text (up to 10,000 characters); free text for now |
+
+### `base.selector`
+Decides for a process. A placeholder for now: its logic comes later. Menu point Base › Selectors.
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `code` | string | Unique |
+| `name`, `description` | string | `description` optional |
+| `type` | as `base.strategy type` | The process the selector is for |
+| `collections` | string[] | **Can be used on**: the collections (e.g. `mas.hut`) whose selector fields may name it; all collections with a list are offered |
+
+Indexes: `code_unique`, `collections`.
+
+A **selector field** names any number of selectors by their codes, and only those that can be used on the field's collection: others are refused (`filtered`) and not offered. Selector fields are `mas.hut storeInSelector` and the own properties of the type `selector` (§8). A selector cannot be deleted while a selector field names it. The upgrade to v2 gave selectors `collections: []` and removed `sorting` and `strategy`.
+
 ### `mas.hut`
 A **handling unit type**: a kind of pallet, box, crate … that goods are kept and moved on or in. Menu point Masterdata › Handling unit types.
 
@@ -366,6 +394,7 @@ A **handling unit type**: a kind of pallet, box, crate … that goods are kept a
 | `maxStack` | int / long ≥ 1 | How many units of this type may be stacked on each other; 1: not stackable |
 | `deleteWhenEmpty` | bool | A unit of this type is deleted when it becomes empty |
 | `reusable` | bool | Units of this type are used again |
+| `storeInSelector` | string[] | optional; **Store-In selector**: codes of selectors that can be used on `mas.hut` (`base.selector`). Called `huTypeSelector` before v4. The upgrade to v3 made a code of v2 a list, and gave `EUR1` and `PB6440` without one their seeded selector (`PALLETRACK`, `PICKSHELF`); the upgrade to v4 renamed it and dropped its old index |
 | `active` | bool | Inactive types cannot be used for new handling units |
 
 **Checks** (at the field, `list/hut.go`): the length and width of the load space never exceed the outside ones (`exceedsOutside`); with `inside`, the height neither. On top, the load height may be larger than the unit (a pallet is 144 mm high, its load 1,800 mm).
@@ -499,8 +528,10 @@ After the schema step, Dad creates these documents if they are missing (`store.B
 | `base.role` | `ADMIN` | missing | permissions `["*"]`, allowedDeviceTypes `["WEB"]` |
 | `base.company` | `OWN` "Own Company" | no company has `own: true` | `own: true`, placeholder address |
 | `base.warehouse` | `WH1` "Warehouse 1" | no warehouse exists | placeholder address, no time zone yet |
-| `mas.hut` | `EUR1` "EUR pallet" | missing | EN 13698-1: on top, outside 1200 × 800 × 144 mm, load space 1200 × 800 × 1800 mm, flexible height, tara 25 kg, max. load 1,500 kg, `maxStack: 1`, reusable |
-| `mas.hut` | `PB6440` "Plastic box" | missing | inside, a quarter of the EUR pallet: outside 600 × 400 × 400 mm, inside 595 × 395 × 395 mm, tara 2.5 kg, max. load 50 kg, `maxStack: 5`, reusable |
+| `base.selector` | `PALLETRACK` "Pallet rack" | missing | Store-In, can be used on `mas.hut` |
+| `base.selector` | `PICKSHELF` "Picking shelf" | missing | Store-In, can be used on `mas.hut` |
+| `mas.hut` | `EUR1` "EUR pallet" | missing | EN 13698-1: on top, outside 1200 × 800 × 144 mm, load space 1200 × 800 × 1800 mm, flexible height, tara 25 kg, max. load 1,500 kg, `maxStack: 1`, reusable, selector `PALLETRACK` |
+| `mas.hut` | `PB6440` "Plastic box" | missing | inside, a quarter of the EUR pallet: outside 600 × 400 × 400 mm, inside 595 × 395 × 395 mm, tara 2.5 kg, max. load 50 kg, `maxStack: 5`, reusable, selector `PICKSHELF` |
 | `mas.hutstack` | `PB6440` on `EUR1` | missing | 4 per layer, 4 layers (1,600 mm within the load height of 1,800 mm) |
 | `base.user` | `admin` | missing | role `ADMIN`, warehouses and companies `["*"]`, password **`wms`** (or `YAWMS_ADMIN_INITIAL_PASSWORD`), `mustChangePassword: true` |
 
@@ -568,7 +599,7 @@ The menu point is a list like the others, with filter, grouping and saved views 
 
 **Individual collections** (`ind.<name>`) always have `code` (unique, set once) and the standard fields, plus their own properties. A new one starts with the property `name` (text, not required), which lists and references show beside the code; it can be changed and removed like the others, but its name and type stay. Collections from before `base.collection` v2 got it as a required property (`upgradeCustom`). Each one is a full list: filter, grouping, saved views, comments, documents, links, scratchpad, command bar. They are **disabled, never deleted**: a disabled one is gone from the menu and its API answers as for an unknown list, but its documents, history, views and rights stay, and enabling it brings everything back.
 
-**Own properties of collections of YaWMS** are possible for the collections with a list: `base.company`, `base.warehouse`, `base.user`, `base.role`, `base.devicetype`, `base.device`, `mas.hut` and `mas.hutstack`. They are stored as `ind_<name>`, so a field that YaWMS adds later cannot collide.
+**Own properties of collections of YaWMS** are possible for the collections with a list: `base.company`, `base.warehouse`, `base.user`, `base.role`, `base.devicetype`, `base.device`, `base.strategy`, `base.selector`, `mas.hut` and `mas.hutstack`. They are stored as `ind_<name>`, so a field that YaWMS adds later cannot collide.
 
 | Type | Settings | Stored as |
 |------|----------|-----------|
@@ -582,15 +613,16 @@ The menu point is a list like the others, with filter, grouping and saved views 
 | `choice` | values, default | string (key) |
 | `status` | values, start values, transitions (§2.1) | string (key) |
 | `reference` | target list, filter | string (code of the target) |
+| `selector` | – | string[] (codes of selectors that can be used on the collection, `base.selector`) |
 | `link` | max. length | string (http and https only) |
 
 - **Name and type never change** after the first save; neither do a reference's target and the key of a value.
 - **Units**: a number is a weight, a length or a volume, or has no unit. Its values are stored in kg, m or l and shown, filtered and entered in each user's preferred unit (settings, Units). Like the type, the unit never changes after the first save; units from before stay as they are.
-- **Index and Unique**: a property can get an index (`idx_<field>`), e.g. to filter fast; a reference always has one (`ref_<field>`). The quick search looks in own texts and in indexed properties, except yes/no and date-times: a choice or status by the titles of its values, a number by its digits as stored (in the base unit; a decimal comma counts as a point), a date as `YYYY-MM-DD`, a reference by the code. **Unique** needs the index and makes it unique (`uniq_<field>`, partial: records without a value do not count), so no two records have the same value; a duplicate is refused at the field. It cannot be switched on while records share a value (with their number). Long texts cannot have an index; yes/no, choices and statuses cannot be unique. Switched off, the index is dropped.
+- **Index and Unique**: a property can get an index (`idx_<field>`), e.g. to filter fast; a reference or selector always has one (`ref_<field>`). The quick search looks in own texts and in indexed properties, except yes/no and date-times: a choice or status by the titles of its values, a number by its digits as stored (in the base unit; a decimal comma counts as a point), a date as `YYYY-MM-DD`, a reference or selector by the code. **Unique** needs the index and makes it unique (`uniq_<field>`, partial: records without a value do not count), so no two records have the same value; a duplicate is refused at the field. It cannot be switched on while records share a value (with their number). Long texts cannot have an index; yes/no, choices, statuses and selectors cannot be unique. Switched off, the index is dropped.
 - **Required** means shown and in use: a required property is neither hidden by default nor inactive. A status is required unless the admin unticks it.
 - **Required**, a reference's filter and the limits of decimals and dates are checked when a record is saved, not by the validator: records from before stay valid.
 - **Narrowing** a property (shorter, smaller range, fewer values, another currency) or **deleting** it or a value is refused while documents are in the way, with their number. A property can be set inactive instead: lists and forms no longer show it, its values stay.
-- **References** get an index, a tab with the related list on the target's records, and count when a target record is deleted. A disabled target keeps existing values, but no new ones can be chosen.
+- **References** and **selectors** get an index, a tab with the related list on the target's records, and count when a target record is deleted. A disabled target keeps existing values, but no new ones can be chosen.
 - **Own values of a status field of YaWMS** name the value they **behave like** (e.g. `reserved` like `parked`), so that code such as the login knows how to treat them. Transitions from and to own values are free.
 - **History** is chosen per individual collection (default yes). Without it, nothing is recorded and there is no history right, button or "as of" view, but `version` still protects against overwriting changes. Switched on (again), every document gets a `baseline` entry, and documents deleted meanwhile a `delete` entry, so past states are right from then on.
 - **Rights** are the standard rights on the menu point `ind.<name>`, kept in `base.role` as usual. A new collection has none, except where a wildcard covers it (`*`, `ind.*:read`). The screen shows and changes them for all roles; this also needs `write.permissions` on `base.role`.

@@ -80,6 +80,7 @@ func huTypeList() *List {
 				{Name: "maxStack", Title: "Max. stack", Type: TypeInt, Required: true, Min: "1", Default: int64(1), Hidden: true},
 				{Name: "deleteWhenEmpty", Title: "Delete when empty", Type: TypeBool, Required: true, Default: false, Hidden: true},
 				{Name: "reusable", Title: "Reusable", Type: TypeBool, Required: true, Default: true, Hidden: true},
+				selectorField("storeInSelector", "Store-In selector", store.CollHUType),
 				activeField,
 			},
 			standardFields,

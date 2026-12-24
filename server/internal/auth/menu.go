@@ -64,6 +64,8 @@ var Menu = []Area{
 			}},
 		{ID: "base.devicetype", Title: "Device types", Icon: "category"},
 		{ID: "base.device", Title: "Devices", Icon: "devices"},
+		{ID: "base.strategy", Title: "Strategies", Icon: "strategy"},
+		{ID: "base.selector", Title: "Selectors", Icon: "alt_route"},
 		{ID: "base.collection", Title: "Collections", Icon: "dataset_linked"},
 		{ID: "base.config", Title: "System configuration", Icon: "tune"},
 	}},

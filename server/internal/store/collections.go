@@ -16,6 +16,8 @@ const (
 	CollDevice     = "base.device"
 	CollCompany    = "base.company"
 	CollWarehouse  = "base.warehouse"
+	CollStrategy   = "base.strategy" // strategies: where to store stock, how to pick … (logic comes later)
+	CollSelector   = "base.selector" // which strategy a process uses
 	CollHUType     = "mas.hut"      // handling unit types (pallets, boxes …)
 	CollHUStack    = "mas.hutstack" // which handling unit types go on or into which
 	CollView       = "sys.view"     // saved views and filters of the lists (views.go)

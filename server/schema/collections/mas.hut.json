@@ -1,8 +1,11 @@
 {
   "name": "mas.hut",
-  "version": 1,
+  "version": 4,
   "changelog": [
-    "v1: initial"
+    "v1: initial",
+    "v2: optional huTypeSelector",
+    "v3: huTypeSelector is a list; EUR1 and PB6440 get the selectors PALLETRACK and PICKSHELF",
+    "v4: huTypeSelector is renamed storeInSelector"
   ],
   "history": true,
   "jsonSchema": {
@@ -55,6 +58,12 @@
       "maxStack": { "bsonType": ["int", "long"], "description": "How many units of this type may be stacked on each other; 1: not stackable", "minimum": 1 },
       "deleteWhenEmpty": { "bsonType": "bool", "description": "A unit of this type is deleted when it becomes empty" },
       "reusable": { "bsonType": "bool", "description": "Units of this type are used again" },
+      "storeInSelector": {
+        "bsonType": "array",
+        "description": "Optional codes of the Store-In selectors (base.selector) that can be used on mas.hut",
+        "uniqueItems": true,
+        "items": { "bsonType": "string", "description": "Selector code", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" }
+      },
       "active": { "bsonType": "bool", "description": "Inactive types cannot be used for new handling units" },
       "createdAt": { "bsonType": "date", "description": "When the document was created" },
       "updatedAt": { "bsonType": "date", "description": "When the document was last changed" },
@@ -62,6 +71,7 @@
     }
   },
   "indexes": [
-    { "name": "code_unique", "keys": { "code": 1 }, "unique": true }
+    { "name": "code_unique", "keys": { "code": 1 }, "unique": true },
+    { "name": "storeInSelector", "keys": { "storeInSelector": 1 } }
   ]
 }

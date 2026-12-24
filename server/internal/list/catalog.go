@@ -84,6 +84,9 @@ func NewCatalog(defs []store.Collection, custom []store.CustomCollection) *Catal
 	if f, ok := c.lists[store.CollRole].Field("permissions"); ok {
 		f.Options = permissionOptions(slices.Concat(auth.Menu, c.Menu()))
 	}
+	if f, ok := c.lists[store.CollSelector].Field("collections"); ok {
+		f.Options = c.collectionOptions()
+	}
 	return c
 }
 
@@ -105,9 +108,9 @@ func (l *List) addProperties(doc store.CustomCollection, d store.Collection) {
 		if p.Unique {
 			l.Unique = append(l.Unique, name)
 		}
-		// Texts, and what has an index (a reference always has one), but yes/no and times.
+		// Texts, and what has an index (a reference or selector always has one), but yes/no and times.
 		if t := l.Fields[at-1].Type; t == TypeString || t == TypeText ||
-			(p.Index || p.Type == store.PropReference) && t != TypeBool && t != TypeDateTime {
+			(p.Index || p.Type.IsReference()) && t != TypeBool && t != TypeDateTime {
 			l.Search = append(l.Search, name)
 		}
 	}
@@ -161,14 +164,17 @@ func propertyField(name string, p store.Property) Field {
 		if p.Default != "" {
 			f.Default = p.Default
 		}
-	case store.PropReference:
+	case store.PropReference: // the filter: addReferences
 		f.Type, f.RefersTo, f.Pattern, f.MaxLength = TypeCode, p.RefersTo, codePattern, 32
+	case store.PropSelector: // the filter: addReferences
+		f.Type, f.RefersTo, f.Pattern, f.MaxLength = TypeCodes, store.CollSelector, codePattern, 32
 	}
 	return f
 }
 
-// addReferences enters the reference properties at the lists they refer to,
-// and compiles their filters.
+// addReferences enters the reference and selector properties at the lists
+// they refer to, and compiles their filters: a selector names those that can
+// be used on its collection.
 func (c *Catalog) addReferences() {
 	for _, doc := range c.custom {
 		from, ok := c.lists[doc.Collection]
@@ -176,8 +182,8 @@ func (c *Catalog) addReferences() {
 			continue
 		}
 		for i, p := range doc.Properties {
-			target, ok := c.lists[p.RefersTo]
-			if p.Type != store.PropReference || !ok {
+			target, ok := c.lists[p.Target()]
+			if !p.Type.IsReference() || !ok {
 				continue
 			}
 			ref := Reference{Collection: from.Collection, Field: store.FieldName(doc.Collection, p.Name), Title: from.Title}
@@ -189,7 +195,10 @@ func (c *Catalog) addReferences() {
 			}
 			target.References = append(target.References, ref)
 
-			filter, err := target.compileTargetFilter(p.Filter)
+			filter, err := selectorFilter(from.Collection), error(nil)
+			if p.Type == store.PropReference {
+				filter, err = target.compileTargetFilter(p.Filter)
+			}
 			if err != nil {
 				c.broken = append(c.broken, store.Issue{Path: fmt.Sprintf("%s.properties.%d.filter", doc.Collection, i), Reason: store.IssueFilter})
 				filter = bson.D{{Key: "_id", Value: bson.D{{Key: "$exists", Value: false}}}} // nothing

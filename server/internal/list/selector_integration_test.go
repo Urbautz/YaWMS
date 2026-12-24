@@ -1,0 +1,130 @@
+package list
+
+import (
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"slices"
+	"testing"
+
+	"github.com/Urbautz/YaWMS/server/internal/store"
+)
+
+// TestStrategiesAndSelectors (MongoDB): strategies with a condition, and
+// selector fields that name only selectors that can be used on their
+// collection: storeInSelector of mas.hut and an own property of the type
+// selector.
+func TestStrategiesAndSelectors(t *testing.T) {
+	ctx, _, s := testEngine(t)
+	live := store.NewLive(s.DB(), loadFiles(t))
+	var ve *ValidationError
+	refused := func(err error, field, reason string) bool { return errors.As(err, &ve) && ve.Fields[field] == reason }
+
+	// A device has an own selector property.
+	check := func(d store.Definitions) []store.Issue { return NewCatalog(d.All, d.Custom).Check(store.CollDevice) }
+	if _, err := live.SaveCustom(ctx, store.CustomCollection{Collection: store.CollDevice, Active: true, History: true, Properties: []store.Property{
+		{Name: "chargeSelector", Title: "Charge selector", Type: store.PropSelector, Active: true},
+	}}, check, "user:admin", "test", slog.New(slog.DiscardHandler)); err != nil {
+		t.Fatal(err)
+	}
+	d, err := live.Current(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cat := NewCatalog(d.All, d.Custom)
+	en := NewEngine(d.Store, cat)
+	get := func(id string) *List {
+		l, ok := cat.Get(id)
+		if !ok {
+			t.Fatalf("no list %s", id)
+		}
+		return l
+	}
+	strategies, selectors, huts, devices := get(store.CollStrategy), get(store.CollSelector), get(store.CollHUType), get(store.CollDevice)
+	vals := func(js string) map[string]json.RawMessage {
+		var m map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(js), &m); err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	save := func(l *List, req SaveRequest) (Row, error) { return saveRow(ctx, en, l, req, "user:test") }
+
+	// Strategies.
+	if r, err := save(strategies, SaveRequest{Values: vals(`{"code":"FIFO","name":"First in, first out","type":"storeIn","condition":"oldest first\nthen nearest"}`)}); err != nil ||
+		r["condition"] != "oldest first\nthen nearest" {
+		t.Fatalf("strategy: %v %v", r, err)
+	}
+	if _, err := save(strategies, SaveRequest{Values: vals(`{"code":"X","name":"X","type":"picking"}`)}); !refused(err, "type", ReasonInvalid) {
+		t.Errorf("unknown type: %v", err)
+	}
+
+	// Selectors: the collections offered are those with a list.
+	f, _ := selectors.Field("collections")
+	if !slices.ContainsFunc(f.Options, func(o store.StatusValue) bool { return o.Value == store.CollHUType && o.Title == "Handling unit types" }) {
+		t.Errorf("collections offered: %v", f.Options)
+	}
+	if _, err := save(selectors, SaveRequest{Values: vals(`{"code":"HU","name":"HU","type":"huType","collections":["mas.hut","base.device"]}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := save(selectors, SaveRequest{Values: vals(`{"code":"DEV","name":"Devices only","type":"supply","collections":["base.device"]}`)}); err != nil ||
+		len(rowCodes(r["collections"])) != 1 {
+		t.Fatalf("selector: %v %v", r, err)
+	}
+	if r, err := save(selectors, SaveRequest{Values: vals(`{"code":"NONE","name":"Nowhere","type":"report"}`)}); err != nil || r["collections"] == nil {
+		t.Fatalf("selector without collections: %v %v", r, err)
+	}
+	if _, err := save(selectors, SaveRequest{Values: vals(`{"code":"BAD","name":"Bad","type":"report","collections":["Not a collection"]}`)}); !refused(err, "collections", ReasonPattern) {
+		t.Errorf("invalid collection: %v", err)
+	}
+
+	// The seeded selectors, on the seeded types.
+	for hut, sel := range map[string]string{store.EURPalletCode: store.PalletRackSelector, store.PlasticBoxCode: store.PickShelfSelector} {
+		r := findRow(t, en, selectors, sel)
+		if r["type"] != "storeIn" || !slices.Equal(rowCodes(r["collections"]), []string{store.CollHUType}) {
+			t.Errorf("selector %s = %v", sel, r)
+		}
+		if got := rowCodes(findRow(t, en, huts, hut)["storeInSelector"]); !slices.Equal(got, []string{sel}) {
+			t.Errorf("%s: selectors %v, want %s", hut, got, sel)
+		}
+	}
+
+	// The selector field of a handling unit type takes any number of selectors, only those that can be used on mas.hut.
+	eur := findRow(t, en, huts, store.EURPalletCode)
+	change := func(js string) (Row, error) {
+		return save(huts, SaveRequest{ID: eur["id"].(string), Version: eur["version"].(int64), Values: vals(js)})
+	}
+	if _, err := change(`{"storeInSelector":["HU","DEV"]}`); !refused(err, "storeInSelector", ReasonFiltered) {
+		t.Errorf("selector of another collection: %v", err)
+	}
+	if _, err := change(`{"storeInSelector":["HU","NOPE"]}`); !refused(err, "storeInSelector", ReasonNoReference) {
+		t.Errorf("unknown selector: %v", err)
+	}
+	if r, err := change(`{"storeInSelector":["PALLETRACK","HU"]}`); err != nil || !slices.Equal(rowCodes(r["storeInSelector"]), []string{"PALLETRACK", "HU"}) {
+		t.Errorf("Store-In selectors: %v %v", r, err)
+	}
+	if ts, err := en.Targets(ctx, huts, "storeInSelector", ""); err != nil || len(ts) != 3 {
+		t.Errorf("selectors offered on mas.hut: %v %v", ts, err)
+	}
+
+	// So does an own property of the type selector, for its collection.
+	dev, err := save(devices, SaveRequest{Values: vals(`{"code":"FL-9","name":"Forklift","deviceType":"FORKLIFT","status":"parked","ind_chargeSelector":["DEV","NONE"]}`)})
+	if !refused(err, "ind_chargeSelector", ReasonFiltered) {
+		t.Errorf("own selector of another collection: %v %v", dev, err)
+	}
+	if dev, err = save(devices, SaveRequest{Values: vals(`{"code":"FL-9","name":"Forklift","deviceType":"FORKLIFT","status":"parked","ind_chargeSelector":["DEV","HU"]}`)}); err != nil ||
+		len(rowCodes(dev["ind_chargeSelector"])) != 2 {
+		t.Fatalf("own selectors: %v %v", dev, err)
+	}
+	if ts, err := en.Targets(ctx, devices, "ind_chargeSelector", ""); err != nil || len(ts) != 2 {
+		t.Errorf("selectors offered on base.device: %v %v", ts, err)
+	}
+
+	// A selector that is used cannot be deleted.
+	for code, title := range map[string]string{"HU": "Handling unit types", "DEV": "Devices"} {
+		r := findRow(t, en, selectors, code)
+		if err := en.Delete(ctx, selectors, DeleteRequest{ID: r["id"].(string), Version: r["version"].(int64)}, "user:test"); !isInUse(err, title) {
+			t.Errorf("delete %s: %v", code, err)
+		}
+	}
+}

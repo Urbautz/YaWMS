@@ -14,7 +14,13 @@ export type PropertyType =
   | "choice"
   | "status"
   | "reference"
+  | "selector"
   | "link";
+
+/** Whether values of type t name records of another list: they always have an index (store.PropertyType.IsReference). */
+export function isReference(t: PropertyType): boolean {
+  return t === "reference" || t === "selector";
+}
 
 /** A value of a choice or status. */
 export interface OptionValue {
@@ -141,7 +147,7 @@ export function draftOf(info: CollectionInfo | undefined): Definition {
 /** Whether a property of type t can have an index, and a unique one (store.Indexable). */
 export function indexable(t: PropertyType): { index: boolean; unique: boolean } {
   if (t === "longtext") return { index: false, unique: false };
-  if (t === "bool" || t === "choice" || t === "status") return { index: true, unique: false };
+  if (t === "bool" || t === "choice" || t === "status" || t === "selector") return { index: true, unique: false };
   return { index: true, unique: true };
 }
 
