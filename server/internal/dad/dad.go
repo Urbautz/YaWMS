@@ -6,7 +6,8 @@
 //  3. report on the deployment
 //  4. take the lease "dad" in sys.process (at most one Dad)
 //  5. bring the database schema up to date (store.EnsureEffectiveSchema)
-//  6. create the initial documents if missing (store.Bootstrap, versioned)
+//  6. with Init: write the initial data (store.Bootstrap, versioned); without:
+//     refuse a database that has none
 //  7. load and log the system configuration
 //  8. loop until stopped: heartbeat; start Mum, and restart it when it is gone
 //
@@ -41,6 +42,10 @@ type Options struct {
 	CheckOnly bool
 	// Version of the binary; recorded with every schema change.
 	Version string
+	// Init writes the initial data (store.Bootstrap): missing documents are
+	// created, existing ones get their seeded values back. Without it Dad
+	// writes none, and refuses a database that has none yet.
+	Init bool
 	// InitialPurgeAllowed: if Dad creates base.config (empty database), it
 	// sets purgeAllowed to this value. Only cmd/testreset sets it, right after
 	// purging a database that was purgeable, so it stays purgeable. Refused
@@ -60,7 +65,12 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger, opts Options
 	log.Info("Dad starting",
 		"mongo", store.RedactURI(cfg.MongoURI),
 		"database", cfg.MongoDatabase,
-		"checkOnly", opts.CheckOnly)
+		"checkOnly", opts.CheckOnly,
+		"init", opts.Init)
+
+	if opts.Init && opts.CheckOnly {
+		return errors.New("-init and -check cannot be combined: -check changes nothing")
+	}
 
 	if opts.InitialPurgeAllowed && cfg.Env == config.EnvProduction {
 		return errors.New("refusing to create a purgeable database while YAWMS_ENV=production")
@@ -102,7 +112,9 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger, opts Options
 		if err := checkSchema(sctx, db, defs, log); err != nil {
 			return err
 		}
-		if err := logSystemConfig(sctx, db, cfg, log); err != nil && !errors.Is(err, mongo.ErrNoDocuments) {
+		if err := logSystemConfig(sctx, db, cfg, log); errors.Is(err, mongo.ErrNoDocuments) {
+			log.Warn("the database has no initial data yet; start Dad once with -init (yawms dad -init)")
+		} else if err != nil {
 			return err
 		}
 		return nil
@@ -210,11 +222,22 @@ func checkSchema(ctx context.Context, db *mongo.Database, defs []store.Collectio
 	return nil
 }
 
-// bootstrap makes sure the initial documents exist (system configuration, WEB
-// device type, ADMIN role, own company, first warehouse, admin user). It warns
+// bootstrap writes the initial data with Init (store.Bootstrap), and else
+// only checks that there is some (store.ErrNotInitialized if not). It warns
 // while admin still has its initial password and while active companies or
 // warehouses still have the placeholder address.
 func bootstrap(ctx context.Context, s *store.Store, cfg *config.Config, opts Options, log *slog.Logger) error {
+	if !opts.Init {
+		st, err := store.CheckInitialData(ctx, s, cfg.AdminInitialPassword)
+		if err != nil {
+			return err
+		}
+		if !st.Initialized {
+			return store.ErrNotInitialized
+		}
+		warnInitialData(st, cfg, log)
+		return nil
+	}
 	res, err := store.Bootstrap(ctx, s, store.BootstrapOptions{
 		AdminPassword: cfg.AdminInitialPassword,
 		PurgeAllowed:  opts.InitialPurgeAllowed,
@@ -225,6 +248,17 @@ func bootstrap(ctx context.Context, s *store.Store, cfg *config.Config, opts Opt
 	for _, c := range res.Created {
 		log.Info("initial data created", "document", c)
 	}
+	for _, c := range res.Updated {
+		log.Info("initial data updated", "document", c)
+	}
+	log.Info("initial data written", "created", len(res.Created), "updated", len(res.Updated))
+	warnInitialData(res.DataStatus, cfg, log)
+	return nil
+}
+
+// warnInitialData warns about the initial password of admin and the
+// placeholder addresses.
+func warnInitialData(res store.DataStatus, cfg *config.Config, log *slog.Logger) {
 	if res.AdminHasInitialPassword {
 		const msg = "user 'admin' still has its initial password; change it"
 		attrs := []any{"defaultPassword", cfg.AdminInitialPassword == config.DefaultAdminInitialPassword}
@@ -238,7 +272,6 @@ func bootstrap(ctx context.Context, s *store.Store, cfg *config.Config, opts Opt
 		log.Warn("placeholder address (country "+store.PlaceholderCountry+") still in use; enter the real address before shipping or invoicing",
 			"documents", res.PlaceholderAddress)
 	}
-	return nil
 }
 
 func logSystemConfig(ctx context.Context, db *mongo.Database, cfg *config.Config, log *slog.Logger) error {

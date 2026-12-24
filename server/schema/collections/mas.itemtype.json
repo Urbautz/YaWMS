@@ -1,0 +1,50 @@
+{
+  "name": "mas.itemtype",
+  "version": 1,
+  "changelog": [
+    "v1: initial"
+  ],
+  "history": true,
+  "jsonSchema": {
+    "bsonType": "object",
+    "description": "Item type: a node of the tree that structures the items (goods, handling unit types …); its parent is another item type, its selectors decide the processes of its items",
+    "required": ["_id", "code", "description", "assignable", "createdAt", "updatedAt", "version"],
+    "additionalProperties": false,
+    "properties": {
+      "_id": { "bsonType": "objectId", "description": "Primary key" },
+      "code": { "bsonType": "string", "description": "Unique item type code, e.g. BEVERAGES", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
+      "description": { "bsonType": "string", "description": "Display name", "minLength": 1, "maxLength": 100 },
+      "parent": { "bsonType": "string", "description": "Optional code of the parent item type (mas.itemtype); never the type itself or one below it", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
+      "assignable": { "bsonType": "bool", "description": "Items can be given this type; false: it only groups the types below it" },
+      "skuRules": { "bsonType": "string", "description": "Optional fields an item of this type must have in the inventory, free text for now", "minLength": 0, "maxLength": 10000 },
+      "storeInSelector": {
+        "bsonType": "array",
+        "description": "Optional codes of the Store-In selectors (base.selector) that can be used on mas.itemtype",
+        "uniqueItems": true,
+        "items": { "bsonType": "string", "description": "Selector code", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" }
+      },
+      "replenishmentSelector": {
+        "bsonType": "array",
+        "description": "Optional codes of the Replenishment selectors (base.selector) that can be used on mas.itemtype",
+        "uniqueItems": true,
+        "items": { "bsonType": "string", "description": "Selector code", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" }
+      },
+      "outboundSelector": {
+        "bsonType": "array",
+        "description": "Optional codes of the Outbound selectors (base.selector) that can be used on mas.itemtype",
+        "uniqueItems": true,
+        "items": { "bsonType": "string", "description": "Selector code", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" }
+      },
+      "createdAt": { "bsonType": "date", "description": "When the document was created" },
+      "updatedAt": { "bsonType": "date", "description": "When the document was last changed" },
+      "version": { "bsonType": ["int", "long"], "description": "Document version: 1 on creation, +1 on every change", "minimum": 1, "maximum": 9223372036854775807 }
+    }
+  },
+  "indexes": [
+    { "name": "code_unique", "keys": { "code": 1 }, "unique": true },
+    { "name": "parent", "keys": { "parent": 1 } },
+    { "name": "storeInSelector", "keys": { "storeInSelector": 1 } },
+    { "name": "replenishmentSelector", "keys": { "replenishmentSelector": 1 } },
+    { "name": "outboundSelector", "keys": { "outboundSelector": 1 } }
+  ]
+}

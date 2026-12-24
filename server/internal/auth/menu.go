@@ -72,6 +72,7 @@ var Menu = []Area{
 	{ID: "mas", Title: "Masterdata", Icon: "fact_check", Items: []Item{
 		{ID: "mas.hut", Title: "Handling unit types", Icon: "pallet"},
 		{ID: "mas.hutstack", Title: "HU type stacking", Icon: "horizontal_split"},
+		{ID: "mas.itemtype", Title: "Item types", Icon: "lan"},
 	}},
 	{ID: "topology", Title: "Topology", Icon: "account_tree"},
 	{ID: "yard", Title: "Yard", Icon: "local_shipping"},

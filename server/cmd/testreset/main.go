@@ -83,6 +83,7 @@ and always when YAWMS_ENV=production.
 
 	err = dad.Run(ctx, cfg, newLogger(cfg).With("role", "dad", "pid", os.Getpid()), dad.Options{
 		Version:             "testreset",
+		Init:                true,   // the database is empty
 		InitialPurgeAllowed: purged, // stays purgeable only if it was before
 	})
 	if err != nil && !errors.Is(err, context.Canceled) {

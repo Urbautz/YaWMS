@@ -164,6 +164,7 @@ export const strings = {
     exceedsOutside: "Must not exceed the outside measure.",
     sameType: "Must differ from the upper type and the carrier.",
     notOnLower: "Each type needs its own entry for this carrier.",
+    cycle: "Must not be the type itself or a type below it.",
   } as Record<string, string>,
   tooShortN: (n: number) => `At least ${n} characters.`,
   tooLongN: (n: number) => `At most ${n} characters.`,

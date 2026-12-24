@@ -71,8 +71,11 @@ func usage(w io.Writer) {
 	fmt.Fprint(w, `Usage: yawms <command> [flags]
 
 Commands:
-  dad [-check]   run Dad: update the database schema, start Mum, and keep
+  dad [-init | -check]
+                 run Dad: update the database schema, start Mum, and keep
                  Mum running (Mum keeps Dad running in turn).
+                 -init: also write the initial data (needed once on a new
+                 database): create what is missing, reset what was changed
                  -check: report connection and schema status, change nothing, exit
   mum            run only Mum, the HTTP front door (normally Dad starts it)
   stop [-timeout 60s]
@@ -93,6 +96,7 @@ Configuration comes from environment variables, optionally from a .env file
 func runDad(args []string) int {
 	fs := flag.NewFlagSet("dad", flag.ContinueOnError)
 	check := fs.Bool("check", false, "test the MongoDB connection, report and exit")
+	initData := fs.Bool("init", false, "write the initial data: create missing documents, reset changed ones")
 	spawned := fs.Bool("spawned", false, "internal: started by Mum")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -114,7 +118,11 @@ func runDad(args []string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	opts := dad.Options{CheckOnly: *check, Version: version, Executable: exe, Spawned: *spawned}
+	if *initData && *check {
+		fmt.Fprintln(os.Stderr, "yawms dad: -init and -check cannot be combined")
+		return exitUsage
+	}
+	opts := dad.Options{CheckOnly: *check, Init: *initData, Version: version, Executable: exe, Spawned: *spawned}
 	if err := dad.Run(ctx, cfg, log, opts); err != nil {
 		if errors.Is(err, context.Canceled) {
 			return exitOK // interrupted while still connecting

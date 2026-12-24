@@ -59,29 +59,36 @@ func TestStrategiesAndSelectors(t *testing.T) {
 		t.Errorf("unknown type: %v", err)
 	}
 
-	// Selectors: the collections offered are those with a list.
-	f, _ := selectors.Field("collections")
-	if !slices.ContainsFunc(f.Options, func(o store.StatusValue) bool { return o.Value == store.CollHUType && o.Title == "Handling unit types" }) {
-		t.Errorf("collections offered: %v", f.Options)
+	// Selectors: offered are the selector fields of the lists, those of YaWMS and the own ones.
+	f, _ := selectors.Field("usableOn")
+	offered := func(value, title string) bool {
+		return slices.ContainsFunc(f.Options, func(o store.StatusValue) bool { return o.Value == value && o.Title == title })
 	}
-	if _, err := save(selectors, SaveRequest{Values: vals(`{"code":"HU","name":"HU","type":"huType","collections":["mas.hut","base.device"]}`)}); err != nil {
+	if !offered("mas.hut.storeInSelector", "Handling unit types › Store-In selector") ||
+		!offered("mas.itemtype.outboundSelector", "Item types › Outbound selector") ||
+		!offered("base.device.ind_chargeSelector", "Devices › Charge selector") || len(f.Options) != 5 {
+		t.Errorf("selector fields offered: %v", f.Options)
+	}
+	if _, err := save(selectors, SaveRequest{Values: vals(`{"code":"HU","name":"HU","type":"huType","usableOn":["mas.hut.storeInSelector","base.device.ind_chargeSelector"]}`)}); err != nil {
 		t.Fatal(err)
 	}
-	if r, err := save(selectors, SaveRequest{Values: vals(`{"code":"DEV","name":"Devices only","type":"supply","collections":["base.device"]}`)}); err != nil ||
-		len(rowCodes(r["collections"])) != 1 {
+	if r, err := save(selectors, SaveRequest{Values: vals(`{"code":"DEV","name":"Devices only","type":"supply","usableOn":["base.device.ind_chargeSelector"]}`)}); err != nil ||
+		len(rowCodes(r["usableOn"])) != 1 {
 		t.Fatalf("selector: %v %v", r, err)
 	}
-	if r, err := save(selectors, SaveRequest{Values: vals(`{"code":"NONE","name":"Nowhere","type":"report"}`)}); err != nil || r["collections"] == nil {
-		t.Fatalf("selector without collections: %v %v", r, err)
+	if r, err := save(selectors, SaveRequest{Values: vals(`{"code":"NONE","name":"Nowhere","type":"report"}`)}); err != nil || r["usableOn"] == nil {
+		t.Fatalf("selector usable nowhere: %v %v", r, err)
 	}
-	if _, err := save(selectors, SaveRequest{Values: vals(`{"code":"BAD","name":"Bad","type":"report","collections":["Not a collection"]}`)}); !refused(err, "collections", ReasonPattern) {
-		t.Errorf("invalid collection: %v", err)
+	for _, bad := range []string{"mas.hut", "Not a field", "mas.hut.store.in"} {
+		if _, err := save(selectors, SaveRequest{Values: vals(`{"code":"BAD","name":"Bad","type":"report","usableOn":["` + bad + `"]}`)}); !refused(err, "usableOn", ReasonPattern) {
+			t.Errorf("usable on %q: %v", bad, err)
+		}
 	}
 
 	// The seeded selectors, on the seeded types.
 	for hut, sel := range map[string]string{store.EURPalletCode: store.PalletRackSelector, store.PlasticBoxCode: store.PickShelfSelector} {
 		r := findRow(t, en, selectors, sel)
-		if r["type"] != "storeIn" || !slices.Equal(rowCodes(r["collections"]), []string{store.CollHUType}) {
+		if r["type"] != "storeIn" || !slices.Equal(rowCodes(r["usableOn"]), []string{"mas.hut.storeInSelector"}) {
 			t.Errorf("selector %s = %v", sel, r)
 		}
 		if got := rowCodes(findRow(t, en, huts, hut)["storeInSelector"]); !slices.Equal(got, []string{sel}) {
@@ -89,13 +96,13 @@ func TestStrategiesAndSelectors(t *testing.T) {
 		}
 	}
 
-	// The selector field of a handling unit type takes any number of selectors, only those that can be used on mas.hut.
+	// The selector field of a handling unit type takes any number of selectors, only those that can be used on it.
 	eur := findRow(t, en, huts, store.EURPalletCode)
 	change := func(js string) (Row, error) {
 		return save(huts, SaveRequest{ID: eur["id"].(string), Version: eur["version"].(int64), Values: vals(js)})
 	}
 	if _, err := change(`{"storeInSelector":["HU","DEV"]}`); !refused(err, "storeInSelector", ReasonFiltered) {
-		t.Errorf("selector of another collection: %v", err)
+		t.Errorf("selector of another field: %v", err)
 	}
 	if _, err := change(`{"storeInSelector":["HU","NOPE"]}`); !refused(err, "storeInSelector", ReasonNoReference) {
 		t.Errorf("unknown selector: %v", err)

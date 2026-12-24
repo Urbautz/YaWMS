@@ -1,6 +1,10 @@
 # YaWMS – Data Model
 
-> Status: **Draft v0.10** · Last updated: 2026-12-24
+> Status: **Draft v0.12** · Last updated: 2026-12-24
+>
+> v0.12: a selector names the **selector fields** it can be used on (`base.selector` v3 `usableOn`, e.g. `mas.itemtype.storeInSelector`), not whole collections; the upgrade gives it all selector fields of its former collections. The Store-In selectors `COOLED`, `FROZEN` and `HIGHVALUE` are part of the initial data, on the item types of chilled and frozen food and of goods of high value.
+>
+> v0.11: item types (`mas.itemtype`), a tree with a parent per type, the SKU rules (free text for now) and Store-In, Replenishment and Outbound selectors. A starting tree of 58 types (HU types, goods, operating supplies) is part of the initial data. The initial data is written only by **`yawms dad -init`**, which creates what is missing and gives changed seeded documents their values back; a plain `yawms dad` writes none and refuses a database without it.
 >
 > v0.10: strategies (`base.strategy`) and selectors (`base.selector`), placeholders for now: their logic (where to store stock, how picking works …) comes later. A selector names the collections it can be used on; the property type `selector` (`base.collection` v5) and `mas.hut storeInSelector` name any number of such selectors. The Store-In selectors `PALLETRACK` and `PICKSHELF` are created at the first start, for `EUR1` and `PB6440`.
 >
@@ -173,12 +177,13 @@ History indexes: `docId_version_unique`, `changedAt`, `changedBy_changedAt`, and
 | `base.devicetype` | yes | 3 |
 | `base.device` | yes | 3 |
 | `base.role` | yes | 4 |
-| `base.selector` | yes | 2 |
+| `base.selector` | yes | 3 |
 | `base.strategy` | yes | 2 |
 | `base.user` | yes, `passwordHash` excluded | 14 |
 | `base.warehouse` | yes | 2 |
 | `mas.hut` | yes | 4 |
 | `mas.hutstack` | yes | 1 |
+| `mas.itemtype` | yes | 1 |
 | `sys.commandhistory` | no (runtime state) | 4 |
 | `sys.comment` | yes | 2 |
 | `sys.document` | yes | 2 |
@@ -371,11 +376,13 @@ Decides for a process. A placeholder for now: its logic comes later. Menu point 
 | `code` | string | Unique |
 | `name`, `description` | string | `description` optional |
 | `type` | as `base.strategy type` | The process the selector is for |
-| `collections` | string[] | **Can be used on**: the collections (e.g. `mas.hut`) whose selector fields may name it; all collections with a list are offered |
+| `usableOn` | string[] | **Can be used on**: the selector fields that may name it, each as `<collection>.<field>`, e.g. `mas.itemtype.storeInSelector` or `base.device.ind_chargeSelector` (up to 100 characters). Offered are all selector fields of the lists, titled *list › field*, e.g. *Item types › Store-In selector* |
 
-Indexes: `code_unique`, `collections`.
+Indexes: `code_unique`, `usableOn`.
 
-A **selector field** names any number of selectors by their codes, and only those that can be used on the field's collection: others are refused (`filtered`) and not offered. Selector fields are `mas.hut storeInSelector` and the own properties of the type `selector` (§8). A selector cannot be deleted while a selector field names it. The upgrade to v2 gave selectors `collections: []` and removed `sorting` and `strategy`.
+A **selector field** names any number of selectors by their codes, and only those that can be used on that field: others are refused (`filtered`) and not offered. So a selector for `mas.itemtype storeInSelector` cannot be chosen as an Outbound selector of the same item type. Selector fields are `mas.hut storeInSelector`, `mas.itemtype storeInSelector`, `replenishmentSelector` and `outboundSelector` (`store.SelectorFields`), and the own properties of the type `selector` (§8). A selector cannot be deleted while a selector field names it.
+
+Upgrades: v2 removed `sorting` and `strategy`. v3 replaced `collections` by `usableOn`: each collection became all its selector fields at the time of the upgrade, those of YaWMS and the own properties of the type `selector`; a collection without any was left out. The index `collections` was dropped.
 
 ### `mas.hut`
 A **handling unit type**: a kind of pallet, box, crate … that goods are kept and moved on or in. Menu point Masterdata › Handling unit types.
@@ -394,7 +401,7 @@ A **handling unit type**: a kind of pallet, box, crate … that goods are kept a
 | `maxStack` | int / long ≥ 1 | How many units of this type may be stacked on each other; 1: not stackable |
 | `deleteWhenEmpty` | bool | A unit of this type is deleted when it becomes empty |
 | `reusable` | bool | Units of this type are used again |
-| `storeInSelector` | string[] | optional; **Store-In selector**: codes of selectors that can be used on `mas.hut` (`base.selector`). Called `huTypeSelector` before v4. The upgrade to v3 made a code of v2 a list, and gave `EUR1` and `PB6440` without one their seeded selector (`PALLETRACK`, `PICKSHELF`); the upgrade to v4 renamed it and dropped its old index |
+| `storeInSelector` | string[] | optional; **Store-In selector**: codes of selectors that can be used on `mas.hut.storeInSelector` (`base.selector`). Called `huTypeSelector` before v4. The upgrade to v3 made a code of v2 a list, and gave `EUR1` and `PB6440` without one their seeded selector (`PALLETRACK`, `PICKSHELF`); the upgrade to v4 renamed it and dropped its old index |
 | `active` | bool | Inactive types cannot be used for new handling units |
 
 **Checks** (at the field, `list/hut.go`): the length and width of the load space never exceed the outside ones (`exceedsOutside`); with `inside`, the height neither. On top, the load height may be larger than the unit (a pallet is 144 mm high, its load 1,800 mm).
@@ -417,6 +424,26 @@ Which handling unit type goes on or into which, and how many. Menu point Masterd
 - `upper` and `lower` differ, and `sameLayer` names neither of them (`sameType`).
 - Every type in `sameLayer` has its own entry for the same carrier (`notOnLower`).
 - On a handling unit type the detail panel shows the entries as *Carries* (it is the carrier), *Placed on* (`upper`) and *Same layer*.
+
+### `mas.itemtype`
+An **item type**: a node of the tree that structures the items, e.g. *Goods › Food › Beverages*. Menu point Masterdata › Item types.
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `code` | string | Unique, e.g. `BEVERAGES` |
+| `description` | string | 1–100 characters; shown beside the code |
+| `parent` | string | optional; code of the parent item type (`mas.itemtype`). Without one, the type is at the top of the tree |
+| `assignable` | bool | **Can be assigned**: items can be given this type; `false`: it only groups the types below it. New types start with `true` |
+| `skuRules` | string | optional, long text (up to 10,000 characters); the fields an item of this type must have in the inventory. Free text until the inventory comes |
+| `storeInSelector` | string[] | optional; **Store-In selector**: codes of selectors that can be used on `mas.itemtype.storeInSelector` (`base.selector`) |
+| `replenishmentSelector` | string[] | optional; **Replenishment selector**: those that can be used on `mas.itemtype.replenishmentSelector` |
+| `outboundSelector` | string[] | optional; **Outbound selector**: those that can be used on `mas.itemtype.outboundSelector` |
+
+Indexes: `code_unique`, `parent`, `storeInSelector`, `replenishmentSelector`, `outboundSelector`.
+
+- The parent is never the type itself or a type below it (`cycle`, at `parent`, `list/itemtype.go`); a tree deeper than 64 levels is refused the same way.
+- A type cannot be deleted while types are below it; the detail panel shows them as *Subtypes*. A selector cannot be deleted while an item type names it (*Item types (Store-In)*, *(Replenishment)*, *(Outbound)*).
+- Which selectors a type passes on to the types below it comes with their logic.
 
 ### `base.collection`
 What admins add: one document per individual collection, and one per collection of YaWMS that has own properties or status values. Written only by `store.Live.SaveCustom`; see §8.
@@ -516,34 +543,62 @@ Indexes: `sessionId_unique`, `userId` (to find a user's sessions, e.g. to end th
 
 ## 5. Initial data
 
-After the schema step, Dad creates these documents if they are missing (`store.Bootstrap`). It uses versioned inserts, so each new document gets a `create` history entry from `system:dad`. Existing documents are never changed.
+The initial data is written only by **`yawms dad -init`** (`store.Bootstrap`), after the schema step. **A new database needs it once:** without it there is no `admin` user and no system configuration, and a plain `yawms dad` refuses to start (*the database has no initial data*). `yawms dad -check` warns about it. `cmd/testreset` always uses `-init`; Dad started by Mum never does.
+
+With `-init`, Dad goes through the documents below:
+
+- A **missing** document is created.
+- An **existing** document gets the seeded values of its seeded fields back, where they differ (e.g. a renamed `EUR1`, a changed `allowedDeviceTypes` of `ADMIN`, an item type moved elsewhere; a type at the top of the tree loses a parent it was given). Its other fields, such as own properties or an `owner` of a handling unit type, stay.
+- Never overwritten, as they hold what the admin enters: `base.config`, the own company and the first warehouse are only created; `admin` keeps its password and `mustChangePassword`.
+
+All writes are versioned (actor `system:dad`), so each gets a `create` or `update` history entry. Dad logs every document it created or updated, and the totals.
 
 | Collection | Document | Created when | Content |
 |------------|----------|--------------|---------|
-| `base.config` | `system` | missing | `purgeAllowed: false` (`true` only when `testreset` has just purged a purgeable database), `maxChildren: { dad: 8, mum: 500 }`, `passwordMinLength: 5` |
+| `base.config` | `system` | missing; never updated | `purgeAllowed: false` (`true` only when `testreset` has just purged a purgeable database), `maxChildren: { dad: 8, mum: 500 }`, `passwordMinLength: 5` |
 | `base.devicetype` | `WEB` | missing | Web client (browser on desktop, tablet or handheld), no `maxWeightKg` |
 | `base.devicetype` | `FORKLIFT` "Forklift" | missing | Counterbalance forklift; lifts pallets to rack levels. `maxWeightKg: 2500` |
 | `base.devicetype` | `PALLET_JACK` "Pallet jack" | missing | Manual or electric pallet jack; moves pallets at floor level only. `maxWeightKg: 2000` |
 | `base.devicetype` | `MANUAL` "Manual transport" | missing | By hand or with a trolley or cart, without powered equipment. `maxWeightKg: 25` |
 | `base.role` | `ADMIN` | missing | permissions `["*"]`, allowedDeviceTypes `["WEB"]` |
-| `base.company` | `OWN` "Own Company" | no company has `own: true` | `own: true`, placeholder address |
-| `base.warehouse` | `WH1` "Warehouse 1" | no warehouse exists | placeholder address, no time zone yet |
-| `base.selector` | `PALLETRACK` "Pallet rack" | missing | Store-In, can be used on `mas.hut` |
-| `base.selector` | `PICKSHELF` "Picking shelf" | missing | Store-In, can be used on `mas.hut` |
+| `base.company` | `OWN` "Own Company" | no company has `own: true`; never updated | `own: true`, placeholder address |
+| `base.warehouse` | `WH1` "Warehouse 1" | no warehouse exists; never updated | placeholder address, no time zone yet |
+| `base.selector` | `PALLETRACK` "Pallet rack" | missing | Store-In, can be used on `mas.hut.storeInSelector` |
+| `base.selector` | `PICKSHELF` "Picking shelf" | missing | Store-In, can be used on `mas.hut.storeInSelector` |
+| `base.selector` | `COOLED` "Cooled" | missing | Store-In of goods kept cooled (e.g. 2–8 °C), can be used on `mas.itemtype.storeInSelector` |
+| `base.selector` | `FROZEN` "Frozen" | missing | Store-In of goods kept frozen (e.g. −18 °C or below), can be used on `mas.itemtype.storeInSelector` |
+| `base.selector` | `HIGHVALUE` "High value" | missing | Store-In of goods of high value, kept in a secured area, can be used on `mas.itemtype.storeInSelector` |
 | `mas.hut` | `EUR1` "EUR pallet" | missing | EN 13698-1: on top, outside 1200 × 800 × 144 mm, load space 1200 × 800 × 1800 mm, flexible height, tara 25 kg, max. load 1,500 kg, `maxStack: 1`, reusable, selector `PALLETRACK` |
 | `mas.hut` | `PB6440` "Plastic box" | missing | inside, a quarter of the EUR pallet: outside 600 × 400 × 400 mm, inside 595 × 395 × 395 mm, tara 2.5 kg, max. load 50 kg, `maxStack: 5`, reusable, selector `PICKSHELF` |
 | `mas.hutstack` | `PB6440` on `EUR1` | missing | 4 per layer, 4 layers (1,600 mm within the load height of 1,800 mm) |
-| `base.user` | `admin` | missing | role `ADMIN`, warehouses and companies `["*"]`, password **`wms`** (or `YAWMS_ADMIN_INITIAL_PASSWORD`), `mustChangePassword: true` |
+| `mas.itemtype` | the starting tree (`store/itemtypes.go`) | missing, each by code | 58 types; groups are not assignable, the types without types below them are. Store-In selectors as marked below |
+| `base.user` | `admin` | missing | role `ADMIN`, warehouses and companies `["*"]`, password **`wms`** (or `YAWMS_ADMIN_INITIAL_PASSWORD`), `mustChangePassword: true`; the password and `mustChangePassword` only when created |
 
 The own company and the first warehouse may be renamed and recoded; they are not recreated as long as an own company or any warehouse exists.
 
-**Warnings at every start:**
+The starting tree of the item types; the Store-In selector in brackets:
+
+- `HU_TYPES` HU types: `PALLET`, `LOAD_CARRIER` (boxes, crates)
+- `GOODS` Goods
+  - `FOOD` Food: `BEVERAGES` (`BEV_NONALCOHOLIC`, `BEV_ALCOHOLIC`), `PROCESSED_FOOD`, `FRESH_PRODUCE` [`COOLED`], `DAIRY` [`COOLED`], `MEAT_FISH` [`COOLED`], `BAKERY`, `FROZEN_FOOD` [`FROZEN`], `CONFECTIONERY`
+  - `CLOTHING` Clothing: `CLOTHING_WOMEN`, `CLOTHING_MEN`, `CLOTHING_CHILDREN`, `WORKWEAR`, `FOOTWEAR`, `FASHION_ACCESSORIES`
+  - `ELECTRONICS` Electronics: `CONSUMER_ELECTRONICS` [`HIGHVALUE`], `COMPUTERS` [`HIGHVALUE`], `MOBILE_DEVICES` [`HIGHVALUE`], `LARGE_APPLIANCES`, `SMALL_APPLIANCES`, `BATTERIES`
+  - `HARDGOODS` Hard goods: `SPORTING`, `BOOKS`, `TOYS`, `FURNITURE`, `HOME_GARDEN`, `TOOLS_DIY`, `OFFICE_SUPPLIES`
+  - `GLASSWARE` Glassware and ceramics
+  - `HEALTHCARE` Healthcare: `PHARMA` [`HIGHVALUE`], `MEDICAL_DEVICES`, `PERSONAL_CARE`
+  - `CHEMICALS` Chemicals: `CLEANING_AGENTS`, `PAINTS`, `INDUSTRIAL_CHEMICALS`
+  - `PRODUCTION` Production components: `RAW_MATERIALS`, `SEMI_FINISHED`, `PURCHASED_PARTS`, `SMALL_PARTS`, `SPARE_PARTS`
+  - `AUTOMOTIVE` Automotive parts, `PET_SUPPLIES` Pet supplies
+- `SUPPLIES` Operating supplies: `PACKAGING`, `CONSUMABLES`
+- `UNKNOWN` Unknown: for items whose type is not known yet
+
+**Warnings at every start** (with and without `-init`):
 - While `admin` still has its initial password: a warning, and an **error** in production.
 - While an active company or warehouse still has the placeholder address.
 
 **Purging** (test tooling only): `store.PurgeDatabase` drops a database only if its `base.config` says `purgeAllowed: true`; callers also refuse when `YAWMS_ENV=production`. A database with collections but no readable `base.config` is refused. `cmd/testreset` uses it, then starts Dad (DEV_SETUP.md).
 
-**Deactivate** `admin` instead of deleting it: a deleted `admin` is recreated with the initial password, so the list refuses to delete it. The same goes for the seeded device types, handling unit types and their stacking entry: set `active: false` on one that is not used; a deleted one comes back at the next start.
+**Deactivate** `admin` instead of deleting it: a deleted `admin` is recreated with the initial password by the next `-init`, so the list refuses to delete it. The same goes for the other seeded documents: a deleted one comes back with the next `-init`, so set `active: false` on a device type or handling unit type that is not used. Without `-init`, nothing comes back.
 
 ---
 
@@ -560,11 +615,11 @@ Dad runs these steps in order (`server/internal/dad`):
    1. **Structure**, for every collection (`base.schema` first, then by name): rename it if it still has a former name (§7), create it if missing, or update its validator (`collMod`; history collections: remove any validator); create its indexes.
    2. **Data**, for every collection whose version increased: run its `UpgradeFunc` (§7) and record the new version. History collections go first, so a new history collection gets its baseline entries before an upgrade of the main collection adds `update` entries.
    - A validator that differs at the *same* version (edited by hand, or a file edited without raising its version) is replaced, with a warning.
-5. **Initial data** (§5).
+5. **Initial data** (§5): with `-init`, write it; without, refuse a database that has none (no `base.config`).
 6. **Load the system configuration** and log it, with warnings for `purgeAllowed` in production, the default admin password and placeholder addresses.
 7. **Run:** start Mum, write the heartbeat, and restart Mum whenever it is gone ([PROCESS_MODEL.md §6](PROCESS_MODEL.md#6-mutual-supervision-mum--dad)). Later, jobs are scheduled here too.
 
-`yawms dad -check` runs steps 1–3 and the configuration log, **without changing anything**. It exits with code `1` if the database is newer than the binary.
+`yawms dad -check` runs steps 1–3 and the configuration log, **without changing anything**; it warns if there is no initial data yet. It exits with code `1` if the database is newer than the binary. `-init` and `-check` cannot be combined.
 
 The definitions Dad works with are the **effective** ones: the schema files merged with `base.collection` (`store.EffectiveDefinitions`, §8). The merge never fails: whatever makes no sense in a document of `base.collection` is left out, so YaWMS always starts.
 
@@ -599,7 +654,7 @@ The menu point is a list like the others, with filter, grouping and saved views 
 
 **Individual collections** (`ind.<name>`) always have `code` (unique, set once) and the standard fields, plus their own properties. A new one starts with the property `name` (text, not required), which lists and references show beside the code; it can be changed and removed like the others, but its name and type stay. Collections from before `base.collection` v2 got it as a required property (`upgradeCustom`). Each one is a full list: filter, grouping, saved views, comments, documents, links, scratchpad, command bar. They are **disabled, never deleted**: a disabled one is gone from the menu and its API answers as for an unknown list, but its documents, history, views and rights stay, and enabling it brings everything back.
 
-**Own properties of collections of YaWMS** are possible for the collections with a list: `base.company`, `base.warehouse`, `base.user`, `base.role`, `base.devicetype`, `base.device`, `base.strategy`, `base.selector`, `mas.hut` and `mas.hutstack`. They are stored as `ind_<name>`, so a field that YaWMS adds later cannot collide.
+**Own properties of collections of YaWMS** are possible for the collections with a list: `base.company`, `base.warehouse`, `base.user`, `base.role`, `base.devicetype`, `base.device`, `base.strategy`, `base.selector`, `mas.hut`, `mas.hutstack` and `mas.itemtype`. They are stored as `ind_<name>`, so a field that YaWMS adds later cannot collide.
 
 | Type | Settings | Stored as |
 |------|----------|-----------|
@@ -613,7 +668,7 @@ The menu point is a list like the others, with filter, grouping and saved views 
 | `choice` | values, default | string (key) |
 | `status` | values, start values, transitions (§2.1) | string (key) |
 | `reference` | target list, filter | string (code of the target) |
-| `selector` | – | string[] (codes of selectors that can be used on the collection, `base.selector`) |
+| `selector` | – | string[] (codes of selectors that can be used on the property, `base.selector usableOn`) |
 | `link` | max. length | string (http and https only) |
 
 - **Name and type never change** after the first save; neither do a reference's target and the key of a value.

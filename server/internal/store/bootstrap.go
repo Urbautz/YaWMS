@@ -1,8 +1,11 @@
 package store
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
@@ -29,12 +32,26 @@ const (
 	// pallet rack, PB6440 to the picking shelf.
 	PalletRackSelector = "PALLETRACK"
 	PickShelfSelector  = "PICKSHELF"
+	// The Store-In selectors of the item types (seedItemTypeTree): goods
+	// that are kept cooled, frozen, or secured for their value.
+	CooledSelector    = "COOLED"
+	FrozenSelector    = "FROZEN"
+	HighValueSelector = "HIGHVALUE"
 )
 
-// seedSelectors are the selectors created at the first start.
-var seedSelectors = []struct{ code, name, description string }{
-	{PalletRackSelector, "Pallet rack", "Store-In of handling unit types that go to the pallet rack (created by YaWMS at first start)"},
-	{PickShelfSelector, "Picking shelf", "Store-In of handling unit types that go to the picking shelf (created by YaWMS at first start)"},
+// seedSelectors are the selectors of the initial data, all Store-In, and the
+// selector field each can be used on.
+var seedSelectors = []struct{ code, name, description, usableOn string }{
+	{PalletRackSelector, "Pallet rack", "Store-In of handling unit types that go to the pallet rack (created by YaWMS at first start)",
+		SelectorUse(CollHUType, "storeInSelector")},
+	{PickShelfSelector, "Picking shelf", "Store-In of handling unit types that go to the picking shelf (created by YaWMS at first start)",
+		SelectorUse(CollHUType, "storeInSelector")},
+	{CooledSelector, "Cooled", "Store-In of goods kept cooled, e.g. at 2–8 °C (created by YaWMS at first start)",
+		SelectorUse(CollItemType, "storeInSelector")},
+	{FrozenSelector, "Frozen", "Store-In of goods kept frozen, e.g. at −18 °C or below (created by YaWMS at first start)",
+		SelectorUse(CollItemType, "storeInSelector")},
+	{HighValueSelector, "High value", "Store-In of goods of high value, kept in a secured area (created by YaWMS at first start)",
+		SelectorUse(CollItemType, "storeInSelector")},
 }
 
 // seedStoreInSelectors are the Store-In selectors of the handling unit types
@@ -67,15 +84,12 @@ type BootstrapOptions struct {
 	PurgeAllowed bool
 }
 
-// BootstrapResult reports what Bootstrap did.
+// BootstrapResult reports what Bootstrap did, and the state of the initial
+// data afterwards.
 type BootstrapResult struct {
 	Created []string // e.g. "base.role ADMIN"
-	// AdminHasInitialPassword is true while the admin user still has the
-	// initial password, which is publicly known when it is the default.
-	AdminHasInitialPassword bool
-	// PlaceholderAddress lists active companies and warehouses that still
-	// have the placeholder address, e.g. "base.company OWN".
-	PlaceholderAddress []string
+	Updated []string // existing documents that got seeded values back
+	DataStatus
 }
 
 // seedDeviceTypes are the basic device types every installation starts with,
@@ -137,15 +151,22 @@ func plasticBox() bson.D {
 	}
 }
 
-// Bootstrap creates the documents every installation needs, if they are
-// missing: the system configuration, the device types WEB, FORKLIFT,
-// PALLET_JACK and MANUAL, the ADMIN role, the
-// own company, a first warehouse, the Store-In selectors PALLETRACK and
-// PICKSHELF, the handling unit types EUR1 and PB6440 with them and with the
-// stacking of PB6440 on EUR1, and the admin user. Existing documents are
-// never changed, so an administrator's edits (a new password, extra roles …)
-// are kept. All inserts are versioned, so each new document gets a "create"
-// history entry.
+// ErrNotInitialized: the database has no initial data yet (no base.config):
+// Dad must run once with -init (Bootstrap).
+var ErrNotInitialized = errors.New("the database has no initial data: start Dad once with -init (yawms dad -init)")
+
+// Bootstrap writes the initial data, which is what `yawms dad -init` does: the
+// system configuration, the device types WEB, FORKLIFT, PALLET_JACK and
+// MANUAL, the ADMIN role, the own company, a first warehouse, the Store-In
+// selectors PALLETRACK and PICKSHELF, the handling unit types EUR1 and PB6440
+// with them and with the stacking of PB6440 on EUR1, the tree of item types
+// (seedItemTypeTree), and the admin user.
+//
+// Missing documents are created. Existing ones get the seeded values of
+// their seeded fields back; their other fields (own properties …) stay. What
+// the admin enters is never overwritten: the system configuration, the own
+// company and the first warehouse are only created, and the admin user keeps
+// its password. Every write is versioned, so it gets a history entry.
 //
 // The own company is looked up by own: true and the first warehouse by "any
 // warehouse exists", so renaming or recoding them does not bring back the
@@ -154,14 +175,8 @@ func Bootstrap(ctx context.Context, s *Store, opts BootstrapOptions) (BootstrapR
 	var res BootstrapResult
 	adminPassword := opts.AdminPassword
 
-	type step struct {
-		coll   string
-		filter bson.D
-		label  string
-		doc    func() (bson.D, error)
-	}
-	steps := []step{
-		{CollConfig, bson.D{e("_id", SystemConfigID)}, "base.config " + SystemConfigID, func() (bson.D, error) {
+	steps := []seedStep{
+		{coll: CollConfig, filter: bson.D{e("_id", SystemConfigID)}, label: "base.config " + SystemConfigID, createOnly: true, doc: func() (bson.D, error) {
 			return bson.D{
 				e("_id", SystemConfigID),
 				// false unless test tooling has just purged this database
@@ -175,7 +190,7 @@ func Bootstrap(ctx context.Context, s *Store, opts BootstrapOptions) (BootstrapR
 				e("passwordMinLength", DefaultPasswordMinLength),
 			}, nil
 		}},
-		{CollDeviceType, bson.D{e("code", WebDeviceType)}, "base.devicetype " + WebDeviceType, func() (bson.D, error) {
+		{coll: CollDeviceType, filter: bson.D{e("code", WebDeviceType)}, label: "base.devicetype " + WebDeviceType, doc: func() (bson.D, error) {
 			return bson.D{
 				e("code", WebDeviceType),
 				e("name", "Web"),
@@ -185,7 +200,7 @@ func Bootstrap(ctx context.Context, s *Store, opts BootstrapOptions) (BootstrapR
 		}},
 	}
 	for _, dt := range seedDeviceTypes {
-		steps = append(steps, step{CollDeviceType, bson.D{e("code", dt.code)}, "base.devicetype " + dt.code, func() (bson.D, error) {
+		steps = append(steps, seedStep{coll: CollDeviceType, filter: bson.D{e("code", dt.code)}, label: "base.devicetype " + dt.code, doc: func() (bson.D, error) {
 			return bson.D{
 				e("code", dt.code),
 				e("name", dt.name),
@@ -195,20 +210,20 @@ func Bootstrap(ctx context.Context, s *Store, opts BootstrapOptions) (BootstrapR
 			}, nil
 		}})
 	}
-	// Before the handling unit types, which name them.
+	// Before the handling unit types and item types, which name them.
 	for _, sel := range seedSelectors {
-		steps = append(steps, step{CollSelector, bson.D{e("code", sel.code)}, "base.selector " + sel.code, func() (bson.D, error) {
+		steps = append(steps, seedStep{coll: CollSelector, filter: bson.D{e("code", sel.code)}, label: "base.selector " + sel.code, doc: func() (bson.D, error) {
 			return bson.D{
 				e("code", sel.code),
 				e("name", sel.name),
 				e("description", sel.description),
 				e("type", "storeIn"),
-				e("collections", bson.A{CollHUType}),
+				e("usableOn", bson.A{sel.usableOn}),
 			}, nil
 		}})
 	}
-	steps = append(steps, []step{
-		{CollRole, bson.D{e("code", AdminRole)}, "base.role " + AdminRole, func() (bson.D, error) {
+	steps = append(steps, []seedStep{
+		{coll: CollRole, filter: bson.D{e("code", AdminRole)}, label: "base.role " + AdminRole, doc: func() (bson.D, error) {
 			return bson.D{
 				e("code", AdminRole),
 				e("name", "Administrator"),
@@ -217,7 +232,7 @@ func Bootstrap(ctx context.Context, s *Store, opts BootstrapOptions) (BootstrapR
 				e("allowedDeviceTypes", bson.A{WebDeviceType}),
 			}, nil
 		}},
-		{CollCompany, bson.D{e("own", true)}, "base.company " + OwnCompanyCode, func() (bson.D, error) {
+		{coll: CollCompany, filter: bson.D{e("own", true)}, label: "base.company " + OwnCompanyCode, createOnly: true, doc: func() (bson.D, error) {
 			return bson.D{
 				e("code", OwnCompanyCode),
 				e("name", "Own Company"),
@@ -227,7 +242,7 @@ func Bootstrap(ctx context.Context, s *Store, opts BootstrapOptions) (BootstrapR
 				e("active", true),
 			}, nil
 		}},
-		{CollWarehouse, bson.D{}, "base.warehouse " + FirstWarehouseCode, func() (bson.D, error) {
+		{coll: CollWarehouse, filter: bson.D{}, label: "base.warehouse " + FirstWarehouseCode, createOnly: true, doc: func() (bson.D, error) {
 			return bson.D{
 				e("code", FirstWarehouseCode),
 				e("name", "Warehouse 1"),
@@ -236,15 +251,14 @@ func Bootstrap(ctx context.Context, s *Store, opts BootstrapOptions) (BootstrapR
 				e("active", true),
 			}, nil
 		}},
-		{CollHUType, bson.D{e("code", EURPalletCode)}, "mas.hut " + EURPalletCode, func() (bson.D, error) {
+		{coll: CollHUType, filter: bson.D{e("code", EURPalletCode)}, label: "mas.hut " + EURPalletCode, doc: func() (bson.D, error) {
 			return eurPallet(), nil
 		}},
-		{CollHUType, bson.D{e("code", PlasticBoxCode)}, "mas.hut " + PlasticBoxCode, func() (bson.D, error) {
+		{coll: CollHUType, filter: bson.D{e("code", PlasticBoxCode)}, label: "mas.hut " + PlasticBoxCode, doc: func() (bson.D, error) {
 			return plasticBox(), nil
 		}},
-		// After both types, which it names. Like them it comes back when
-		// deleted: deactivate it instead.
-		{CollHUStack, bson.D{e("upper", PlasticBoxCode), e("lower", EURPalletCode)}, "mas.hutstack " + PlasticBoxCode + " on " + EURPalletCode, func() (bson.D, error) {
+		// After both types, which it names.
+		{coll: CollHUStack, filter: bson.D{e("upper", PlasticBoxCode), e("lower", EURPalletCode)}, label: "mas.hutstack " + PlasticBoxCode + " on " + EURPalletCode, doc: func() (bson.D, error) {
 			return bson.D{
 				e("upper", PlasticBoxCode),
 				e("lower", EURPalletCode),
@@ -254,7 +268,28 @@ func Bootstrap(ctx context.Context, s *Store, opts BootstrapOptions) (BootstrapR
 				e("active", true),
 			}, nil
 		}},
-		{CollUser, bson.D{e("username", AdminUsername)}, "base.user " + AdminUsername, func() (bson.D, error) {
+	}...)
+	// Each item type after its parent; a type at the top loses a parent an
+	// admin gave it.
+	for _, it := range seedItemTypes() {
+		st := seedStep{coll: CollItemType, filter: bson.D{e("code", it.code)}, label: "mas.itemtype " + it.code, doc: func() (bson.D, error) {
+			d := bson.D{e("code", it.code), e("description", it.description)}
+			if it.parent != "" {
+				d = append(d, e("parent", it.parent))
+			}
+			d = append(d, e("assignable", it.assignable))
+			if len(it.storeIn) > 0 {
+				d = append(d, e("storeInSelector", it.storeIn))
+			}
+			return d, nil
+		}}
+		if it.parent == "" {
+			st.unset = []string{"parent"}
+		}
+		steps = append(steps, st)
+	}
+	steps = append(steps, seedStep{coll: CollUser, filter: bson.D{e("username", AdminUsername)}, label: "base.user " + AdminUsername,
+		keep: []string{"passwordHash", "mustChangePassword"}, doc: func() (bson.D, error) {
 			hash, err := password.Hash(adminPassword)
 			if err != nil {
 				return nil, fmt.Errorf("hash admin password: %w", err)
@@ -269,41 +304,76 @@ func Bootstrap(ctx context.Context, s *Store, opts BootstrapOptions) (BootstrapR
 				e("companies", bson.A{AccessAll}),
 				e("active", true),
 			}, nil
-		}},
-	}...)
+		}})
 
 	for _, st := range steps {
-		created, err := s.insertIfMissing(ctx, st.coll, st.filter, st.doc)
+		created, updated, err := s.seed(ctx, st)
 		if err != nil {
 			return res, fmt.Errorf("bootstrap %s: %w", st.label, err)
 		}
 		if created {
 			res.Created = append(res.Created, st.label)
 		}
+		if updated {
+			res.Updated = append(res.Updated, st.label)
+		}
+	}
+
+	var err error
+	res.DataStatus, err = CheckInitialData(ctx, s, adminPassword)
+	return res, err
+}
+
+// DataStatus is the state of the initial data, which Dad reports at every
+// start.
+type DataStatus struct {
+	// Initialized: Bootstrap has run (base.config exists).
+	Initialized bool
+	// AdminHasInitialPassword is true while the admin user still has the
+	// initial password, which is publicly known when it is the default.
+	AdminHasInitialPassword bool
+	// PlaceholderAddress lists active companies and warehouses that still
+	// have the placeholder address, e.g. "base.company OWN".
+	PlaceholderAddress []string
+}
+
+// CheckInitialData reports the state of the initial data, changing nothing.
+// adminPassword is the admin user's initial password.
+func CheckInitialData(ctx context.Context, s *Store, adminPassword string) (DataStatus, error) {
+	var st DataStatus
+	n, err := s.db.Collection(CollConfig).CountDocuments(ctx, bson.D{e("_id", SystemConfigID)}, options.Count().SetLimit(1))
+	if err != nil {
+		return st, fmt.Errorf("read %s: %w", CollConfig, err)
+	}
+	if st.Initialized = n > 0; !st.Initialized {
+		return st, nil
 	}
 
 	var admin struct {
 		PasswordHash string `bson:"passwordHash"`
 	}
-	err := s.db.Collection(CollUser).FindOne(ctx, bson.D{e("username", AdminUsername)},
+	err = s.db.Collection(CollUser).FindOne(ctx, bson.D{e("username", AdminUsername)},
 		options.FindOne().SetProjection(bson.D{e("passwordHash", 1)})).Decode(&admin)
-	if err != nil {
-		return res, fmt.Errorf("read admin user: %w", err)
-	}
-	if res.AdminHasInitialPassword, err = password.Verify(adminPassword, admin.PasswordHash); err != nil {
-		return res, fmt.Errorf("check admin password: %w", err)
+	switch {
+	case errors.Is(err, mongo.ErrNoDocuments): // deleted: no initial password to warn about
+	case err != nil:
+		return st, fmt.Errorf("read admin user: %w", err)
+	default:
+		if st.AdminHasInitialPassword, err = password.Verify(adminPassword, admin.PasswordHash); err != nil {
+			return st, fmt.Errorf("check admin password: %w", err)
+		}
 	}
 
 	for _, coll := range []string{CollCompany, CollWarehouse} {
 		codes, err := s.withPlaceholderAddress(ctx, coll)
 		if err != nil {
-			return res, err
+			return st, err
 		}
 		for _, c := range codes {
-			res.PlaceholderAddress = append(res.PlaceholderAddress, coll+" "+c)
+			st.PlaceholderAddress = append(st.PlaceholderAddress, coll+" "+c)
 		}
 	}
-	return res, nil
+	return st, nil
 }
 
 // withPlaceholderAddress returns the codes of active documents in coll whose
@@ -328,27 +398,86 @@ func (s *Store) withPlaceholderAddress(ctx context.Context, coll string) ([]stri
 	return codes, nil
 }
 
-// insertIfMissing inserts (versioned) the document from doc unless one
-// matching filter exists. doc is called only when needed, so the costly
-// password hash is not computed on every start. A concurrent insert of the
-// same document is not an error: the unique index decides the winner.
-func (s *Store) insertIfMissing(ctx context.Context, coll string, filter bson.D, doc func() (bson.D, error)) (bool, error) {
-	n, err := s.db.Collection(coll).CountDocuments(ctx, filter, options.Count().SetLimit(1))
-	if err != nil {
-		return false, err
-	}
-	if n > 0 {
-		return false, nil
-	}
-	d, err := doc()
-	if err != nil {
-		return false, err
-	}
-	if _, err := s.InsertVersioned(ctx, coll, d, ActorDad); err != nil {
-		if mongo.IsDuplicateKeyError(err) {
-			return false, nil
+// seedStep is one document of the initial data.
+type seedStep struct {
+	coll   string
+	filter bson.D // finds the document
+	label  string
+	// doc returns the seeded document. It is called only when needed, so
+	// nothing costly (the password hash) is computed without need.
+	doc func() (bson.D, error)
+	// createOnly: an existing document is never changed, it holds what the
+	// admin entered.
+	createOnly bool
+	// keep are seeded fields that only a new document gets (a password).
+	keep []string
+	// unset are fields that an existing document loses.
+	unset []string
+}
+
+// seed creates the document of st if none matches its filter, and else
+// (unless createOnly) sets its seeded fields that differ from the seed and
+// removes its unset ones; both versioned. A concurrent insert of the same
+// document is not an error: the unique index decides the winner.
+func (s *Store) seed(ctx context.Context, st seedStep) (created, updated bool, err error) {
+	var cur bson.D
+	err = s.db.Collection(st.coll).FindOne(ctx, st.filter).Decode(&cur)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		d, err := st.doc()
+		if err != nil {
+			return false, false, err
 		}
+		if _, err := s.InsertVersioned(ctx, st.coll, d, ActorDad); err != nil {
+			if mongo.IsDuplicateKeyError(err) {
+				return false, false, nil
+			}
+			return false, false, err
+		}
+		return true, false, nil
+	}
+	if err != nil || st.createOnly {
+		return false, false, err
+	}
+	d, err := st.doc()
+	if err != nil {
+		return false, false, err
+	}
+	var set bson.D
+	for _, f := range d {
+		if f.Key == "_id" || slices.Contains(st.keep, f.Key) {
+			continue
+		}
+		if same, err := sameValue(lookup(cur, f.Key), f.Value); err != nil {
+			return false, false, fmt.Errorf("compare %s: %w", f.Key, err)
+		} else if !same {
+			set = append(set, f)
+		}
+	}
+	var unset []string
+	for _, k := range st.unset {
+		if lookup(cur, k) != nil {
+			unset = append(unset, k)
+		}
+	}
+	if len(set) == 0 && len(unset) == 0 {
+		return false, false, nil
+	}
+	if _, err := s.UpdateVersionedUnset(ctx, st.coll, lookup(cur, "_id"), versionOf(cur), set, unset, ActorDad); err != nil {
+		return false, false, err
+	}
+	return false, true, nil
+}
+
+// sameValue reports whether a and b are stored the same: the same BSON,
+// types included.
+func sameValue(a, b any) (bool, error) {
+	ba, err := bson.Marshal(bson.D{e("v", a)})
+	if err != nil {
 		return false, err
 	}
-	return true, nil
+	bb, err := bson.Marshal(bson.D{e("v", b)})
+	if err != nil {
+		return false, err
+	}
+	return bytes.Equal(ba, bb), nil
 }

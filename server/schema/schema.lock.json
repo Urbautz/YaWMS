@@ -28,8 +28,8 @@
     "validatorSha256": "0293fa6315faf257ca399de0d3351bbef3245f2f418b603f3bff96bd42ef75d8"
   },
   "base.selector": {
-    "version": 2,
-    "validatorSha256": "74c366055fc60f3edb43c829295616ab26402f0a21b7cff68ebdedce80f0aa0c"
+    "version": 3,
+    "validatorSha256": "f8adc0a8a0e5eae3bc9b5e51a557265a9b9ed26cf7d393296b533fb72d4132f4"
   },
   "base.strategy": {
     "version": 2,
@@ -50,6 +50,10 @@
   "mas.hutstack": {
     "version": 1,
     "validatorSha256": "2ea522a2a92cbe83bf3daa80e24688fed44d2703abc33b83b39d6e56aa1b55d8"
+  },
+  "mas.itemtype": {
+    "version": 1,
+    "validatorSha256": "a20f930ea8386835ebd0bdbde6bd3ad531ff52c727059f9a16607f3b085fc84c"
   },
   "sys.commandhistory": {
     "version": 4,

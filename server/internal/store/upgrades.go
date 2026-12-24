@@ -54,34 +54,66 @@ var formerNames = map[string]string{
 	fileBucket + ".chunks": "base.file.chunks",
 }
 
-// upgradeSelector v2: collections (none yet) replaces sorting and strategy.
+// upgradeSelector
+//
+//	v2: sorting and strategy go.
+//	v3: usableOn, the selector fields the selector can be used on, replaces
+//	    collections: a collection becomes all its selector fields
+//	    (SelectorFields and the own properties of the type selector), one
+//	    without any is left out. The index of collections goes.
+//
+// From v1 both at once: the v3 validator is in place, it refuses collections.
 func upgradeSelector(ctx context.Context, s *Store, from int) error {
-	if from == 0 || from >= 2 {
+	if from == 0 || from >= 3 {
 		return nil
 	}
-	cur, err := s.db.Collection(CollSelector).Find(ctx, bson.D{e("$or", bson.A{
-		bson.D{e("collections", bson.D{e("$exists", false)})},
-		bson.D{e("sorting", bson.D{e("$exists", true)})},
-		bson.D{e("strategy", bson.D{e("$exists", true)})},
-	})}, options.Find().SetProjection(bson.D{e("version", 1), e("collections", 1)}))
+	custom, err := LoadCustom(ctx, s.db)
 	if err != nil {
 		return err
 	}
+	fieldsOf := func(coll string) []string {
+		out := slices.Clone(SelectorFields[coll])
+		for _, c := range custom {
+			if c.Collection != coll {
+				continue
+			}
+			for _, p := range c.Properties {
+				if p.Type == PropSelector {
+					out = append(out, FieldName(coll, p.Name))
+				}
+			}
+		}
+		return out
+	}
 	var docs []bson.D
-	if err := cur.All(ctx, &docs); err != nil {
+	if err := findAll(ctx, s.db, CollSelector, bson.D{e("$or", bson.A{
+		bson.D{e("usableOn", bson.D{e("$exists", false)})},
+		bson.D{e("collections", bson.D{e("$exists", true)})},
+		bson.D{e("sorting", bson.D{e("$exists", true)})},
+		bson.D{e("strategy", bson.D{e("$exists", true)})},
+	})}, options.Find().SetProjection(bson.D{e("version", 1), e("collections", 1), e("usableOn", 1)}), &docs); err != nil {
 		return err
 	}
 	for _, d := range docs {
-		var set bson.D
-		if lookup(d, "collections") == nil {
-			set = bson.D{e("collections", bson.A{})}
+		usable := bson.A{}
+		if u, ok := lookup(d, "usableOn").(bson.A); ok {
+			usable = u
 		}
-		if _, err := s.UpdateVersionedUnset(ctx, CollSelector, lookup(d, "_id"), versionOf(d), set,
-			[]string{"sorting", "strategy"}, ActorDad); err != nil {
-			return err
+		colls, _ := lookup(d, "collections").(bson.A)
+		for _, c := range colls {
+			coll, _ := c.(string)
+			for _, f := range fieldsOf(coll) {
+				if use := SelectorUse(coll, f); !slices.Contains(usable, any(use)) {
+					usable = append(usable, use)
+				}
+			}
+		}
+		if _, err := s.UpdateVersionedUnset(ctx, CollSelector, lookup(d, "_id"), versionOf(d), bson.D{e("usableOn", usable)},
+			[]string{"collections", "sorting", "strategy"}, ActorDad); err != nil {
+			return fmt.Errorf("selector %v: %w", lookup(d, "_id"), err)
 		}
 	}
-	return nil
+	return dropIndexIfExists(ctx, s.db, CollSelector, "collections")
 }
 
 // upgradeHUType

@@ -11,40 +11,66 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
-// TestUpgradeSelector: a selector as v1 wrote it gets collections and loses
-// sorting and strategy, with a history entry; running it again changes
-// nothing.
+// TestUpgradeSelector: a selector as v1 wrote it gets usableOn and loses
+// sorting and strategy; one of v2 gets the selector fields of its
+// collections instead of them: those of YaWMS and the own ones, none of a
+// collection without any. Both with a history entry; running it again
+// changes nothing.
 func TestUpgradeSelector(t *testing.T) {
 	ctx, db := testDB(t)
 	defs := loadDefs(t)
 	ensure(t, ctx, db, defs)
 	s := New(db, defs)
 	at := time.Date(2026, 12, 24, 8, 0, 0, 0, time.UTC)
-	// As v1 wrote it; bypassing the v2 validator, which refuses it.
-	if err := db.RunCommand(ctx, bson.D{e("collMod", CollSelector), e("validationLevel", "off")}).Err(); err != nil {
+	// As v1 and v2 wrote them, and a device with an own selector property;
+	// bypassing the validators, which refuse them.
+	for _, coll := range []string{CollSelector, CollCustom} {
+		if err := db.RunCommand(ctx, bson.D{e("collMod", coll), e("validationLevel", "off")}).Err(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.Collection(CollCustom).InsertOne(ctx, bson.D{e("collection", CollDevice), e("active", true), e("history", true),
+		e("properties", bson.A{bson.D{e("name", "chargeSelector"), e("title", "Charge selector"), e("type", "selector"), e("active", true)}})}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Collection(CollSelector).InsertOne(ctx, bson.D{e("code", "DEFAULT"), e("name", "Default"), e("type", "storeIn"),
-		e("sorting", int64(0)), e("strategy", "FIFO"), e("createdAt", at), e("updatedAt", at), e("version", int64(1))}); err != nil {
+	if _, err := db.Collection(CollSelector).InsertMany(ctx, []any{
+		bson.D{e("code", "DEFAULT"), e("name", "Default"), e("type", "storeIn"),
+			e("sorting", int64(0)), e("strategy", "FIFO"), e("createdAt", at), e("updatedAt", at), e("version", int64(1))},
+		bson.D{e("code", "MANY"), e("name", "Many"), e("type", "storeIn"),
+			e("collections", bson.A{CollItemType, CollWarehouse, CollDevice}), e("createdAt", at), e("updatedAt", at), e("version", int64(1))},
+	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.RunCommand(ctx, bson.D{e("collMod", CollSelector), e("validationLevel", "strict")}).Err(); err != nil {
-		t.Fatal(err)
+	for _, coll := range []string{CollSelector, CollCustom} {
+		if err := db.RunCommand(ctx, bson.D{e("collMod", coll), e("validationLevel", "strict")}).Err(); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for range 2 {
 		if err := upgradeSelector(ctx, s, 1); err != nil {
 			t.Fatal(err)
 		}
 	}
-	var got bson.D
-	if err := db.Collection(CollSelector).FindOne(ctx, bson.D{e("code", "DEFAULT")}).Decode(&got); err != nil {
-		t.Fatal(err)
+	get := func(code string) bson.D {
+		t.Helper()
+		var d bson.D
+		if err := db.Collection(CollSelector).FindOne(ctx, bson.D{e("code", code)}).Decode(&d); err != nil {
+			t.Fatal(err)
+		}
+		if lookup(d, "collections") != nil || lookup(d, "sorting") != nil || lookup(d, "strategy") != nil || versionOf(d) != 2 {
+			t.Errorf("%s upgraded: %v", code, d)
+		}
+		return d
 	}
-	if c, ok := lookup(got, "collections").(bson.A); !ok || len(c) != 0 || lookup(got, "sorting") != nil || lookup(got, "strategy") != nil || versionOf(got) != 2 {
-		t.Errorf("upgraded: %v", got)
+	if u, ok := lookup(get("DEFAULT"), "usableOn").(bson.A); !ok || len(u) != 0 {
+		t.Errorf("DEFAULT usableOn = %v", u)
+	}
+	many := get("MANY")
+	if got := fmt.Sprint(lookup(many, "usableOn")); got != "[mas.itemtype.storeInSelector mas.itemtype.replenishmentSelector mas.itemtype.outboundSelector base.device.ind_chargeSelector]" {
+		t.Errorf("MANY usableOn = %s", got)
 	}
 	// Valid now: a change is accepted.
-	if _, err := s.UpdateVersioned(ctx, CollSelector, lookup(got, "_id"), 2, bson.D{e("collections", bson.A{CollHUType})}, ActorDad); err != nil {
+	if _, err := s.UpdateVersioned(ctx, CollSelector, lookup(many, "_id"), 2, bson.D{e("usableOn", bson.A{"mas.hut.storeInSelector"})}, ActorDad); err != nil {
 		t.Fatal(err)
 	}
 }

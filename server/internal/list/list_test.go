@@ -560,3 +560,19 @@ func TestReferences(t *testing.T) {
 		t.Errorf("related = %+v, want %+v", m.Related, want)
 	}
 }
+
+// TestSelectorFields: the selector fields of the lists of YaWMS are those
+// that store.SelectorFields names (the upgrade of base.selector uses them).
+func TestSelectorFields(t *testing.T) {
+	got := map[string][]string{}
+	for id, l := range systemLists {
+		for _, f := range l.Fields {
+			if f.RefersTo == store.CollSelector {
+				got[id] = append(got[id], f.Name)
+			}
+		}
+	}
+	if fmt.Sprint(got) != fmt.Sprint(store.SelectorFields) {
+		t.Errorf("selector fields = %v, store.SelectorFields = %v", got, store.SelectorFields)
+	}
+}

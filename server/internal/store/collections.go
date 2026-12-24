@@ -18,16 +18,30 @@ const (
 	CollWarehouse  = "base.warehouse"
 	CollStrategy   = "base.strategy" // strategies: where to store stock, how to pick … (logic comes later)
 	CollSelector   = "base.selector" // which strategy a process uses
-	CollHUType     = "mas.hut"      // handling unit types (pallets, boxes …)
-	CollHUStack    = "mas.hutstack" // which handling unit types go on or into which
-	CollView       = "sys.view"     // saved views and filters of the lists (views.go)
-	CollComment    = "sys.comment"  // comments on records (notes.go)
-	CollDocument   = "sys.document" // files attached to records (notes.go)
-	CollProcess    = "sys.process"  // runtime state of Dad and Mum (internal/proc)
-	CollSession    = "sys.session"  // logged-in browser sessions (sessions.go)
+	CollHUType     = "mas.hut"       // handling unit types (pallets, boxes …)
+	CollHUStack    = "mas.hutstack"  // which handling unit types go on or into which
+	CollItemType   = "mas.itemtype"  // the tree of item types (goods, handling unit types …)
+	CollView       = "sys.view"      // saved views and filters of the lists (views.go)
+	CollComment    = "sys.comment"   // comments on records (notes.go)
+	CollDocument   = "sys.document"  // files attached to records (notes.go)
+	CollProcess    = "sys.process"   // runtime state of Dad and Mum (internal/proc)
+	CollSession    = "sys.session"   // logged-in browser sessions (sessions.go)
 	// CollCommandHistory is the command bar history of each user (commandhistory.go).
 	CollCommandHistory = "sys.commandhistory"
 )
+
+// SelectorFields are the selector fields (they name codes of base.selector)
+// of the collections of YaWMS, by collection; own properties of the type
+// selector come on top. The lists define them (list.selectorField), a test
+// keeps both in step.
+var SelectorFields = map[string][]string{
+	CollHUType:   {"storeInSelector"},
+	CollItemType: {"storeInSelector", "replenishmentSelector", "outboundSelector"},
+}
+
+// SelectorUse is how base.selector usableOn names the selector field of a
+// collection: "<collection>.<field>", e.g. mas.itemtype.storeInSelector.
+func SelectorUse(coll, field string) string { return coll + "." + field }
 
 // AccessAll in a user's warehouses or companies list grants access to all of
 // them, including ones created later. It must be the only entry of the list.

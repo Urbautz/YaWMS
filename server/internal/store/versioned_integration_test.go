@@ -77,7 +77,7 @@ func TestVersionedLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res.Created) != 14 || !res.AdminHasInitialPassword {
+	if len(res.Created) != 17+len(seedItemTypes()) || !res.AdminHasInitialPassword {
 		t.Fatalf("first bootstrap: %+v", res)
 	}
 	if res, err = Bootstrap(ctx, s, BootstrapOptions{AdminPassword: "wms"}); err != nil || len(res.Created) != 0 {
@@ -574,5 +574,99 @@ func TestRenamedCollections(t *testing.T) {
 		if versions[former] != 0 || versions[name] == 0 || slices.Contains(names, former) || !slices.Contains(names, name) {
 			t.Errorf("%s → %s: records %d → %d, collections %v", former, name, versions[former], versions[name], names)
 		}
+	}
+}
+
+// TestBootstrapUpdates: an empty database has no initial data; Bootstrap
+// (yawms dad -init) creates it, and on a second run gives changed seeded
+// documents their seeded values back and recreates deleted ones, but keeps
+// what the admin entered: the system configuration, the own company, the
+// first warehouse and the admin's password.
+func TestBootstrapUpdates(t *testing.T) {
+	ctx, db := testDB(t)
+	defs := loadDefs(t)
+	ensure(t, ctx, db, defs)
+	s := New(db, defs)
+
+	if st, err := CheckInitialData(ctx, s, "wms"); err != nil || st.Initialized {
+		t.Fatalf("empty database: %+v, %v", st, err)
+	}
+	if _, err := Bootstrap(ctx, s, BootstrapOptions{AdminPassword: "wms"}); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := CheckInitialData(ctx, s, "wms"); err != nil || !st.Initialized || !st.AdminHasInitialPassword {
+		t.Fatalf("after bootstrap: %+v, %v", st, err)
+	}
+
+	change := func(coll string, filter, set bson.D, unset ...string) {
+		t.Helper()
+		var d bson.D
+		if err := db.Collection(coll).FindOne(ctx, filter).Decode(&d); err != nil {
+			t.Fatalf("%s %v: %v", coll, filter, err)
+		}
+		if _, err := s.UpdateVersionedUnset(ctx, coll, lookup(d, "_id"), versionOf(d), set, unset, "user:admin"); err != nil {
+			t.Fatalf("change %s %v: %v", coll, filter, err)
+		}
+	}
+	change(CollHUType, bson.D{e("code", EURPalletCode)}, bson.D{e("name", "Pallet"), e("outside.heightMm", int64(150)), e("owner", "Pool A")})
+	change(CollRole, bson.D{e("code", AdminRole)}, bson.D{e("allowedDeviceTypes", bson.A{WebDeviceType, ForkliftDeviceType})})
+	change(CollItemType, bson.D{e("code", "GOODS")}, bson.D{e("parent", "SUPPLIES")})
+	change(CollItemType, bson.D{e("code", "DAIRY")}, bson.D{e("description", "Milk")}, "parent")
+	change(CollUser, bson.D{e("username", AdminUsername)}, bson.D{e("passwordHash", fakeHash), e("mustChangePassword", false)})
+	change(CollCompany, bson.D{e("own", true)}, bson.D{e("name", "Acme Logistics")})
+	change(CollConfig, bson.D{e("_id", SystemConfigID)}, bson.D{e("passwordMinLength", int64(12))})
+	if _, err := db.Collection(CollItemType).DeleteOne(ctx, bson.D{e("code", "GLASSWARE")}); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := Bootstrap(ctx, s, BootstrapOptions{AdminPassword: "wms"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(res.Updated)
+	if got := strings.Join(res.Updated, ","); got != "base.role ADMIN,mas.hut EUR1,mas.itemtype DAIRY,mas.itemtype GOODS" {
+		t.Errorf("Updated = %s", got)
+	}
+	if got := strings.Join(res.Created, ","); got != "mas.itemtype GLASSWARE" {
+		t.Errorf("Created = %s", got)
+	}
+	if res.AdminHasInitialPassword {
+		t.Error("the admin's own password must stay")
+	}
+
+	get := func(coll string, filter bson.D) bson.M {
+		t.Helper()
+		var m bson.M
+		if err := db.Collection(coll).FindOne(ctx, filter).Decode(&m); err != nil {
+			t.Fatalf("%s %v: %v", coll, filter, err)
+		}
+		return m
+	}
+	eur := get(CollHUType, bson.D{e("code", EURPalletCode)})
+	if eur["name"] != "EUR pallet" || lookup(eur["outside"].(bson.D), "heightMm") != int64(144) || eur["owner"] != "Pool A" {
+		t.Errorf("EUR1 = %v", eur)
+	}
+	if r := get(CollRole, bson.D{e("code", AdminRole)}); fmt.Sprint(r["allowedDeviceTypes"]) != "[WEB]" {
+		t.Errorf("ADMIN = %v", r)
+	}
+	if it := get(CollItemType, bson.D{e("code", "GOODS")}); it["parent"] != nil {
+		t.Errorf("GOODS = %v", it)
+	}
+	if it := get(CollItemType, bson.D{e("code", "DAIRY")}); it["parent"] != "FOOD" || it["description"] != "Dairy and eggs" {
+		t.Errorf("DAIRY = %v", it)
+	}
+	if u := get(CollUser, bson.D{e("username", AdminUsername)}); u["passwordHash"] != fakeHash || u["mustChangePassword"] != false {
+		t.Errorf("admin = %v", u)
+	}
+	if c := get(CollCompany, bson.D{e("own", true)}); c["name"] != "Acme Logistics" {
+		t.Errorf("own company = %v", c)
+	}
+	if c := get(CollConfig, bson.D{e("_id", SystemConfigID)}); c["passwordMinLength"] != int64(12) {
+		t.Errorf("system configuration = %v", c)
+	}
+
+	// Nothing left to do.
+	if res, err := Bootstrap(ctx, s, BootstrapOptions{AdminPassword: "wms"}); err != nil || len(res.Created)+len(res.Updated) != 0 {
+		t.Errorf("third bootstrap: %+v, %v", res, err)
 	}
 }

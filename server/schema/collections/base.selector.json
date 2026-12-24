@@ -1,15 +1,16 @@
 {
   "name": "base.selector",
-  "version": 2,
+  "version": 3,
   "changelog": [
     "v1: initial",
-    "v2: collections (where the selector can be used) replaces sorting and strategy"
+    "v2: collections (where the selector can be used) replaces sorting and strategy",
+    "v3: usableOn (the selector fields the selector can be used on) replaces collections"
   ],
   "history": true,
   "jsonSchema": {
     "bsonType": "object",
-    "description": "Selector: decides for a process, e.g. where to store stock or how picking works; records of the collections it can be used on name it in their selector fields. Its logic comes later",
-    "required": ["_id", "code", "name", "type", "collections", "createdAt", "updatedAt", "version"],
+    "description": "Selector: decides for a process, e.g. where to store stock or how picking works; the selector fields it can be used on name it. Its logic comes later",
+    "required": ["_id", "code", "name", "type", "usableOn", "createdAt", "updatedAt", "version"],
     "additionalProperties": false,
     "properties": {
       "_id": { "bsonType": "objectId", "description": "Primary key" },
@@ -17,11 +18,11 @@
       "name": { "bsonType": "string", "description": "Display name", "minLength": 1, "maxLength": 100 },
       "description": { "bsonType": "string", "description": "Optional description", "minLength": 0, "maxLength": 1000 },
       "type": { "bsonType": "string", "description": "The process the selector is for", "enum": ["storeIn", "replenishment", "supply", "huType", "report"] },
-      "collections": {
+      "usableOn": {
         "bsonType": "array",
-        "description": "The collections whose selector fields may name the selector, e.g. mas.hut",
+        "description": "The selector fields that may name the selector, as <collection>.<field>, e.g. mas.itemtype.storeInSelector",
         "uniqueItems": true,
-        "items": { "bsonType": "string", "description": "Collection name", "pattern": "^(ind\\.[a-zA-Z][a-zA-Z0-9_-]{0,39}|(base|mas)\\.[a-z][a-z0-9]*)$" }
+        "items": { "bsonType": "string", "description": "Collection and field", "pattern": "^(ind\\.[a-zA-Z][a-zA-Z0-9_-]{0,39}|(base|mas)\\.[a-z][a-z0-9]*)\\.[a-zA-Z][a-zA-Z0-9_]{0,43}$", "maxLength": 100 }
       },
       "createdAt": { "bsonType": "date", "description": "When the document was created" },
       "updatedAt": { "bsonType": "date", "description": "When the document was last changed" },
@@ -30,6 +31,6 @@
   },
   "indexes": [
     { "name": "code_unique", "keys": { "code": 1 }, "unique": true },
-    { "name": "collections", "keys": { "collections": 1 } }
+    { "name": "usableOn", "keys": { "usableOn": 1 } }
   ]
 }

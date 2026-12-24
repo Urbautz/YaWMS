@@ -84,8 +84,8 @@ func NewCatalog(defs []store.Collection, custom []store.CustomCollection) *Catal
 	if f, ok := c.lists[store.CollRole].Field("permissions"); ok {
 		f.Options = permissionOptions(slices.Concat(auth.Menu, c.Menu()))
 	}
-	if f, ok := c.lists[store.CollSelector].Field("collections"); ok {
-		f.Options = c.collectionOptions()
+	if f, ok := c.lists[store.CollSelector].Field("usableOn"); ok {
+		f.Options = c.useOptions()
 	}
 	return c
 }
@@ -174,7 +174,7 @@ func propertyField(name string, p store.Property) Field {
 
 // addReferences enters the reference and selector properties at the lists
 // they refer to, and compiles their filters: a selector names those that can
-// be used on its collection.
+// be used on it.
 func (c *Catalog) addReferences() {
 	for _, doc := range c.custom {
 		from, ok := c.lists[doc.Collection]
@@ -195,7 +195,7 @@ func (c *Catalog) addReferences() {
 			}
 			target.References = append(target.References, ref)
 
-			filter, err := selectorFilter(from.Collection), error(nil)
+			filter, err := selectorFilter(from.Collection, ref.Field), error(nil)
 			if p.Type == store.PropReference {
 				filter, err = target.compileTargetFilter(p.Filter)
 			}
