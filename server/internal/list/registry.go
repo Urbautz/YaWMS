@@ -43,8 +43,8 @@ var addressFields = []Field{
 	{Name: "address.dependentLocality", Title: "District", Type: TypeString, MinLength: 1, MaxLength: 100, Group: "Address", Hidden: true},
 	{Name: "address.administrativeArea", Title: "State or region", Type: TypeString, MinLength: 1, MaxLength: 100, Group: "Address", Hidden: true},
 	{Name: "address.sortingCode", Title: "Sorting code", Type: TypeString, MinLength: 1, MaxLength: 20, Group: "Address", Hidden: true},
-	{Name: "address.countryCode", Title: "Country", Type: TypeCode, Required: true, Pattern: "^[A-Z]{2}$", MaxLength: 2, Group: "Address",
-		Description: "ISO code, e.g. DE"},
+	{Name: "address.countryCode", Title: "Country", Type: TypeCode, Required: true, Pattern: countryPattern, MaxLength: 2, Group: "Address",
+		RefersTo: store.CollCountry},
 }
 
 // addressOmitted are the parts of the address the lists leave out.
@@ -79,6 +79,7 @@ var systemLists = map[string]*List{
 	store.CollItemType: itemTypeList(),
 	store.CollItem:     itemList(),
 	store.CollLanguage: languageList(),
+	store.CollCountry:  countryList(),
 	store.CollStrategy: strategyList(),
 	store.CollSelector: selectorList(),
 	"base.devicetype": {

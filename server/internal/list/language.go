@@ -34,6 +34,9 @@ func languageList() *List {
 		DefaultSort: []Sort{{Field: "code"}},
 		Search:      []string{"code", "name", "nativeName"},
 		Unique:      []string{"code"},
+		References: []Reference{
+			{Collection: store.CollCountry, Field: "languages", Title: "Countries", List: store.CollCountry},
+		},
 		// The Multi Language Texts in it: Catalog.addLanguageReferences.
 	}
 }

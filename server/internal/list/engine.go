@@ -597,10 +597,11 @@ func (en *Engine) writeError(l *List, set bson.D, err error) error {
 		return &ValidationError{Fields: map[string]string{se.Field: reason}}
 	}
 	if mongo.IsDuplicateKeyError(err) {
-		// The index in the message names the field; else the first unique field written.
+		// The index in the message names the field (an own property's, or
+		// <field>_unique of a schema file); else the first unique field written.
 		field := ""
 		for _, u := range l.Unique {
-			if strings.Contains(err.Error(), store.UniqueIndexName(u)+" ") {
+			if msg := err.Error(); strings.Contains(msg, store.UniqueIndexName(u)+" ") || strings.Contains(msg, "index: "+u+"_unique ") {
 				field = u
 				break
 			}

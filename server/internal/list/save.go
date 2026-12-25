@@ -287,7 +287,10 @@ func (f *Field) parseCodes(raw json.RawMessage) (v any, empty bool, reason strin
 	}
 	out := bson.A{}
 	for _, s := range in {
-		if s = strings.TrimSpace(s); s == "" || slices.Contains(out, any(s)) {
+		if s = strings.TrimSpace(s); f.Lowercase {
+			s = strings.ToLower(s)
+		}
+		if s == "" || slices.Contains(out, any(s)) {
 			continue
 		}
 		switch {

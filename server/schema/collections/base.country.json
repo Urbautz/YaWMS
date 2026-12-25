@@ -1,0 +1,37 @@
+{
+  "name": "base.country",
+  "version": 1,
+  "changelog": [
+    "v1: initial; the countries of ISO 3166-1 are part of the initial data"
+  ],
+  "history": true,
+  "jsonSchema": {
+    "bsonType": "object",
+    "description": "Country, by its ISO 3166-1 codes; addresses and the country of origin of items name it by its alpha-2 code, e.g. DE",
+    "required": ["_id", "code", "name", "alpha3", "languages", "active", "createdAt", "updatedAt", "version"],
+    "additionalProperties": false,
+    "properties": {
+      "_id": { "bsonType": "objectId", "description": "Primary key" },
+      "code": { "bsonType": "string", "description": "Unique ISO 3166-1 alpha-2 code, e.g. DE", "pattern": "^[A-Z]{2}$" },
+      "name": { "bsonType": "string", "description": "Name in English, e.g. Germany", "minLength": 1, "maxLength": 100 },
+      "alpha3": { "bsonType": "string", "description": "Unique ISO 3166-1 alpha-3 code, e.g. DEU", "pattern": "^[A-Z]{3}$" },
+      "numericCode": { "bsonType": "string", "description": "Optional unique ISO 3166-1 numeric code, three digits, e.g. 276 (none for user-assigned codes such as XK)", "pattern": "^[0-9]{3}$" },
+      "languages": {
+        "bsonType": "array",
+        "description": "Codes of the default languages (base.language), the main one first, e.g. de, fr, it, rm",
+        "uniqueItems": true,
+        "items": { "bsonType": "string", "description": "Language code", "pattern": "^[a-z]{2,3}(-[a-z0-9]{2,8})*$", "maxLength": 35 }
+      },
+      "customsUnion": { "enum": ["EU", "EAEU", "CH_LI", "GCC", "SACU"], "description": "Optional customs union the country belongs to: European Union, Eurasian Economic Union, Switzerland and Liechtenstein, Gulf Cooperation Council, Southern African Customs Union" },
+      "active": { "bsonType": "bool", "description": "Inactive countries are not offered any more (addresses, country of origin)" },
+      "createdAt": { "bsonType": "date", "description": "When the document was created" },
+      "updatedAt": { "bsonType": "date", "description": "When the document was last changed" },
+      "version": { "bsonType": ["int", "long"], "description": "Document version: 1 on creation, +1 on every change", "minimum": 1, "maximum": 9223372036854775807 }
+    }
+  },
+  "indexes": [
+    { "name": "code_unique", "keys": { "code": 1 }, "unique": true },
+    { "name": "alpha3_unique", "keys": { "alpha3": 1 }, "unique": true },
+    { "name": "numericCode_unique", "keys": { "numericCode": 1 }, "unique": true, "partialFilterExpression": { "numericCode": { "$exists": true } } }
+  ]
+}

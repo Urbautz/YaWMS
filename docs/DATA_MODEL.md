@@ -1,6 +1,8 @@
 # YaWMS – Data Model
 
-> Status: **Draft v0.13** · Last updated: 2026-12-24
+> Status: **Draft v0.14** · Last updated: 2026-12-25
+>
+> v0.14: **countries** (`base.country`): ISO 3166-1 alpha-2, alpha-3 and numeric code, English name, default languages (`base.language` codes) and customs union (EU, EAEU, Switzerland and Liechtenstein, GCC, SACU). The 249 countries of ISO 3166-1 are part of the initial data. The country of an address and the country of origin of an item name one (`noReference` otherwise), and a country in use cannot be deleted.
 >
 > v0.13: **items** (`mas.item`), the master data of the goods of a company by SKU: EAN/GTIN and other IDs, descriptions in several languages, a data check status, the ABC class, weights, net, gross, folded and inner measures, nesting, customs data and values. **Languages** (`base.language`, the ISO 639-1 codes are part of the initial data), the type **Text (Multi-Language)** (`mltext`, §4.2; also for own properties, `base.collection` v6), own properties of type **Table** (`rows`, `base.collection` v7, §8) and the user's **content language** (`base.user` v15 `preferences.contentLanguage`). A company has a **currency** (`base.company` v3; the upgrade gives existing companies `EUR`), in which the values of its items are kept.
 >
@@ -178,6 +180,7 @@ History indexes: `docId_version_unique`, `changedAt`, `changedBy_changedAt`, and
 | `base.config` | yes | 3 |
 | `base.devicetype` | yes | 3 |
 | `base.language` | yes | 1 |
+| `base.country` | yes | 1 |
 | `base.device` | yes | 3 |
 | `base.role` | yes | 4 |
 | `base.selector` | yes | 3 |
@@ -204,7 +207,7 @@ Embedded wherever a document has an address (`server/schema/types/address.json`)
 
 | Field | Type | Required | Notes |
 |-------|------|----------|-------|
-| `countryCode` | string `^[A-Z]{2}$` | yes | ISO 3166-1 alpha-2 |
+| `countryCode` | string `^[A-Z]{2}$` | yes | ISO 3166-1 alpha-2, a code of `base.country` (checked in Go, `noReference`) |
 | `street` | string ≤ 100 | `street` or `addressLines` | Street name only |
 | `houseNumber` | string ≤ 20 | no | Text, e.g. `6A`, `12-14` |
 | `addressLines` | 1–3 strings ≤ 100 | `street` or `addressLines` | Further lines in envelope order (building, floor, c/o), or the whole street part where there are no street names (e.g. Japan) |
@@ -217,7 +220,7 @@ Embedded wherever a document has an address (`server/schema/types/address.json`)
 
 Rules that differ by country (postal code format, whether a state is required) will be checked in Go with per-country data; the validator checks only the shape. Recipient, contact person, phone and email are not part of an address.
 
-**Placeholder address:** where an address is required but not yet known (the initial company and warehouse, documents upgraded from before the address became required), the store uses `{ countryCode: "ZZ", street: "Address not set", locality: "Unknown" }`. `ZZ` is the CLDR code for "unknown region" and never a real country. Dad warns at every start while an active company or warehouse still has it.
+**Placeholder address:** where an address is required but not yet known (the initial company and warehouse, documents upgraded from before the address became required), the store uses `{ countryCode: "ZZ", street: "Address not set", locality: "Unknown" }`. `ZZ` is the CLDR code for "unknown region" and never a real country, so it is not in `base.country`: a save that sets it is refused, and the placeholder stays only until the country is changed. Dad warns at every start while an active company or warehouse still has it.
 
 ### 4.2 Type `mltext` (Text (Multi-Language))
 
@@ -488,7 +491,7 @@ An **item**: the master data of goods of a company, by SKU. Menu point Masterdat
 | `nestOverheadMm` | int / long ≥ 0 | optional, only while `nestable`; **height overhead**: what each further item nested in it adds to the height |
 | `container` | bool | **Smaller items can be put in it** |
 | `inner` | object | optional, only while `container`; **inner measures**, all three or none. None exceeds the net measure, or without net measures the gross one (`exceedsOutside`) |
-| `customs` | object | `commodityCode` (6–14 digits: HS, CN or TARIC), `supplementaryUnit` (a supplementary unit of the EU Combined Nomenclature, e.g. `p/st`, `l alc. 100 %`), `supplementaryFactor` (> 0, supplementary units per item), `description` (≤ 512), `originCountry` (default **country of origin**, ISO 3166-1 alpha-2), all optional; the control flags `dualUse`, `dangerousGoods`, `excise`, `cbam`, `eudr` (bool, required) |
+| `customs` | object | `commodityCode` (6–14 digits: HS, CN or TARIC), `supplementaryUnit` (a supplementary unit of the EU Combined Nomenclature, e.g. `p/st`, `l alc. 100 %`), `supplementaryFactor` (> 0, supplementary units per item), `description` (≤ 512), `originCountry` (default **country of origin**, a code of `base.country`), all optional; the control flags `dualUse`, `dangerousGoods`, `excise`, `cbam`, `eudr` (bool, required) |
 | `values` | object | optional; `purchase`, `standard`, `customs`, `sales`, `insurance` (int / long / decimal ≥ 0, per piece) in the currency of the company. Lists show them with that currency (the row gets `company@currency`, `list.CurrencyKey`); they have no sum or average |
 | `active` | bool | |
 
@@ -499,7 +502,7 @@ Indexes: `company_sku_unique`, `company_gtin`, `otherIds_value`, `itemType`, `da
 - Quick search: SKU, the descriptions in every language, the GTIN and the values of the other IDs.
 - The form shows the nesting and container fields together, under *Nesting*.
 - An item is **either foldable or nested**: `foldable` excludes `nestable` and `container` (`list.Field.Excludes`). The form disables the others while one is ticked; a save that has both is refused at the field it sets (`excludes`), or at both for an item from before.
-- An item type, a company and a language cannot be deleted while an item uses it; the item type and the company show the items as *Items*.
+- An item type, a company, a language and a country cannot be deleted while an item uses it; the item type, the company and the country show the items as *Items*.
 
 ### `base.language`
 A **language** that texts can be kept in (§4.2). Menu point Base › Languages. The codes are an exception to the uppercase codes elsewhere: ISO 639 and BCP 47 codes are lowercase, and the browser uses them so.
@@ -511,7 +514,25 @@ A **language** that texts can be kept in (§4.2). Menu point Base › Languages.
 | `nativeName` | string ≤ 100 | optional, e.g. `Deutsch` |
 | `active` | bool | Inactive languages are not offered for texts |
 
-Index: `code_unique`. A language cannot be deleted while a text uses it; set it inactive instead.
+Index: `code_unique`. A language cannot be deleted while a text or a country uses it; set it inactive instead.
+
+### `base.country`
+A **country** by its ISO 3166-1 codes. Menu point Base › Countries. Addresses (`countryCode`) and items (`customs.originCountry`) name it by its alpha-2 code.
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `code` | string `^[A-Z]{2}$` | Unique, set once: ISO 3166-1 alpha-2, e.g. `DE` |
+| `name` | string 1–100 | English short name, e.g. `Germany` |
+| `alpha3` | string `^[A-Z]{3}$` | Unique: ISO 3166-1 alpha-3, e.g. `DEU` |
+| `numericCode` | string `^[0-9]{3}$` | optional, unique where given: ISO 3166-1 numeric, with leading zeros, e.g. `004`. User-assigned codes such as `XK` (Kosovo) have none |
+| `languages` | string[] | **Default languages**, codes of `base.language` (`noReference` otherwise), the main one first, e.g. `de`, `fr`, `it`, `rm`; `[]` for none. Stored in lower case |
+| `customsUnion` | enum | optional: `EU` (European Union), `EAEU` (Eurasian Economic Union), `CH_LI` (Switzerland and Liechtenstein), `GCC` (Gulf Cooperation Council), `SACU` (Southern African Customs Union) |
+| `active` | bool | Inactive countries are not offered any more |
+
+Indexes: `code_unique`, `alpha3_unique`, `numericCode_unique` (only where there is one).
+
+- A country cannot be deleted while a company, a warehouse or an item uses it; the detail panel shows them as *Companies*, *Warehouses* and *Items*.
+- The **EU** customs union holds the 27 member states, Monaco, and the parts of the EU that have codes of their own: Åland (`AX`), French Guiana (`GF`), Guadeloupe (`GP`), Martinique (`MQ`), Mayotte (`YT`), Réunion (`RE`) and Saint Martin (`MF`). Andorra, San Marino and Türkiye have separate customs unions with the EU for some goods and are not in it.
 
 ### `base.collection`
 What admins add: one document per individual collection, and one per collection of YaWMS that has own properties or status values. Written only by `store.Live.SaveCustom`; see §8.
@@ -631,6 +652,7 @@ All writes are versioned (actor `system:dad`), so each gets a `create` or `updat
 | `base.role` | `ADMIN` | missing | permissions `["*"]`, allowedDeviceTypes `["WEB"]` |
 | `base.company` | `OWN` "Own Company" | no company has `own: true`; never updated | `own: true`, placeholder address, currency `EUR` |
 | `base.language` | the 183 languages of ISO 639-1 (`store/languages.go`) | missing, each by code | code and English name, `active: true`; a language the admin made inactive stays inactive |
+| `base.country` | the 249 countries of ISO 3166-1 (`store/countries.go`) | missing, each by code | codes, English name, default languages, customs union, `active: true`; a country the admin made inactive stays inactive; one outside the customs unions loses a union it was given |
 | `base.warehouse` | `WH1` "Warehouse 1" | no warehouse exists; never updated | placeholder address, no time zone yet |
 | `base.selector` | `PALLETRACK` "Pallet rack" | missing | Store-In, can be used on `mas.hut.storeInSelector` |
 | `base.selector` | `PICKSHELF` "Picking shelf" | missing | Store-In, can be used on `mas.hut.storeInSelector` |
@@ -723,7 +745,7 @@ The menu point is a list like the others, with filter, grouping and saved views 
 
 **Individual collections** (`ind.<name>`) always have `code` (unique, set once) and the standard fields, plus their own properties. A new one starts with the property `name` (text, not required), which lists and references show beside the code; it can be changed and removed like the others, but its name and type stay. Collections from before `base.collection` v2 got it as a required property (`upgradeCustom`). Each one is a full list: filter, grouping, saved views, comments, documents, links, scratchpad, command bar. They are **disabled, never deleted**: a disabled one is gone from the menu and its API answers as for an unknown list, but its documents, history, views and rights stay, and enabling it brings everything back.
 
-**Own properties of collections of YaWMS** are possible for the collections with a list: `base.company`, `base.warehouse`, `base.user`, `base.role`, `base.devicetype`, `base.device`, `base.strategy`, `base.selector`, `base.language`, `mas.hut`, `mas.hutstack`, `mas.item` and `mas.itemtype`. They are stored as `ind_<name>`, so a field that YaWMS adds later cannot collide.
+**Own properties of collections of YaWMS** are possible for the collections with a list: `base.company`, `base.warehouse`, `base.user`, `base.role`, `base.devicetype`, `base.device`, `base.strategy`, `base.selector`, `base.language`, `base.country`, `mas.hut`, `mas.hutstack`, `mas.item` and `mas.itemtype`. They are stored as `ind_<name>`, so a field that YaWMS adds later cannot collide.
 
 | Type | Settings | Stored as |
 |------|----------|-----------|

@@ -135,8 +135,7 @@ func TestItems(t *testing.T) {
 	// A language in use, and a company or item type with items, are not deleted.
 	de := findRow(t, en, langs, "de")
 	var inUse *InUseError
-	if err := en.Delete(ctx, langs, DeleteRequest{ID: de["id"].(string), Version: de["version"].(int64)}, "user:test"); !errors.As(err, &inUse) ||
-		inUse.Uses[0].Title != "Items (Description)" {
+	if err := en.Delete(ctx, langs, DeleteRequest{ID: de["id"].(string), Version: de["version"].(int64)}, "user:test"); !isInUse(err, "Items (Description)") {
 		t.Errorf("delete de: %v", err)
 	}
 	types, _ := cat.Get(store.CollItemType)

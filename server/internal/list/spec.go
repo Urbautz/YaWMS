@@ -143,8 +143,8 @@ type Field struct {
 	Currency string `json:"currency,omitempty"`
 	// Link: the text is a web address, http or https.
 	Link bool `json:"link,omitempty"`
-	// Lowercase: a text is stored in lower case (usernames); the client
-	// lowers what is typed.
+	// Lowercase: a text, or each value of a codes field, is stored in lower
+	// case (usernames, language codes); the client lowers what is typed.
 	Lowercase bool `json:"lowercase,omitempty"`
 	// All: a codes field may be ["*"], meaning all.
 	All bool `json:"all,omitempty"`

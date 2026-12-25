@@ -161,7 +161,8 @@ var ErrNotInitialized = errors.New("the database has no initial data: start Dad 
 
 // Bootstrap writes the initial data, which is what `yawms dad -init` does: the
 // system configuration, the device types WEB, FORKLIFT, PALLET_JACK and
-// MANUAL, the languages of ISO 639-1 (seedLanguages), the ADMIN role, the own company, a first warehouse, the Store-In
+// MANUAL, the languages of ISO 639-1 (seedLanguages), the countries of ISO
+// 3166-1 (seedCountries), the ADMIN role, the own company, a first warehouse, the Store-In
 // selectors PALLETRACK and PICKSHELF, the handling unit types EUR1 and PB6440
 // with them and with the stacking of PB6440 on EUR1, the tree of item types
 // (seedItemTypeTree), and the admin user.
@@ -220,6 +221,26 @@ func Bootstrap(ctx context.Context, s *Store, opts BootstrapOptions) (BootstrapR
 			doc: func() (bson.D, error) {
 				return bson.D{e("code", l[0]), e("name", l[1]), e("active", true)}, nil
 			}})
+	}
+	// After the languages, which they name. A country keeps being active or
+	// not; one outside the customs unions loses a union an admin gave it.
+	for _, c := range seedCountries {
+		st := seedStep{coll: CollCountry, filter: bson.D{e("code", c.code)}, label: "base.country " + c.code, keep: []string{"active"},
+			doc: func() (bson.D, error) {
+				langs := bson.A{}
+				for _, l := range c.languages {
+					langs = append(langs, l)
+				}
+				d := bson.D{e("code", c.code), e("name", c.name), e("alpha3", c.alpha3), e("numericCode", c.numeric), e("languages", langs)}
+				if c.union != "" {
+					d = append(d, e("customsUnion", c.union))
+				}
+				return append(d, e("active", true)), nil
+			}}
+		if c.union == "" {
+			st.unset = []string{"customsUnion"}
+		}
+		steps = append(steps, st)
 	}
 	// Before the handling unit types and item types, which name them.
 	for _, sel := range seedSelectors {

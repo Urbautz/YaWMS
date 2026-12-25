@@ -11,6 +11,10 @@
     "version": 3,
     "validatorSha256": "e015ed414c4a48d8093488b33b1541ff922302ea056c9afba8cc7b6390b35c6f"
   },
+  "base.country": {
+    "version": 1,
+    "validatorSha256": "551735dd185db394eae440dcfd87e0c8aafe247f4c1f53ca1a4277fd06fce408"
+  },
   "base.device": {
     "version": 3,
     "validatorSha256": "2fbc978843042eead519c3f79afdb2e3d8907ef9eba4535047a9db54fa11c95f"
