@@ -35,7 +35,7 @@ import type { YawmsGrid } from "../grid/grid.ts";
 import { iconButton, type MenuEntry, openMenu } from "../grid/popup.ts";
 import { recordName, type RelatedTab, type SelectionRef } from "../grid/record.ts";
 import { showSecret } from "../grid/secret.ts";
-import { DataError, type DataSource, type FieldDef, type FilterCondition, type FilterGroup, type Limits, type ListMeta, type Relation, type Row, type ViewState } from "../grid/types.ts";
+import { DataError, type DataSource, type FieldDef, type FilterCondition, type FilterGroup, type FilterNode, type Limits, type ListMeta, type Relation, type Row, type ViewState } from "../grid/types.ts";
 import { announceChange, deleteRows, loadListMeta, onRecordChange, type OpenRecord, queryOf, remoteSource, renderList, reportListError } from "./listview.ts";
 import { loadMenu } from "./menuload.ts";
 import { messageBar } from "./messagebar.ts";
@@ -73,6 +73,8 @@ export interface Scope {
   field: string;
   /** The record's key, e.g. FORKLIFT. */
   value: string;
+  /** Further fields of the related list and their values, e.g. company: OWN (Relation.with). */
+  with?: Record<string, string>;
   /** The record, for the user: "FORKLIFT · Forklift". */
   label: string;
   /** The record's list, e.g. base.devicetype: where Back leads without the list's tab. */
@@ -113,7 +115,10 @@ export function scopedSource(source: DataSource, scope: () => Scope): DataSource
   const withScope = (filter: FilterGroup | undefined): FilterGroup => {
     const s = scope();
     const cond: FilterCondition = { field: s.field, op: "eq", value: s.value };
-    return { op: "and", items: filter && filter.items.length > 0 ? [cond, filter] : [cond] };
+    const more = Object.entries(s.with ?? {}).map(([field, value]): FilterCondition => ({ field, op: "eq", value }));
+    // One item before the user's filter, whose paths start at 1 (userPath).
+    const first: FilterNode = more.length > 0 ? { op: "and", items: [cond, ...more] } : cond;
+    return { op: "and", items: filter && filter.items.length > 0 ? [first, filter] : [first] };
   };
   return {
     ...source,
@@ -142,14 +147,27 @@ function userPath(err: unknown): unknown {
   return new DataError(err.code, { ...err.details, path: path.slice(1) });
 }
 
-/** The filter limits left to the user beside the scope's condition (scopedSource): a level and a condition less. */
-export function scopedLimits(limits: Limits): Limits {
-  return { ...limits, maxDepth: Math.max(1, limits.maxDepth - 1), maxConditions: Math.max(1, limits.maxConditions - 1) };
+/** The filter limits left to the user beside the scope's conditions (scopedSource): a level and the conditions less. */
+export function scopedLimits(limits: Limits, scope?: Scope): Limits {
+  const conditions = 1 + Object.keys(scope?.with ?? {}).length;
+  return { ...limits, maxDepth: Math.max(1, limits.maxDepth - 1), maxConditions: Math.max(1, limits.maxConditions - conditions) };
+}
+
+/** The two scopes limit to the same records. */
+export function sameScope(a: Scope, b: Scope): boolean {
+  const wa = a.with ?? {};
+  const wb = b.with ?? {};
+  return (
+    a.field === b.field &&
+    a.value === b.value &&
+    Object.keys(wa).length === Object.keys(wb).length &&
+    Object.entries(wa).every(([k, v]) => wb[k] === v)
+  );
 }
 
 /** The fields as columns of a scoped list: the scope's field hidden at first, it is the same in every row. */
 export function scopedFields(fields: FieldDef[], scope: Scope): FieldDef[] {
-  return fields.map((f) => (f.name === scope.field ? { ...f, hidden: true } : f));
+  return fields.map((f) => (f.name === scope.field || (scope.with && f.name in scope.with) ? { ...f, hidden: true } : f));
 }
 
 /** The related tabs of the detail panel for records of meta (meta.related). */
@@ -175,7 +193,7 @@ function retryButton(run: () => void): HTMLButtonElement {
 
 /** One related tab: the related list is loaded when the tab is first opened, then follows the shown record. */
 function relatedTab(meta: ListMeta, rel: Relation, host: RelatedHost): RelatedTab {
-  let list: { setScope(scope: Scope): void } | undefined;
+  let list: { setScope(scope: Scope): void; reload(): void } | undefined;
   let loading = false;
   let latest: { container: HTMLElement; scope: Scope } | undefined;
   const load = (): void => {
@@ -205,9 +223,20 @@ function relatedTab(meta: ListMeta, rel: Relation, host: RelatedHost): RelatedTa
       const key = row[meta.key];
       if (typeof key !== "string" || key === "") return;
       const scope: Scope = { field: rel.field, value: key, label: recordName(row, meta.key, meta.label) || key, list: meta.id };
+      if (rel.with) {
+        scope.with = {};
+        for (const [there, here] of Object.entries(rel.with)) {
+          const v = row[here];
+          if (typeof v !== "string" || v === "") return;
+          scope.with[there] = v;
+        }
+      }
       latest = { container, scope };
       if (list) list.setScope(scope);
       else load();
+    },
+    refresh() {
+      list?.reload();
     },
   };
 }
@@ -217,7 +246,7 @@ function relatedTab(meta: ListMeta, rel: Relation, host: RelatedHost): RelatedTa
  * Filter, pop-out), the filter's chips and editor, and the grid. Its
  * filter and layout stay while the panel shows other records.
  */
-function embeddedList(container: HTMLElement, meta: ListMeta, rel: Relation, first: Scope, host: RelatedHost): { setScope(scope: Scope): void } {
+function embeddedList(container: HTMLElement, meta: ListMeta, rel: Relation, first: Scope, host: RelatedHost): { setScope(scope: Scope): void; reload(): void } {
   let scope = first;
   const state: ViewState = {};
   const source = scopedSource(remoteSource(meta.id), () => scope);
@@ -257,7 +286,7 @@ function embeddedList(container: HTMLElement, meta: ListMeta, rel: Relation, fir
   filterbar.configure({
     fields: meta.fields,
     source,
-    limits: scopedLimits(meta.limits),
+    limits: scopedLimits(meta.limits, scope),
     searchFields: meta.search.map((n) => meta.fields.find((f) => f.name === n)?.title ?? n),
     history: meta.canHistory,
   });
@@ -399,13 +428,16 @@ function embeddedList(container: HTMLElement, meta: ListMeta, rel: Relation, fir
   load();
   return {
     setScope(next) {
-      const same = next.field === scope.field && next.value === scope.value;
+      const same = sameScope(next, scope);
       scope = next;
       name();
       if (same) return;
       grid.clearSelection();
       updateToolbar();
       load();
+    },
+    reload() {
+      grid.reload(true);
     },
   };
 }

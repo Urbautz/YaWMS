@@ -8,8 +8,9 @@ import (
 )
 
 // TestUpgradeItem: items of v1 keep their first GTIN as the text of v2, the
-// others become other IDs of type GTIN, an empty list goes; each change has
-// a history entry, and running it again changes nothing.
+// others become other IDs of type GTIN, an empty list goes; every item gets
+// thisSideUp false (v3); each change has a history entry, and running it
+// again changes nothing.
 func TestUpgradeItem(t *testing.T) {
 	ctx, db := testDB(t)
 	defs := loadDefs(t)
@@ -32,6 +33,7 @@ func TestUpgradeItem(t *testing.T) {
 		item("TWO", e("gtin", bson.A{"4006381333931", "96385074"}), e("otherIds", bson.A{bson.D{e("type", "MPN"), e("value", "A-1")}})),
 		item("NONE", e("gtin", bson.A{})),
 		item("NEW", e("gtin", "12345")),
+		item("UP", e("thisSideUp", true)),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -48,12 +50,13 @@ func TestUpgradeItem(t *testing.T) {
 		ids     int
 		version int64
 	}{
-		"ONE": {"4006381333931", 0, 2}, "TWO": {"4006381333931", 2, 2}, "NONE": {nil, 0, 2}, "NEW": {"12345", 0, 1},
+		"ONE": {"4006381333931", 0, 2}, "TWO": {"4006381333931", 2, 2}, "NONE": {nil, 0, 2}, "NEW": {"12345", 0, 2}, "UP": {nil, 0, 1},
 	} {
 		var d struct {
-			GTIN     any      `bson:"gtin"`
-			OtherIDs []bson.M `bson:"otherIds"`
-			Version  int64    `bson:"version"`
+			GTIN       any      `bson:"gtin"`
+			OtherIDs   []bson.M `bson:"otherIds"`
+			Version    int64    `bson:"version"`
+			ThisSideUp *bool    `bson:"thisSideUp"`
 		}
 		if err := db.Collection(CollItem).FindOne(ctx, bson.D{e("sku", sku)}).Decode(&d); err != nil {
 			t.Fatal(err)
@@ -61,11 +64,14 @@ func TestUpgradeItem(t *testing.T) {
 		if d.GTIN != want.gtin || len(d.OtherIDs) != want.ids || d.Version != want.version {
 			t.Errorf("%s: %+v, want %+v", sku, d, want)
 		}
+		if d.ThisSideUp == nil || *d.ThisSideUp != (sku == "UP") {
+			t.Errorf("%s: thisSideUp %v", sku, d.ThisSideUp)
+		}
 		if sku == "TWO" && (d.OtherIDs[1]["type"] != "GTIN" || d.OtherIDs[1]["value"] != "96385074") {
 			t.Errorf("TWO: other IDs %v", d.OtherIDs)
 		}
 	}
-	if n, err := db.Collection(CollItem + ".history").CountDocuments(ctx, bson.D{e("changedBy", ActorDad)}); err != nil || n != 3 {
+	if n, err := db.Collection(CollItem+".history").CountDocuments(ctx, bson.D{e("changedBy", ActorDad)}); err != nil || n != 4 {
 		t.Errorf("history entries: %d, %v", n, err)
 	}
 }

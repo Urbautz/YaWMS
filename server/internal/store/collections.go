@@ -24,6 +24,7 @@ const (
 	CollHUStack    = "mas.hutstack"  // which handling unit types go on or into which
 	CollItemType   = "mas.itemtype"  // the tree of item types (goods, handling unit types …)
 	CollItem       = "mas.item"      // the items: master data of the goods of a company (SKU)
+	CollItemHUT    = "mas.itemhut"   // the handling unit types of an item, with how many pieces fit
 	CollView       = "sys.view"      // saved views and filters of the lists (views.go)
 	CollComment    = "sys.comment"   // comments on records (notes.go)
 	CollDocument   = "sys.document"  // files attached to records (notes.go)

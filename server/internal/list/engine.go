@@ -2,6 +2,7 @@ package list
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -202,6 +203,9 @@ func (en *Engine) Save(ctx context.Context, l *List, req SaveRequest, actor stri
 			return nil, "", err
 		}
 		set, secret := ch.Set, ""
+		if l.onSave != nil {
+			set = l.onSave(slices.Clone(set), true)
+		}
 		if l.onCreate != nil {
 			more, s, err := l.onCreate()
 			if err != nil {
@@ -246,6 +250,9 @@ func (en *Engine) Save(ctx context.Context, l *List, req SaveRequest, actor stri
 	}
 	if err := en.verify(ctx, l, oid, row, ch); err != nil {
 		return nil, "", err
+	}
+	if l.onSave != nil {
+		ch.Set = l.onSave(slices.Clone(ch.Set), false)
 	}
 	if _, err := en.s.UpdateVersionedUnset(ctx, l.Collection, oid, req.Version, ch.Set, ch.Unset, actor); err != nil {
 		return nil, "", en.writeError(l, ch.Set, err)
@@ -371,10 +378,12 @@ func (en *Engine) checkLocks(ctx context.Context, l *List, id bson.ObjectID, del
 	return nil
 }
 
-// ActionRequest runs an action on the document ID, if it is still at Version.
+// ActionRequest runs an action on the document ID, if it is still at Version,
+// with the parameters of its dialog (Action.Dialog).
 type ActionRequest struct {
-	ID      string `json:"id"`
-	Version int64  `json:"version"`
+	ID      string          `json:"id"`
+	Version int64           `json:"version"`
+	Params  json.RawMessage `json:"params,omitempty"`
 }
 
 // Action runs the action name on a document and returns the document
@@ -393,12 +402,31 @@ func (en *Engine) Action(ctx context.Context, l *List, name string, req ActionRe
 	if err := en.checkLocks(ctx, l, oid, false); err != nil {
 		return nil, "", err
 	}
-	secret, err := a.run(ctx, en.s, oid, req.Version, actor)
+	secret, err := a.run(ctx, en, oid, req.Version, req.Params, actor)
 	if err != nil {
 		return nil, "", err
 	}
 	row, err := en.Row(ctx, l, req.ID)
 	return row, secret, err
+}
+
+// ActionData returns the data of the dialog of the action name for the
+// document id (Action.Dialog). Errors: store.ErrNotFound, also for an action
+// without a dialog, ErrLocked.
+func (en *Engine) ActionData(ctx context.Context, l *List, name, id string) (any, error) {
+	a, ok := l.Action(name)
+	oid, err := bson.ObjectIDFromHex(id)
+	if !ok || a.prepare == nil || err != nil {
+		return nil, store.ErrNotFound
+	}
+	row, err := en.Row(ctx, l, id)
+	if err != nil {
+		return nil, err
+	}
+	if err := en.checkLocks(ctx, l, oid, false); err != nil {
+		return nil, err
+	}
+	return a.prepare(ctx, en, row)
 }
 
 // checkReferences refuses values of RefersTo fields that name no document

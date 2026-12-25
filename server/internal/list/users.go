@@ -2,6 +2,7 @@ package list
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -24,8 +25,8 @@ func newUserPassword() (bson.D, string, error) {
 }
 
 // setTemporaryPassword is the action "Set password" of base.user.
-func setTemporaryPassword(ctx context.Context, s *store.Store, id bson.ObjectID, version int64, actor string) (string, error) {
-	return s.SetTemporaryPassword(ctx, id, version, actor)
+func setTemporaryPassword(ctx context.Context, en *Engine, id bson.ObjectID, version int64, _ json.RawMessage, actor string) (string, error) {
+	return en.s.SetTemporaryPassword(ctx, id, version, actor)
 }
 
 // ErrLastAdmin: the delete would leave no administrator (keepAdmin).

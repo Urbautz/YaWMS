@@ -1,12 +1,16 @@
 {
   "name": "mas.item",
-  "version": 2,
-  "changelog": ["v1: initial", "v2: gtin is one text of up to 20 characters; further GTINs of before are other IDs of type GTIN"],
+  "version": 3,
+  "changelog": [
+    "v1: initial",
+    "v2: gtin is one text of up to 20 characters; further GTINs of before are other IDs of type GTIN",
+    "v3: thisSideUp, false for the items of before"
+  ],
   "history": true,
   "jsonSchema": {
     "bsonType": "object",
     "description": "Item: the master data of a good of a company (SKU), with its IDs, texts, weights and measures, customs data and values",
-    "required": ["_id", "company", "sku", "dataStatus", "itemType", "foldable", "nestable", "container", "customs", "createdAt", "updatedAt", "version"],
+    "required": ["_id", "company", "sku", "dataStatus", "itemType", "thisSideUp", "foldable", "nestable", "container", "customs", "createdAt", "updatedAt", "version"],
     "additionalProperties": false,
     "properties": {
       "_id": { "bsonType": "objectId", "description": "Primary key" },
@@ -35,6 +39,7 @@
       "abcClass": { "enum": ["A", "B", "C", "obsolete"], "description": "Optional ABC class, or obsolete" },
       "netWeightMg": { "bsonType": ["int", "long"], "description": "Optional net weight in mg", "minimum": 0 },
       "grossWeightMg": { "bsonType": ["int", "long"], "description": "Optional gross weight in mg; never below the net weight (checked in Go)", "minimum": 0 },
+      "thisSideUp": { "bsonType": "bool", "description": "The item must stay upright: it may only be turned around its vertical axis" },
       "foldable": { "bsonType": "bool", "description": "The item can be folded (folded measures)" },
       "net": {
         "bsonType": "object",

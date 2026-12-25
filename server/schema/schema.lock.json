@@ -60,8 +60,12 @@
     "validatorSha256": "2ea522a2a92cbe83bf3daa80e24688fed44d2703abc33b83b39d6e56aa1b55d8"
   },
   "mas.item": {
-    "version": 2,
-    "validatorSha256": "21e691166e0081d228562d4913aee7c729e29abc92a2fe33f2bb66823bcc8ec6"
+    "version": 3,
+    "validatorSha256": "3daa7b5e8248fb23f37d1004e2ba13305e99f7a74e78592fa8bf02e6c0f83605"
+  },
+  "mas.itemhut": {
+    "version": 1,
+    "validatorSha256": "de66acbbd144323af83dc2846e571c9a6a16739ade49b6acb749aab5b59b2077"
   },
   "mas.itemtype": {
     "version": 1,

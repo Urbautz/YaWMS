@@ -188,13 +188,34 @@ export interface RecordAction {
   icon: string;
   /** Asked before it runs; %s is the record's name. */
   confirm?: string;
+  /** The dialog that asks for its parameters (RecordConfig.dialogs), with the data DataSource.actionData gives. */
+  dialog?: string;
+  /** The list runs it on each selected record, with its progress and result in the message bar. */
+  multi?: boolean;
 }
+
+/** What an action's dialog shows: the data of the record, and what the user gave before with the errors the server found. */
+export interface ActionDialogInput {
+  /** The action's title. */
+  heading: string;
+  /** The record, e.g. "Box-1 · Box". */
+  record: string;
+  data: unknown;
+  /** What the dialog gave last time, which the server refused (errors: path → reason). */
+  params?: unknown;
+  errors?: Record<string, string>;
+}
+
+/** Asks for the parameters of an action: resolves with them, or undefined if the user cancels. */
+export type ActionDialog = (input: ActionDialogInput) => Promise<unknown>;
 
 /** A list of records that refer to a record by its key: the records of list with field = the key. */
 export interface Relation {
   list: string;
   field: string;
   title: string;
+  /** Further fields of the related list equal to fields of the record (related field → field of the record), e.g. the company of an SKU. */
+  with?: Record<string, string>;
 }
 
 /** A group of the filter: its items combined with and/or, possibly negated (brackets). */
@@ -311,8 +332,10 @@ export interface DataSource {
   /** The record now, or with asOf as it was then. */
   row(id: string, asOf?: string): Promise<Row>;
   save(req: SaveRequest): Promise<SaveResult>;
-  /** Runs the action name on record id, if it is still at version; rejects like save (also "locked"). */
-  action?(name: string, id: string, version: number): Promise<SaveResult>;
+  /** Runs the action name on record id, if it is still at version, with its dialog's params; rejects like save (also "locked"). */
+  action?(name: string, id: string, version: number, params?: unknown): Promise<SaveResult>;
+  /** The data of the dialog of action name for record id (RecordAction.dialog). */
+  actionData?(name: string, id: string): Promise<unknown>;
   /** Deletes a record that is still at version; rejects with "inUse" (details.uses) if others refer to it. */
   delete(id: string, version: number): Promise<void>;
   history(id: string): Promise<HistoryResult>;

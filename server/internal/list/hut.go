@@ -124,6 +124,7 @@ func huTypeList() *List {
 			{Collection: store.CollHUStack, Field: "lower", Title: "Carries", List: store.CollHUStack},
 			{Collection: store.CollHUStack, Field: "upper", Title: "Placed on", List: store.CollHUStack},
 			{Collection: store.CollHUStack, Field: "sameLayer", Title: "Same layer", List: store.CollHUStack},
+			{Collection: store.CollItemHUT, Field: "hut", Title: "Items", List: store.CollItemHUT},
 		},
 		verify: verifyHUType,
 	}

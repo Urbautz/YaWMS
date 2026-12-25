@@ -1,0 +1,31 @@
+{
+  "name": "mas.itemhut",
+  "version": 1,
+  "changelog": [
+    "v1: initial"
+  ],
+  "history": true,
+  "jsonSchema": {
+    "bsonType": "object",
+    "description": "Handling unit type of an item: how many pieces of an item (company and SKU) go on or into a unit of a handling unit type, and how they are placed",
+    "required": ["_id", "company", "sku", "hut", "maxQty", "calculated", "active", "createdAt", "updatedAt", "version"],
+    "additionalProperties": false,
+    "properties": {
+      "_id": { "bsonType": "objectId", "description": "Primary key" },
+      "company": { "bsonType": "string", "description": "Code of the company of the item (base.company)", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
+      "sku": { "bsonType": "string", "description": "SKU of the item (mas.item) of the company", "pattern": "^\\S(.*\\S)?$", "minLength": 1, "maxLength": 40 },
+      "hut": { "bsonType": "string", "description": "Code of the handling unit type (mas.hut)", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
+      "maxQty": { "bsonType": ["int", "long"], "description": "Maximum number of pieces on or in one unit of the type", "minimum": 1 },
+      "calculated": { "bsonType": "bool", "description": "The maximum quantity was calculated from the measures and weights" },
+      "pattern": { "bsonType": "string", "description": "Optional text of how the pieces are placed, e.g. the calculated layers", "minLength": 1, "maxLength": 500 },
+      "active": { "bsonType": "bool", "description": "Inactive entries are not used" },
+      "createdAt": { "bsonType": "date", "description": "When the document was created" },
+      "updatedAt": { "bsonType": "date", "description": "When the document was last changed" },
+      "version": { "bsonType": ["int", "long"], "description": "Document version: 1 on creation, +1 on every change", "minimum": 1, "maximum": 9223372036854775807 }
+    }
+  },
+  "indexes": [
+    { "name": "company_sku_hut_unique", "keys": { "company": 1, "sku": 1, "hut": 1 }, "unique": true },
+    { "name": "hut", "keys": { "hut": 1 } }
+  ]
+}

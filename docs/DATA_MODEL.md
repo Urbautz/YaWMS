@@ -1,6 +1,8 @@
 # YaWMS – Data Model
 
-> Status: **Draft v0.14** · Last updated: 2026-12-25
+> Status: **Draft v0.15** · Last updated: 2026-12-25
+>
+> v0.15: the **handling unit types of an item** (`mas.itemhut`): per item (company and SKU) and handling unit type the max. quantity, whether it was calculated, and a pattern. The item's function **Assign handling unit types** sets them all at once and can calculate the max. quantity from the measures and weights; **Recalculate max. quantity** calculates the selected entries again. Items have **This side up** (`mas.item` v3 `thisSideUp`; the upgrade gives existing items `false`).
 >
 > v0.14: **countries** (`base.country`): ISO 3166-1 alpha-2, alpha-3 and numeric code, English name, default languages (`base.language` codes) and customs union (EU, EAEU, Switzerland and Liechtenstein, GCC, SACU). The 249 countries of ISO 3166-1 are part of the initial data. The country of an address and the country of origin of an item name one (`noReference` otherwise), and a country in use cannot be deleted.
 >
@@ -189,7 +191,8 @@ History indexes: `docId_version_unique`, `changedAt`, `changedBy_changedAt`, and
 | `base.warehouse` | yes | 2 |
 | `mas.hut` | yes | 4 |
 | `mas.hutstack` | yes | 1 |
-| `mas.item` | yes | 2 |
+| `mas.item` | yes | 3 |
+| `mas.itemhut` | yes | 1 |
 | `mas.itemtype` | yes | 1 |
 | `sys.commandhistory` | no (runtime state) | 4 |
 | `sys.comment` | yes | 2 |
@@ -485,6 +488,7 @@ An **item**: the master data of goods of a company, by SKU. Menu point Masterdat
 | `abcClass` | string | optional; `A`, `B`, `C`, `obsolete` |
 | `netWeightMg`, `grossWeightMg` | int / long ≥ 0 | optional; the gross weight is never below the net weight (`belowNet`) |
 | `net`, `gross` | object | optional; **net** and **gross measures** `{ lengthMm, widthMm, heightMm }`, each ≥ 1: all three or none (`incomplete`) |
+| `thisSideUp` | bool | **This side up** (v3): the item stays upright; it may only be turned around its vertical axis. The upgrade to v3 gave the items of before `false` |
 | `foldable` | bool | The item can be folded |
 | `folded` | object[] | optional, only while `foldable`; 1–10 **folded measures** `{ lengthMm, widthMm, heightMm }` |
 | `nestable` | bool | **Can be stacked in itself** |
@@ -503,6 +507,42 @@ Indexes: `company_sku_unique`, `company_gtin`, `otherIds_value`, `itemType`, `da
 - The form shows the nesting and container fields together, under *Nesting*.
 - An item is **either foldable or nested**: `foldable` excludes `nestable` and `container` (`list.Field.Excludes`). The form disables the others while one is ticked; a save that has both is refused at the field it sets (`excludes`), or at both for an item from before.
 - An item type, a company, a language and a country cannot be deleted while an item uses it; the item type, the company and the country show the items as *Items*.
+- An item cannot be deleted while it has handling unit types (`mas.itemhut`); the detail panel shows them as *HU types*.
+- **Functions › Assign handling unit types** (right `write` on `mas.itemhut`): see `mas.itemhut`.
+
+### `mas.itemhut`
+The **handling unit types of an item**: which types an item goes on or into, with how many pieces at most. Menu point Masterdata › Item HU types. An entry has no code of its own: it is the item and the type.
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `company` | string | Code of the company of the item (`base.company`); never changes. The company field of the list |
+| `sku` | string 1–40 | SKU of the item; never changes. Together with `company` it must name an item (`noReference` at `sku`): no single reference field can check that |
+| `hut` | string | Code of the handling unit type (`mas.hut`) |
+| `maxQty` | int / long ≥ 1 | **Max. quantity**: pieces on or in one unit of the type |
+| `calculated` | bool | The max. quantity was calculated. Read-only in the list: only the function sets it; a new entry, or a changed `maxQty` or `hut`, is not calculated |
+| `pattern` | string 1–500 | optional; how the pieces are placed: the text of the calculation, or what the user typed |
+| `active` | bool | |
+
+Indexes: `company_sku_hut_unique` (the item has a type once; `duplicate` at `hut`), `hut`.
+
+- A handling unit type cannot be deleted while an entry names it; its detail panel shows them as *Items*. The company shows them as *Item HU types*.
+- The item's *HU types* tab is limited to the item's company and SKU: a reference with further fields (`list.Reference.With`), which the delete check uses too.
+
+**Assign handling unit types** (a function of the item, `list/itemhut.go`) shows every active handling unit type (and inactive ones the item has), the item's types ticked; a search above them shows only the types whose code or name has each of its words. For each ticked type the user either ticks **Calculate max quantity** or types a max. quantity and, optionally, a pattern. Unticking a type removes its entry. Save writes all new, changed and removed entries in one transaction (`store.WriteVersioned`), and only those that change. If an entry changed meanwhile (another version, added or removed by someone else), nothing is written (`versionConflict`). Refused rows come back at `rows.<i>.<field>`: `required`, `tooSmall` (max. quantity), `tooLong` (pattern), `duplicate`, `noReference`, `filtered` (an inactive type that is new), `noMeasures`, `doesNotFit`. A new type comes `active`.
+
+**The calculation** (`list/fit.go`), all in mm and mg:
+
+- **Space**: the load space of the type (`loadSpace`; where flexible, its maximum), and its max. load.
+- **Measures** of the item: the gross measures, else the net ones; without either the item has `noMeasures`. A foldable item is also tried with each of its folded measures.
+- **Turning**: with *This side up* a piece only turns around its vertical axis; else it may stand on any side.
+- **Layers**: a layer is filled by the best guillotine cutting of the floor on its raster points (Herz 1972, Beasley 1985), so the pieces of one layer may be turned differently. Beyond 20,000 states (pieces small against the floor) the better of the plain grids and the splits into two grids is taken. The layers, each with the piece on another side, are combined to the most pieces within the height (an unbounded knapsack), so layers of different heights can be mixed.
+- **Nesting**: a nestable item with a height overhead is also placed in columns of pieces nested along their height: a column of *n* pieces is *height + (n − 1) × overhead* high. Columns stand upright, or, unless this side is up, lie along the length or the width of the space. A nestable item without an overhead is not nested. With an overhead of 0 a column is limited only by the weight, and is not used without one.
+- **Weight**: the gross weight, else the net weight, of a piece: at most *max. load ÷ weight* pieces. Without a weight, only the space limits.
+- The most pieces of all these ways is saved; if not one fits, the row has `doesNotFit`. The pattern says how, e.g. `Gross 300 × 200 × 100 mm · 18 layers × 16 (height up, 4 × 4) · limited by weight (288 → 150)`, or `Folded 1 …`, `nested upright: 4 columns of 11 (2 × 2)`. A layer that is not a plain grid is `mixed`.
+- Not tried: patterns that a guillotine cutting cannot make (such as the pinwheel), and parts of the space with different heights side by side. The quantity is then less than the most possible, never more.
+- There is no automatic recalculation: when measures, weights or the load space change, the item's function, or the function of the entries below, calculates again.
+
+**Recalculate max. quantity** (a function of the entries, right `write` on `mas.itemhut`) runs on each selected entry, one after the other (`list.Action.Multi`): a calculated entry gets the quantity and the pattern the calculation gives now, and is written only if they change; an entry typed in stays as it is. The message bar shows the progress, with *Stop*, and then the result, e.g. *12 updated, 30 unchanged*, with the entries that failed and why: `noMeasures` or `doesNotFit` at `maxQty`, `noReference` at `sku` or `hut`, or `versionConflict` if it changed since the list loaded it.
 
 ### `base.language`
 A **language** that texts can be kept in (§4.2). Menu point Base › Languages. The codes are an exception to the uppercase codes elsewhere: ISO 639 and BCP 47 codes are lowercase, and the browser uses them so.
@@ -745,7 +785,7 @@ The menu point is a list like the others, with filter, grouping and saved views 
 
 **Individual collections** (`ind.<name>`) always have `code` (unique, set once) and the standard fields, plus their own properties. A new one starts with the property `name` (text, not required), which lists and references show beside the code; it can be changed and removed like the others, but its name and type stay. Collections from before `base.collection` v2 got it as a required property (`upgradeCustom`). Each one is a full list: filter, grouping, saved views, comments, documents, links, scratchpad, command bar. They are **disabled, never deleted**: a disabled one is gone from the menu and its API answers as for an unknown list, but its documents, history, views and rights stay, and enabling it brings everything back.
 
-**Own properties of collections of YaWMS** are possible for the collections with a list: `base.company`, `base.warehouse`, `base.user`, `base.role`, `base.devicetype`, `base.device`, `base.strategy`, `base.selector`, `base.language`, `base.country`, `mas.hut`, `mas.hutstack`, `mas.item` and `mas.itemtype`. They are stored as `ind_<name>`, so a field that YaWMS adds later cannot collide.
+**Own properties of collections of YaWMS** are possible for the collections with a list: `base.company`, `base.warehouse`, `base.user`, `base.role`, `base.devicetype`, `base.device`, `base.strategy`, `base.selector`, `base.language`, `base.country`, `mas.hut`, `mas.hutstack`, `mas.item`, `mas.itemhut` and `mas.itemtype`. They are stored as `ind_<name>`, so a field that YaWMS adds later cannot collide.
 
 | Type | Settings | Stored as |
 |------|----------|-----------|

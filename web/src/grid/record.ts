@@ -81,6 +81,7 @@ import { icon, iconButton, type MenuEntry, openMenu } from "./popup.ts";
 import { compareDecimal, contentLanguage, convert } from "./prefs.ts";
 import { showSecret } from "./secret.ts";
 import {
+  type ActionDialog,
   allCodes,
   type Choice,
   DataError,
@@ -151,6 +152,7 @@ export const strings = {
   functions: "Functions",
   actionDone: (title: string, name: string) => `${title}: ${name}.`,
   actionFailed: "That did not work. Try again.",
+  actionConflict: "Someone else changed this meanwhile. Open the function again to see the current state; your input is not saved.",
   initialSecret: "Initial password",
   remove: (code: string) => `Remove ${code}`,
   addRow: "Add a row",
@@ -196,6 +198,8 @@ export const strings = {
     excludes: "Not possible together with another option that is ticked.",
     belowNet: "Must not be less than the net weight.",
     inUse: "Cannot be changed while other records depend on it.",
+    noMeasures: "The item has no measures to calculate with.",
+    doesNotFit: "Not one piece fits, or it is heavier than the max. load.",
   } as Record<string, string>,
   tooShortN: (n: number) => `At least ${n} characters.`,
   tooLongN: (n: number) => `At most ${n} characters.`,
@@ -262,6 +266,8 @@ export interface RecordConfig {
   locks?: Lock[];
   /** What else can be done with a record (the "⋯" menu); the source runs them. */
   actions?: RecordAction[];
+  /** The dialogs of the actions that ask for parameters, by RecordAction.dialog. */
+  dialogs?: Record<string, ActionDialog>;
 }
 
 /** Something that belongs to the record was added or deleted. */
@@ -1627,28 +1633,60 @@ export class YawmsRecord extends HTMLElement {
 
   // --- actions ---
 
-  /** Runs action a on row (after its question, if it has one), and shows the secret it gives. */
+  /**
+   * Runs action a on row (after its question, if it has one), and shows the
+   * secret it gives. An action with a dialog asks for its parameters first,
+   * and again with the errors where the server refuses them.
+   */
   private async runAction(a: RecordAction, row: Row): Promise<void> {
     const run = this.cfg.source.action;
     if (!run || this.busy || this.mode !== "view") return;
     const name = this.titleText();
+    const dialog = a.dialog ? this.cfg.dialogs?.[a.dialog] : undefined;
+    const load = this.cfg.source.actionData;
+    if (a.dialog && (!dialog || !load)) return;
     if (a.confirm && !window.confirm(a.confirm.replace("%s", name))) return;
     this.busy = true;
     this.renderBar();
     try {
-      const { row: saved, secret } = await run(a.name, row.id, row.version ?? 0);
+      let result;
+      if (dialog && load) {
+        const data = await load(a.name, row.id);
+        this.busy = false;
+        this.renderBar();
+        let params: unknown;
+        let errors: Record<string, string> | undefined;
+        for (;;) {
+          params = await dialog({ heading: a.title, record: name, data, ...(errors ? { params, errors } : {}) });
+          if (params === undefined) return;
+          this.busy = true;
+          this.renderBar();
+          try {
+            result = await run(a.name, row.id, row.version ?? 0, params);
+            break;
+          } catch (err) {
+            if (!(err instanceof DataError && err.code === "invalid")) throw err;
+            errors = (err.details.fields as Record<string, string> | undefined) ?? {};
+            this.busy = false;
+            this.renderBar();
+          }
+        }
+      } else result = await run(a.name, row.id, row.version ?? 0);
+      const { row: saved, secret } = result;
       this.busy = false;
       this.history = undefined;
       this.show(saved);
+      if (dialog) this.cfg.related?.[this.relatedOpen]?.refresh?.();
       this.dispatchEvent(new CustomEvent("saved", { detail: { row: saved, created: false, message: strings.actionDone(a.title, name) } }));
       if (secret) await showSecret(a.title, name, secret);
     } catch (err) {
       this.busy = false;
       this.renderBar();
-      if (err instanceof DataError && err.code === "versionConflict") this.problem(strings.conflict, { label: strings.reload, run: () => void this.reload() });
+      if (err instanceof DataError && err.code === "versionConflict")
+        this.problem(dialog ? strings.actionConflict : strings.conflict, { label: strings.reload, run: () => void this.reload() });
       else if (err instanceof DataError && (err.code === "forbidden" || err.code === "locked" || err.code === "notFound" || err.code === "network"))
         this.problem(err.code === "forbidden" ? strings.forbidden : err.code === "locked" ? strings.locked : err.code === "notFound" ? strings.notFound : strings.network);
-      else this.problem(strings.actionFailed);
+      else this.problem(actionRefusal(err) ?? strings.actionFailed);
     }
   }
 
@@ -2003,6 +2041,13 @@ export class YawmsRecord extends HTMLElement {
 /** "Code · Name" of row; a name in several languages (Multi Language Text) in the content language. */
 export function recordName(row: Row | undefined, keyField: string, labelField: string): string {
   return [row?.[keyField], mltextShown(row?.[labelField])].filter((x) => x !== undefined && x !== null && x !== "").join(" · ");
+}
+
+/** Why the server refused an action ("invalid"), from the reason of its first field; undefined for other errors. */
+export function actionRefusal(err: unknown): string | undefined {
+  if (!(err instanceof DataError) || err.code !== "invalid") return undefined;
+  const reason = Object.values((err.details.fields ?? {}) as Record<string, string>)[0];
+  return reason === undefined ? undefined : (strings.reasons[reason] ?? strings.reasons.invalid);
 }
 
 /** Why saving one of several records failed, in a few words. */

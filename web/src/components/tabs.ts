@@ -66,7 +66,7 @@ import { messageBar } from "./messagebar.ts";
 import { renderNewTab, type View } from "./newtab.ts";
 import { maxSelection, renderRecordTab, type RecordState } from "./recordview.ts";
 import type { PartDelivery } from "./collections.ts";
-import { type OpenRelated, renderRelatedTab, type Scope, scopeTitle } from "./related.ts";
+import { type OpenRelated, renderRelatedTab, sameScope, type Scope, scopeTitle } from "./related.ts";
 
 /** All user-visible strings of the tabs, ready for the i18n catalog. */
 const strings = {
@@ -425,7 +425,7 @@ const startNew = new Map<string, true | Row>();
 function openRelatedFrom(from: Tab, rel: OpenRelated): void {
   const parentId = parentFor(from);
   const open = tabs.find(
-    (t) => t.kind === "related" && t.parent === parentId && t.item === rel.list && t.scope?.field === rel.scope.field && t.scope.value === rel.scope.value,
+    (t) => t.kind === "related" && t.parent === parentId && t.item === rel.list && t.scope !== undefined && sameScope(t.scope, rel.scope),
   );
   if (open) {
     select(open.id, true);
@@ -950,5 +950,16 @@ function parseScope(raw: unknown): Scope | undefined {
   if (typeof s.value !== "string" || s.value.length === 0 || s.value.length > 200) return undefined;
   if (typeof s.list !== "string" || !itemPattern.test(s.list)) return undefined;
   const label = typeof s.label === "string" && s.label.length <= 300 ? s.label : s.value;
-  return { field: s.field, value: s.value, label, list: s.list };
+  const out: Scope = { field: s.field, value: s.value, label, list: s.list };
+  if (s.with !== undefined) {
+    if (typeof s.with !== "object" || s.with === null) return undefined;
+    const entries = Object.entries(s.with);
+    if (entries.length > 5) return undefined;
+    out.with = {};
+    for (const [k, v] of entries) {
+      if (!/^[a-zA-Z][a-zA-Z0-9_]{0,39}$/.test(k) || typeof v !== "string" || v.length === 0 || v.length > 200) return undefined;
+      out.with[k] = v;
+    }
+  }
+  return out;
 }

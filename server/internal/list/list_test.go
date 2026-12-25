@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -577,9 +578,20 @@ func TestReferences(t *testing.T) {
 				t.Errorf("%s: reference %s.%s: list %s is of %s", id, r.Collection, r.Field, r.List, rl.Collection)
 			}
 			f, ok := rl.Field(r.Field)
-			if !ok {
+			for there, here := range r.With {
+				if _, ok := rl.Field(there); !ok {
+					t.Errorf("%s: reference %s.%s: with %s is not a field of %s", id, r.Collection, r.Field, there, r.List)
+				}
+				if _, ok := l.Field(here); !ok {
+					t.Errorf("%s: reference %s.%s: with %s is not a field of %s", id, r.Collection, r.Field, here, id)
+				}
+			}
+			switch {
+			case !ok:
 				t.Errorf("%s: reference field %s is not a field of %s", id, r.Field, r.List)
-			} else if f.RefersTo != id {
+			case len(r.With) > 0:
+				// Together with other fields: the list's verify checks the reference.
+			case f.RefersTo != id:
 				t.Errorf("%s: %s.%s has RefersTo %q", id, r.List, r.Field, f.RefersTo)
 			}
 		}
@@ -598,7 +610,7 @@ func TestReferences(t *testing.T) {
 		}
 	}
 	m := cat.lists["base.devicetype"].Meta()
-	if want := []Relation{{List: "base.device", Field: "deviceType", Title: "Devices"}, {List: "base.role", Field: "allowedDeviceTypes", Title: "Roles"}}; !slices.Equal(m.Related, want) {
+	if want := []Relation{{List: "base.device", Field: "deviceType", Title: "Devices"}, {List: "base.role", Field: "allowedDeviceTypes", Title: "Roles"}}; !reflect.DeepEqual(m.Related, want) {
 		t.Errorf("related = %+v, want %+v", m.Related, want)
 	}
 }

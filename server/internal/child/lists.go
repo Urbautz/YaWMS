@@ -37,7 +37,12 @@ import (
 //	POST /api/list/{id}/save                list.SaveRequest {"id", "version", "values"} → {"row", "secret"?} as saved
 //	                                          (secret: shown once, e.g. a new user's temporary password)
 //	POST /api/list/{id}/delete              list.DeleteRequest {"id", "version"} → 204
-//	POST /api/list/{id}/action/{name}       list.ActionRequest {"id", "version"} → {"row", "secret"?}: e.g. setPassword
+//	POST /api/list/{id}/action/{name}       list.ActionRequest {"id", "version", "params"?} → {"row", "secret"?}: e.g. setPassword;
+//	                                          params: what the action's dialog asked for
+//	GET  /api/list/{id}/action/{name}/{rowId} → {"data"}: what the action's dialog (list.Action.Dialog) shows for the row
+//
+// An action needs its right on its menu point (list.Action.Resource), and read
+// on the list.
 //
 // Errors:
 //
@@ -112,7 +117,8 @@ func (h *handler) serveList(w http.ResponseWriter, r *http.Request, rest string)
 	case (action == "query" || action == "values" || action == "save" || action == "delete") && arg == "",
 		action == "action" && arg != "" && !strings.Contains(arg, "/"):
 		method = http.MethodPost
-	case (action == "row" || action == "history" || action == "targets") && arg != "" && !strings.Contains(arg, "/"):
+	case (action == "row" || action == "history" || action == "targets") && arg != "" && !strings.Contains(arg, "/"),
+		action == "action" && strings.Count(arg, "/") == 1 && !strings.HasPrefix(arg, "/") && !strings.HasSuffix(arg, "/"):
 		method = http.MethodGet
 	default:
 		http.NotFound(w, r)
@@ -157,7 +163,7 @@ func (h *handler) serveList(w http.ResponseWriter, r *http.Request, rest string)
 		meta := l.Meta()
 		// Related lists the role may not read are not offered.
 		meta.Related = slices.DeleteFunc(meta.Related, func(r list.Relation) bool { return !perms.Allows(r.List, auth.Read) })
-		meta.Actions = slices.DeleteFunc(meta.Actions, func(a list.Action) bool { return !perms.Allows(l.ID, a.Right) })
+		meta.Actions = slices.DeleteFunc(meta.Actions, func(a list.Action) bool { return !perms.Allows(a.Resource(l.ID), a.Right) })
 		canWrite := false
 		for i := range meta.Fields {
 			f := &meta.Fields[i]
@@ -269,13 +275,27 @@ func (h *handler) serveList(w http.ResponseWriter, r *http.Request, rest string)
 		writeJSON(w, http.StatusOK, rowReply(row, secret))
 
 	case "action":
-		a, ok := l.Action(arg)
+		name, rowID, data := strings.Cut(arg, "/")
+		a, ok := l.Action(name)
 		if !ok {
 			writeJSONError(w, http.StatusNotFound, "notFound")
 			return
 		}
+		if !perms.Allows(a.Resource(l.ID), a.Right) {
+			h.log.Warn("list action refused", "user", st.username, "role", st.selection.Role.Code, "list", l.ID, "action", a.Name)
+			writeJSONError(w, http.StatusForbidden, "forbidden")
+			return
+		}
+		if data {
+			out, err := db.ListActionData(ctx, l, a.Name, rowID)
+			if h.listError(w, st, l, err) {
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"data": out})
+			return
+		}
 		var req list.ActionRequest
-		if !allowed(a.Right) || !decodeJSONPostMax(w, r, &req, maxListBody) {
+		if !decodeJSONPostMax(w, r, &req, maxListBody) {
 			return
 		}
 		row, secret, err := db.ListAction(ctx, l, a.Name, req, st.actor())

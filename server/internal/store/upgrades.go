@@ -241,42 +241,54 @@ func upgradeCompany(ctx context.Context, s *Store, from int) error {
 //
 //	v2: gtin is one text, no longer a list: an item keeps its first GTIN,
 //	    the others become other IDs of type GTIN (up to the 50 other IDs
-//	    an item can have); an empty list goes. Versioned, as Dad.
+//	    an item can have); an empty list goes.
+//	v3: thisSideUp, false.
+//
+// Both in one change of each item, as Dad: the validator of v3 refuses an
+// item of v1 that only one of them changed.
 func upgradeItem(ctx context.Context, s *Store, from int) error {
-	if from >= 2 {
+	if from >= 3 {
 		return nil
 	}
 	var docs []struct {
-		ID       bson.ObjectID `bson:"_id"`
-		Version  int64         `bson:"version"`
-		GTIN     []string      `bson:"gtin"`
-		OtherIDs []bson.D      `bson:"otherIds"`
+		ID         bson.ObjectID `bson:"_id"`
+		Version    int64         `bson:"version"`
+		GTIN       any           `bson:"gtin"`
+		OtherIDs   []bson.D      `bson:"otherIds"`
+		ThisSideUp *bool         `bson:"thisSideUp"`
 	}
-	if err := findAll(ctx, s.db, CollItem, bson.D{e("gtin", bson.D{e("$type", "array")})},
-		options.Find().SetProjection(bson.D{e("version", 1), e("gtin", 1), e("otherIds", 1)}), &docs); err != nil {
+	if err := findAll(ctx, s.db, CollItem, bson.D{e("$or", bson.A{
+		bson.D{e("gtin", bson.D{e("$type", "array")})},
+		bson.D{e("thisSideUp", bson.D{e("$exists", false)})},
+	})}, options.Find().SetProjection(bson.D{e("version", 1), e("gtin", 1), e("otherIds", 1), e("thisSideUp", 1)}), &docs); err != nil {
 		return err
 	}
 	for _, d := range docs {
-		if len(d.GTIN) == 0 {
-			if _, err := s.UpdateVersionedUnset(ctx, CollItem, d.ID, d.Version, nil, []string{"gtin"}, ActorDad); err != nil {
-				return fmt.Errorf("item %v: %w", d.ID, err)
-			}
-			continue
+		var set bson.D
+		var unset []string
+		if d.ThisSideUp == nil {
+			set = append(set, e("thisSideUp", false))
 		}
-		set := bson.D{e("gtin", d.GTIN[0])}
-		if more := d.GTIN[1:]; len(more) > 0 {
-			ids := bson.A{}
-			for _, x := range d.OtherIDs {
-				ids = append(ids, x)
+		if gtins, ok := d.GTIN.(bson.A); ok {
+			if len(gtins) == 0 {
+				unset = append(unset, "gtin")
+			} else {
+				set = append(set, e("gtin", gtins[0]))
 			}
-			for _, g := range more {
-				if len(ids) < 50 {
-					ids = append(ids, bson.D{e("type", "GTIN"), e("value", g)})
+			if len(gtins) > 1 {
+				ids := bson.A{}
+				for _, x := range d.OtherIDs {
+					ids = append(ids, x)
 				}
+				for _, g := range gtins[1:] {
+					if len(ids) < 50 {
+						ids = append(ids, bson.D{e("type", "GTIN"), e("value", g)})
+					}
+				}
+				set = append(set, e("otherIds", ids))
 			}
-			set = append(set, e("otherIds", ids))
 		}
-		if _, err := s.UpdateVersioned(ctx, CollItem, d.ID, d.Version, set, ActorDad); err != nil {
+		if _, err := s.UpdateVersionedUnset(ctx, CollItem, d.ID, d.Version, set, unset, ActorDad); err != nil {
 			return fmt.Errorf("item %v: %w", d.ID, err)
 		}
 	}

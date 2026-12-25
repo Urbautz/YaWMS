@@ -53,7 +53,23 @@ func (s *Store) InsertVersioned(ctx context.Context, coll string, doc bson.D, ac
 	if err != nil {
 		return nil, err
 	}
+	now := nowMillis()
+	id, full, fields, err := d.newDocument(doc, now, actor)
+	if err != nil {
+		return nil, err
+	}
+	err = s.inTransaction(ctx, func(ctx context.Context) error {
+		return s.insertOne(ctx, d, id, full, fields, now, actor)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("insert into %s: %w", coll, err)
+	}
+	return id, nil
+}
 
+// newDocument returns the _id (doc's, else a new one) and the full document
+// that inserting doc at now writes, with the fields given (all but _id).
+func (d Collection) newDocument(doc bson.D, now time.Time, actor string) (any, bson.D, bson.D, error) {
 	var id any = bson.NewObjectID()
 	var fields bson.D
 	for _, f := range doc {
@@ -61,28 +77,92 @@ func (s *Store) InsertVersioned(ctx context.Context, coll string, doc bson.D, ac
 		case f.Key == "_id":
 			id = f.Value
 		case managedFields[f.Key]:
-			return nil, fmt.Errorf("%s: field %q is managed by the store", coll, f.Key)
+			return nil, nil, nil, fmt.Errorf("%s: field %q is managed by the store", d.Name, f.Key)
 		default:
 			fields = append(fields, f)
 		}
 	}
 	if err := d.checkStatus(nil, fields, nil, actor); err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
-	now := nowMillis()
 	full := append(append(bson.D{e("_id", id)}, fields...),
 		e("createdAt", now), e("updatedAt", now), e("version", int64(1)))
+	return id, full, fields, nil
+}
 
-	err = s.inTransaction(ctx, func(ctx context.Context) error {
-		if _, err := s.db.Collection(coll).InsertOne(ctx, full); err != nil {
+// insertOne is the body of InsertVersioned, inside a transaction.
+func (s *Store) insertOne(ctx context.Context, d Collection, id any, full, fields bson.D, now time.Time, actor string) error {
+	if _, err := s.db.Collection(d.Name).InsertOne(ctx, full); err != nil {
+		return err
+	}
+	return s.insertHistory(ctx, d, id, 1, "create", now, actor, full, topLevelKeys(fields))
+}
+
+// VersionedOp is one write of WriteVersioned on a versioned collection:
+// with Insert a new document (as InsertVersioned), else, with Delete, the
+// delete of the document ID (as DeleteVersioned), else the change Set and
+// Unset of it (as UpdateVersionedUnset); the latter two only if it is still
+// at Version.
+type VersionedOp struct {
+	Coll    string
+	Insert  bson.D
+	ID      any
+	Version int64
+	Set     bson.D
+	Unset   []string
+	Delete  bool
+}
+
+// WriteVersioned makes the writes ops, in order, in one transaction and at
+// the same time, each with its history entry: all of them or none. Errors
+// as those of the single writes (ErrVersionConflict, ErrNotFound, a
+// *StatusError, a duplicate key), of the first that fails.
+func (s *Store) WriteVersioned(ctx context.Context, ops []VersionedOp, actor string) error {
+	if len(ops) == 0 {
+		return nil
+	}
+	now := nowMillis()
+	type insert struct {
+		id           any
+		full, fields bson.D
+	}
+	defs := make([]Collection, len(ops))
+	inserts := make([]insert, len(ops))
+	for i, op := range ops {
+		d, err := s.versioned(op.Coll, actor)
+		if err != nil {
 			return err
 		}
-		return s.insertHistory(ctx, d, id, 1, "create", now, actor, full, topLevelKeys(fields))
+		defs[i] = d
+		if op.Insert != nil {
+			id, full, fields, err := d.newDocument(op.Insert, now, actor)
+			if err != nil {
+				return err
+			}
+			inserts[i] = insert{id, full, fields}
+		}
+	}
+	err := s.inTransaction(ctx, func(ctx context.Context) error {
+		for i, op := range ops {
+			var err error
+			switch {
+			case op.Insert != nil:
+				err = s.insertOne(ctx, defs[i], inserts[i].id, inserts[i].full, inserts[i].fields, now, actor)
+			case op.Delete:
+				err = s.deleteOne(ctx, defs[i], op.ID, op.Version, now, actor)
+			default:
+				_, err = s.updateOne(ctx, defs[i], op.ID, op.Version, op.Set, op.Unset, now, actor)
+			}
+			if err != nil {
+				return fmt.Errorf("%s %v: %w", op.Coll, op.ID, err)
+			}
+		}
+		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("insert into %s: %w", coll, err)
+		return fmt.Errorf("write: %w", err)
 	}
-	return id, nil
+	return nil
 }
 
 // UpdateVersioned applies set ($set semantics; dotted paths are allowed) to

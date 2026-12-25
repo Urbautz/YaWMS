@@ -26,7 +26,10 @@
 //
 // Functions (the toolbar's last button, in every list) offers the list's
 // actions for one selected row (e.g. Set password; run in the detail panel),
-// copying the selected rows, and the host's own functions. A host can also
+// and those for all selected rows (RecordAction.multi, e.g. Recalculate max.
+// quantity; also in the row menu), run one after the other with the progress
+// and the result in the message bar (multiaction.ts); copying the selected
+// rows, and the host's own functions. A host can also
 // show the rows in a panel of its own instead of the record form
 // (ListHost.panel): "Collections" does both (collections.ts).
 //
@@ -75,9 +78,23 @@ import { formatCount, formatTime, mltextShown } from "../grid/format.ts";
 import { contentLanguage, effectiveTimeZone, formatDecimal, preferences } from "../grid/prefs.ts";
 import { copyText } from "../grid/clipboard.ts";
 import { iconButton, type MenuEntry, openMenu, separator } from "../grid/popup.ts";
-import { recordName, type SelectionRef, type YawmsRecord } from "../grid/record.ts";
-import { DataError, type DataSource, type FilterGroup, type HistoryResult, type ListMeta, type Row, type SaveResult, type Scalar, type Target, type Use } from "../grid/types.ts";
+import { actionRefusal, recordName, type SelectionRef, type YawmsRecord } from "../grid/record.ts";
+import {
+  DataError,
+  type DataSource,
+  type FilterGroup,
+  type HistoryResult,
+  type ListMeta,
+  type RecordAction,
+  type Row,
+  type SaveResult,
+  type Scalar,
+  type Target,
+  type Use,
+} from "../grid/types.ts";
+import { actionDialogs } from "./actiondialogs.ts";
 import { type MessageAction, messageBar } from "./messagebar.ts";
+import { strings as multiStrings, outcomeMessage, runOnRows } from "./multiaction.ts";
 import { followNotes, noteEvents, noteTabs } from "./notes.ts";
 import { type OpenRelated, relatedTabs, type Scope, scopedFields, scopedLimits, scopedSource, scopeTitle } from "./related.ts";
 import { putOnScratchpad, scratchpadObject } from "./scratchpad.ts";
@@ -117,6 +134,9 @@ const strings = {
   lastAdmin: "it is the last administrator.",
   changedMeanwhile: "changed by someone else meanwhile; refresh and check it.",
   deleteFailed: "the server refused.",
+  notChanged: "it cannot be changed.",
+  gone: "it no longer exists.",
+  notAllowed: "your role may not do this.",
   asOfReadOnly: "The list shows a past state: nothing can be created, changed or deleted.",
   resizePanel: "Resize the detail panel",
   network: "Cannot reach the server. Check your connection and try again.",
@@ -209,7 +229,10 @@ export function remoteSource(id: string): DataSource {
     row: async (rowId, asOf) =>
       need(await call<{ row: Row }>("GET", `${base}/row/${encodeURIComponent(rowId)}${asOf ? `?asOf=${encodeURIComponent(asOf)}` : ""}`)).row,
     save: async (req) => need(await call<SaveResult>("POST", `${base}/save`, req)),
-    action: async (name, rowId, version) => need(await call<SaveResult>("POST", `${base}/action/${encodeURIComponent(name)}`, { id: rowId, version })),
+    action: async (name, rowId, version, params) =>
+      need(await call<SaveResult>("POST", `${base}/action/${encodeURIComponent(name)}`, { id: rowId, version, ...(params !== undefined ? { params } : {}) })),
+    actionData: async (name, rowId) =>
+      need(await call<{ data: unknown }>("GET", `${base}/action/${encodeURIComponent(name)}/${encodeURIComponent(rowId)}`)).data,
     delete: async (id, version) => {
       await call("POST", `${base}/delete`, { id, version });
     },
@@ -404,27 +427,72 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
   /** What Functions offers for the selected rows. */
   function functions(rows: readonly Row[]): (MenuEntry | typeof separator)[] {
     const out: (MenuEntry | typeof separator)[] = [];
-    // Actions run in the detail panel, which shows their result (and a secret).
-    if (!host.panel && !subTabs) {
-      const one = rows.length === 1 && !state.asOf ? rows[0] : undefined;
-      for (const a of meta.actions ?? []) {
-        out.push({
-          label: a.title,
-          icon: a.icon,
-          disabled: !one,
-          run: () => {
-            if (!one || !record.confirmDiscard()) return;
-            showRow(one, false);
-            (record as YawmsRecord).action(a.name);
-          },
-        });
+    const one = rows.length === 1 && !state.asOf ? rows[0] : undefined;
+    for (const a of meta.actions ?? []) {
+      if (a.multi) {
+        out.push(multiEntry(a, rows));
+        continue;
       }
-      if (out.length > 0) out.push(separator);
+      // The others run in the detail panel, which shows their result (and a secret).
+      if (host.panel || subTabs) continue;
+      out.push({
+        label: a.title,
+        icon: a.icon,
+        disabled: !one,
+        run: () => {
+          if (!one || !record.confirmDiscard()) return;
+          showRow(one, false);
+          (record as YawmsRecord).action(a.name);
+        },
+      });
     }
+    if (out.length > 0) out.push(separator);
     const own = host.functions?.(rows) ?? [];
     if (own.length > 0) out.push(...own);
     else if (out.length > 0) out.pop(); // no separator at the end
     return out;
+  }
+
+  /** The menu entry of the action a for all of rows (RecordAction.multi). */
+  function multiEntry(a: RecordAction, rows: readonly Row[]): MenuEntry {
+    return { label: a.title, icon: a.icon, disabled: rows.length === 0 || state.asOf !== undefined || running, run: () => void runOnSelected(a, rows) };
+  }
+  /** An action is running on the selected rows. */
+  let running = false;
+  /**
+   * Runs the action a on each of rows, one after the other, with its
+   * progress (and Stop) in the message bar, then its result there; the rows
+   * it changed are shown and announced.
+   */
+  async function runOnSelected(a: RecordAction, rows: readonly Row[]): Promise<void> {
+    const act = source.action;
+    if (!act || running || state.asOf || rows.length === 0) return;
+    if (a.confirm && !window.confirm(a.confirm.replace("%s", strings.rows(rows.length)))) return;
+    running = true;
+    updateToolbar();
+    let stop = false;
+    const stopAction: MessageAction = { label: multiStrings.stop, run: () => (stop = true) };
+    const total = rows.length;
+    const o = await runOnRows(rows, async (r) => (await act(a.name, r.id, r.version ?? 0)).row, {
+      progress: (done) => messageBar.progress(multiStrings.progress(a.title, done, total), done / total, stop ? undefined : stopAction),
+      stopped: () => stop,
+      fatal: (err) => err instanceof DataError && (sessionCodes.has(err.code) || err.code === "network" || err.code === "forbidden"),
+    });
+    running = false;
+    if (o.fatal) reportListError(o.fatal);
+    else {
+      const m = outcomeMessage(a.title, total, o, (r) => recordName(r, meta.key, meta.label) || label(r), actionProblem);
+      if (m.kind === "ok") messageBar.ok(m.text);
+      else messageBar.error(m.text);
+    }
+    if (o.updated.length > 0) {
+      for (const r of o.updated) grid.updateRow(r);
+      grid.reload(true);
+      announceChange(meta.id, root, { rows: o.updated });
+      const shown = o.updated.find((r) => r.id === record.recordId);
+      if (shown && !record.hidden && !record.dirty) record.show(shown);
+    }
+    updateToolbar();
   }
 
   // Saved views and filters (viewmenu.ts).
@@ -481,7 +549,7 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
   filterbar.configure({
     fields: meta.fields,
     source,
-    limits: scope ? scopedLimits(meta.limits) : meta.limits,
+    limits: scope ? scopedLimits(meta.limits, scope) : meta.limits,
     searchFields: searchTitles,
     history: meta.canHistory,
     ...(state.filter ? { filter: state.filter } : {}),
@@ -528,6 +596,7 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
       events: noteEvents(meta.id),
       locks: meta.locks ?? [],
       actions: meta.actions ?? [],
+      dialogs: actionDialogs,
     });
     followNotes(form, meta.id);
     forwardMessages(form);
@@ -636,7 +705,7 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
     openPanel();
     const company = meta.companyField && chosenCompany();
     // A copy keeps the company of the record it copies.
-    const preset = { ...(company && !from ? { [meta.companyField!]: company } : {}), ...(scope ? { [scope.field]: scope.value } : {}) };
+    const preset = { ...(company && !from ? { [meta.companyField!]: company } : {}), ...(scope ? { ...scope.with, [scope.field]: scope.value } : {}) };
     if (from && record.createCopy) record.createCopy(from, preset, [meta.key, ...(meta.unique ?? [])]);
     else record.create(preset);
   }
@@ -837,6 +906,8 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
     if (canWrite) entries.push({ label: strings.edit, icon: "edit", disabled: past, run: () => openRow(row, true) });
     if (meta.canWrite && meta.canCreate !== false) entries.push({ label: strings.newAsCopy, icon: "file_copy", disabled: past, run: () => newRecord(row) });
     if (meta.canDelete) entries.push({ label: strings.deleteRows(n), icon: "delete", disabled: past, run: () => void deleteSelected() });
+    const multi = (meta.actions ?? []).filter((a) => a.multi);
+    if (multi.length > 0) entries.push(separator, ...multi.map((a) => multiEntry(a, grid.selectedRows)));
     if (!host.panel) {
       entries.push(
         separator,
@@ -977,6 +1048,19 @@ export async function deleteRows(meta: ListMeta, source: DataSource, grid: Yawms
   if (failed.length === 0) messageBar.ok(rows.length === 1 ? strings.deleted(label(rows[0]!)) : strings.deletedN(done));
   else messageBar.error([...(done > 0 ? [strings.deletedN(done)] : []), ...failed].join(" "));
   return deleted;
+}
+
+/** Why an action failed on one of several rows, in a few words. */
+function actionProblem(err: unknown): string {
+  const refused = actionRefusal(err);
+  if (refused) return refused;
+  if (err instanceof DataError) {
+    if (err.code === "versionConflict") return strings.changedMeanwhile;
+    if (err.code === "notFound") return strings.gone;
+    if (err.code === "locked") return strings.notChanged;
+    if (err.code === "forbidden") return strings.notAllowed;
+  }
+  return strings.deleteFailed;
 }
 
 function deleteProblem(err: unknown): string {

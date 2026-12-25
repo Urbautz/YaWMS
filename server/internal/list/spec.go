@@ -14,6 +14,7 @@ package list
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"strings"
 
@@ -307,6 +308,9 @@ type List struct {
 	// onCreate adds to a new document what the list does not ask for, e.g.
 	// a temporary password; secret is shown once to who created it.
 	onCreate func() (set bson.D, secret string, err error)
+	// onSave adds to the changes set of a save (create: of a new document)
+	// what follows from them, e.g. that a value is no longer calculated.
+	onSave func(set bson.D, create bool) bson.D
 	// CompanyField names the field (a code of base.company) of the company
 	// a record belongs to: the session sees only the records of its
 	// companies, and the chosen company presets the filter (scope.go).
@@ -342,9 +346,30 @@ type Action struct {
 	Icon  string `json:"icon"`
 	// Confirm is asked before the action runs; %s is the document's name.
 	Confirm string `json:"confirm,omitempty"`
-	// Right is the right it needs on the list, e.g. write.password.
-	Right string `json:"-"`
-	run   func(ctx context.Context, s *store.Store, id bson.ObjectID, version int64, actor string) (secret string, err error)
+	// Dialog names the dialog of the web front end that asks for the
+	// action's parameters, with the data that prepare gives for the document.
+	Dialog string `json:"dialog,omitempty"`
+	// Multi: the list runs it on each of the selected documents, one after
+	// the other, and reports how many it changed. Not with a Dialog.
+	Multi bool `json:"multi,omitempty"`
+	// Right is the right it needs, e.g. write.password: on the list, or on
+	// the menu point RightOn.
+	Right   string `json:"-"`
+	RightOn string `json:"-"`
+	// prepare gives the data of the dialog for the document row.
+	prepare func(ctx context.Context, en *Engine, row Row) (any, error)
+	// run runs the action on the document id, at version, with the dialog's
+	// params (none without a dialog).
+	run func(ctx context.Context, en *Engine, id bson.ObjectID, version int64, params json.RawMessage, actor string) (secret string, err error)
+}
+
+// Resource is the menu point the action's right is on: RightOn, else the
+// list's, list.
+func (a *Action) Resource(list string) string {
+	if a.RightOn != "" {
+		return a.RightOn
+	}
+	return list
 }
 
 // Action returns the action with the given name.
@@ -367,6 +392,10 @@ type Reference struct {
 	// List is the list of the referring collection, if it has one: the
 	// detail panel then shows the referring documents (Meta.Related).
 	List string
+	// With are further fields of the referring documents, each equal to a
+	// field of this list's document (referring field → field here), for
+	// keys that are unique only together, e.g. the company of an SKU.
+	With map[string]string
 }
 
 // Relation is a list of documents that refer to a document of this list
@@ -376,6 +405,9 @@ type Relation struct {
 	List  string `json:"list"`
 	Field string `json:"field"`
 	Title string `json:"title"`
+	// With: also these fields equal to those of the shown document
+	// (Reference.With).
+	With map[string]string `json:"with,omitempty"`
 }
 
 // Field returns the field with the given name.
@@ -474,7 +506,7 @@ func (l *List) Meta() Meta {
 	m.Actions = append([]Action{}, l.Actions...)
 	for _, r := range l.References {
 		if r.List != "" {
-			m.Related = append(m.Related, Relation{List: r.List, Field: r.Field, Title: r.Title})
+			m.Related = append(m.Related, Relation{List: r.List, Field: r.Field, Title: r.Title, With: r.With})
 		}
 	}
 	return m

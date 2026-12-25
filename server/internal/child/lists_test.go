@@ -113,6 +113,14 @@ func (f *fakeBackend) ListAction(_ context.Context, l *list.List, action string,
 	return list.Row{"id": "r1", "version": 2}, "654321", nil
 }
 
+// ListActionData: the data of the dialog of setPassword for r1.
+func (f *fakeBackend) ListActionData(_ context.Context, _ *list.List, action, id string) (any, error) {
+	if id != "r1" {
+		return nil, store.ErrNotFound
+	}
+	return map[string]any{"action": action, "id": id}, nil
+}
+
 // ListVisible: every record, but "hidden" (of another company).
 func (f *fakeBackend) ListVisible(_ context.Context, _ *list.List, id string) error {
 	if id == hiddenRecord {
@@ -244,6 +252,7 @@ func TestListRights(t *testing.T) {
 	c.expect("POST", base+"/save", `{"id":"r1","version":1,"values":{"roles":["PICK"],"displayName":"X"}}`, http.StatusForbidden)
 	c.expect("POST", base+"/save", `{"values":{"username":"bob"}}`, http.StatusForbidden)
 	c.expect("POST", base+"/action/setPassword", `{"id":"r1","version":1}`, http.StatusForbidden)
+	c.expect("GET", base+"/action/setPassword/r1", "", http.StatusForbidden)
 
 	// write.password: the action, with its secret; no saves.
 	f.mu.Lock()
@@ -256,6 +265,10 @@ func TestListRights(t *testing.T) {
 	c.expect("POST", base+"/action/setPassword", `{"id":"r3","version":1}`, http.StatusConflict, `"locked"`)
 	c.expect("POST", base+"/action/nope", `{"id":"r1","version":1}`, http.StatusNotFound)
 	c.expect("GET", base+"/action/setPassword", "", http.StatusMethodNotAllowed)
+	c.expect("GET", base+"/action/setPassword/r1", "", http.StatusOK, `"data":{"action":"setPassword","id":"r1"}`)
+	c.expect("GET", base+"/action/setPassword/r9", "", http.StatusNotFound)
+	c.expect("POST", base+"/action/setPassword/r1", `{}`, http.StatusMethodNotAllowed)
+	c.expect("GET", base+"/action/setPassword/r1/x", "", http.StatusNotFound)
 
 	// write: a new user comes with its temporary password.
 	f.mu.Lock()

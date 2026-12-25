@@ -66,6 +66,18 @@
   }
 }
 
+/* The progress of a function run on several records (messageBar.progress) */
+.msgbar-progress {
+  flex: none;
+  width: min(160px, 25vw);
+  height: 6px;
+  accent-color: var(--c-accent);
+
+  &[hidden] {
+    display: none;
+  }
+}
+
 .msgbar-time {
   flex: none;
   color: var(--c-text-faint);

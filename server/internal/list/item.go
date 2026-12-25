@@ -126,6 +126,7 @@ func itemList() *List {
 			optionalMeasureFields("net", "Net", "Net measures", ""),
 			optionalMeasureFields("gross", "Gross", "Gross measures", ""),
 			[]Field{
+				{Name: "thisSideUp", Title: "This side up", Type: TypeBool, Required: true, Default: false, Group: "Handling", Hidden: true},
 				// Folded or nested, not both.
 				{Name: "foldable", Title: "Foldable", Type: TypeBool, Required: true, Default: false, Group: "Folding", Hidden: true,
 					Excludes: []string{"nestable", "container"}},
@@ -153,7 +154,11 @@ func itemList() *List {
 		Search:      []string{"sku", "description", "gtin", "otherIds"},
 		// With company: index company_sku_unique.
 		Unique: []string{"sku"},
-		verify: verifyItem,
+		References: []Reference{
+			{Collection: store.CollItemHUT, Field: "sku", Title: "HU types", List: store.CollItemHUT, With: map[string]string{"company": "company"}},
+		},
+		Actions: []Action{assignHUTypesAction},
+		verify:  verifyItem,
 	}
 }
 

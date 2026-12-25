@@ -1,0 +1,137 @@
+/* The dialog "Assign handling unit types" (assignhut.ts) */
+.ahu-dialog {
+  width: min(820px, calc(100vw - 2 * var(--sp-6)));
+  max-height: calc(100vh - 2 * var(--sp-6));
+  padding: 0;
+  background: var(--c-surface);
+  border: 1px solid var(--c-border-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
+  color: var(--c-text);
+
+  &::backdrop {
+    background: rgb(0 0 0 / 0.55);
+  }
+
+  & form {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-4);
+    max-height: calc(100vh - 2 * var(--sp-6));
+    padding: var(--sp-6);
+  }
+
+  & h2 {
+    margin: 0;
+    font-size: var(--fs-lg);
+    font-weight: 650;
+  }
+}
+
+.ahu-what {
+  margin: 0;
+  color: var(--c-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.ahu-scroll {
+  flex: 1 1 auto;
+  min-height: 120px;
+  overflow: auto;
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius);
+}
+
+.ahu-table {
+  width: 100%;
+  border-collapse: collapse;
+
+  & th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    padding: var(--sp-2) var(--sp-3);
+    background: var(--c-surface-2);
+    border-bottom: 1px solid var(--c-border);
+    color: var(--c-text-muted);
+    font-size: var(--fs-sm);
+    font-weight: 650;
+    text-align: left;
+    white-space: nowrap;
+  }
+
+  & td {
+    padding: var(--sp-2) var(--sp-3);
+    border-bottom: 1px solid var(--c-border);
+    vertical-align: top;
+  }
+
+  & tr:last-child td {
+    border-bottom: 0;
+  }
+
+  /* Not the size of the text inputs (base.css) */
+  & input[type="checkbox"] {
+    width: 16px;
+    height: 16px;
+    margin: 7px 0;
+    accent-color: var(--c-accent);
+  }
+
+  & input[type="text"] {
+    width: 100%;
+  }
+
+  & input:disabled {
+    opacity: 0.55;
+  }
+}
+
+.ahu-col-check {
+  width: 1%;
+  text-align: center !important;
+}
+
+.ahu-col-qty {
+  width: 9em;
+}
+
+.ahu-code {
+  display: block;
+  font-family: var(--font-mono);
+  white-space: nowrap;
+}
+
+.ahu-name {
+  display: block;
+  color: var(--c-text-muted);
+  font-size: var(--fs-sm);
+}
+
+.ahu-off .ahu-code,
+.ahu-off .ahu-name {
+  color: var(--c-text-faint);
+}
+
+.ahu-invalid .ahu-qty {
+  border-color: var(--c-danger);
+}
+
+.ahu-none {
+  color: var(--c-text-muted);
+  text-align: center;
+}
+
+.ahu-message:empty {
+  display: none;
+}
+
+.ahu-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--sp-4);
+}
+
+.ahu-search {
+  width: min(320px, 100%);
+}

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -66,6 +68,13 @@ func (en *Engine) Delete(ctx context.Context, l *List, req DeleteRequest, actor 
 	if f := l.scopeField(); f != "" && f != l.Key {
 		fields = append(fields, bson.E{Key: f, Value: 1})
 	}
+	for _, ref := range l.References {
+		for _, here := range ref.With {
+			if !hasKey(fields, here) {
+				fields = append(fields, bson.E{Key: here, Value: 1})
+			}
+		}
+	}
 	err = en.s.DB().Collection(l.Collection).FindOne(ctx, bson.D{{Key: "_id", Value: oid}},
 		options.FindOne().SetProjection(fields)).Decode(&doc)
 	if errors.Is(err, mongo.ErrNoDocuments) {
@@ -91,8 +100,11 @@ func (en *Engine) Delete(ctx context.Context, l *List, req DeleteRequest, actor 
 	if key := lookup(doc, l.Key); key != nil {
 		var uses []Use
 		for _, ref := range l.References {
-			n, err := en.s.DB().Collection(ref.Collection).CountDocuments(ctx,
-				bson.D{{Key: ref.Field, Value: key}}, options.Count().SetLimit(maxUseCount))
+			filter := bson.D{{Key: ref.Field, Value: key}}
+			for _, there := range slices.Sorted(maps.Keys(ref.With)) {
+				filter = append(filter, bson.E{Key: there, Value: lookup(doc, ref.With[there])})
+			}
+			n, err := en.s.DB().Collection(ref.Collection).CountDocuments(ctx, filter, options.Count().SetLimit(maxUseCount))
 			if err != nil {
 				return fmt.Errorf("list %s delete %s: count %s: %w", l.ID, req.ID, ref.Collection, err)
 			}

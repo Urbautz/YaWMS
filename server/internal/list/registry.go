@@ -78,6 +78,7 @@ var systemLists = map[string]*List{
 	store.CollHUStack:  huStackList(),
 	store.CollItemType: itemTypeList(),
 	store.CollItem:     itemList(),
+	store.CollItemHUT:  itemHUTList(),
 	store.CollLanguage: languageList(),
 	store.CollCountry:  countryList(),
 	store.CollStrategy: strategyList(),
@@ -162,6 +163,7 @@ var systemLists = map[string]*List{
 		References: []Reference{
 			{Collection: "base.user", Field: "companies", Title: "Users", List: "base.user"},
 			{Collection: store.CollItem, Field: "company", Title: "Items", List: store.CollItem},
+			{Collection: store.CollItemHUT, Field: "company", Title: "Item HU types", List: store.CollItemHUT},
 		},
 		// Without its own company, YaWMS would create a new one at the next start.
 		Locks:  []Lock{{Field: "own", Values: []any{true}, DeleteOnly: true}},

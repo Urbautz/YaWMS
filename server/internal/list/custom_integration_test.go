@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -152,7 +153,7 @@ func TestIndividualCollections(t *testing.T) {
 	if err := en.Delete(ctx, suppliers, del, "user:anna"); !errors.As(err, &use) || use.Uses[0] != (Use{Title: "Pallets", Count: 1}) {
 		t.Errorf("delete S1: %v", err)
 	}
-	if rel := suppliers.Meta().Related; !slices.Equal(rel, []Relation{{List: "ind.pallet", Field: "supplier", Title: "Pallets"}}) {
+	if rel := suppliers.Meta().Related; !reflect.DeepEqual(rel, []Relation{{List: "ind.pallet", Field: "supplier", Title: "Pallets"}}) {
 		t.Errorf("related = %v", rel)
 	}
 
@@ -184,7 +185,7 @@ func TestIndividualCollections(t *testing.T) {
 		return strings.Join(out, " ")
 	}
 	if got := names(`{}`); got != "ind.pallet/Pallets/individual/7 ind.supplier/Suppliers/individual/2 base.company/Companies/yawms/0 base.country/Countries/yawms/0 base.devicetype/Device types/yawms/0 "+
-		"base.device/Devices/yawms/0 mas.hutstack/HU type stacking/yawms/0 mas.hut/Handling unit types/yawms/0 mas.itemtype/Item types/yawms/0 mas.item/Items/yawms/0 "+
+		"base.device/Devices/yawms/0 mas.hutstack/HU type stacking/yawms/0 mas.hut/Handling unit types/yawms/0 mas.itemhut/Item HU types/yawms/0 mas.itemtype/Item types/yawms/0 mas.item/Items/yawms/0 "+
 		"base.language/Languages/yawms/0 base.role/Roles/yawms/0 base.selector/Selectors/yawms/0 base.strategy/Strategies/yawms/0 base.user/Users/yawms/0 base.warehouse/Warehouses/yawms/0" {
 		t.Errorf("collections = %s", got)
 	}
@@ -194,7 +195,7 @@ func TestIndividualCollections(t *testing.T) {
 	if got := names(`{"search":"device t"}`); got != "base.devicetype/Device types/yawms/0" {
 		t.Errorf("search = %s", got)
 	}
-	if res, err := en.Query(ctx, colls, q(`{"group":["kind"]}`)); err != nil || len(res.Groups) != 2 || res.Groups[1].Count != 14 {
+	if res, err := en.Query(ctx, colls, q(`{"group":["kind"]}`)); err != nil || len(res.Groups) != 2 || res.Groups[1].Count != 15 {
 		t.Errorf("by kind: %+v, %v", res, err)
 	}
 	devID := collectionID("base.device").Hex()

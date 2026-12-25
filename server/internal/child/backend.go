@@ -69,6 +69,8 @@ type backend interface {
 	ListSave(ctx context.Context, l *list.List, req list.SaveRequest, actor string) (list.Row, string, error)
 	// ListAction returns the record afterwards, and the action's secret if any.
 	ListAction(ctx context.Context, l *list.List, action string, req list.ActionRequest, actor string) (list.Row, string, error)
+	// ListActionData returns the data of the action's dialog for the record id.
+	ListActionData(ctx context.Context, l *list.List, action, id string) (any, error)
 	// ListVisible returns store.ErrNotFound if the companies of ctx may not see the record.
 	ListVisible(ctx context.Context, l *list.List, id string) error
 	ListDelete(ctx context.Context, l *list.List, req list.DeleteRequest, actor string) error
@@ -363,6 +365,14 @@ func (b *dbBackend) ListAction(ctx context.Context, l *list.List, action string,
 		return nil, "", err
 	}
 	return en.Action(ctx, l, action, req, actor)
+}
+
+func (b *dbBackend) ListActionData(ctx context.Context, l *list.List, action, id string) (any, error) {
+	en, err := b.engine(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return en.ActionData(ctx, l, action, id)
 }
 
 func (b *dbBackend) CountNotes(ctx context.Context, r store.RecordRef) (comments, documents int64, err error) {

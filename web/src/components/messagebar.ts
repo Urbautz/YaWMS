@@ -15,10 +15,16 @@
 // kept in the history and not announced, and that never replaces an error,
 // a message with an action, or a message younger than a few seconds.
 //
+// progress shows how far a longer job is ("Recalculate: 3 of 20"), with a
+// bar and possibly an action (Stop). It replaces whatever is shown, is not
+// kept in the history, and status does not replace it; the next message
+// (the job's result) ends it.
+//
 // Usage: messageBar.ok("Saved."), messageBar.error("…"),
 //        messageBar.ok("Link copied:", "https://…") (with a link after the text),
 //        messageBar.info("…", { label: "Cancel", run: () => … }),
-//        messageBar.status("6 rows loaded.").
+//        messageBar.status("6 rows loaded."),
+//        messageBar.progress("Recalculate: 3 of 20", 0.15, { label: "Stop", run: () => … }).
 // initMessageBar() wires up the history; call it once per page.
 
 import { byId } from "../core/dom.ts";
@@ -64,6 +70,8 @@ let action: MessageAction | undefined;
 let fadeTimer = 0;
 /** When the last message (not status) was shown (performance.now()). */
 let shownAt = -Infinity;
+/** A job's progress is shown (showProgress), until the next message. */
+let progressing = false;
 
 function elements() {
   return {
@@ -77,6 +85,7 @@ function elements() {
     log: byId("msgbar-log", HTMLElement),
     list: byId("msgbar-list", HTMLOListElement),
     clear: byId("msgbar-clear", HTMLButtonElement),
+    progress: byId("msgbar-progress", HTMLProgressElement),
     status: byId("msgbar-status", HTMLElement),
     alert: byId("msgbar-alert", HTMLElement),
   };
@@ -134,6 +143,7 @@ export function initMessageBar(): void {
     e.text.textContent = strings.ready;
     e.time.textContent = "";
     e.time.removeAttribute("datetime");
+    endProgress();
     updateCount();
     close(true);
   });
@@ -152,6 +162,7 @@ function linkElement(href: string): HTMLAnchorElement {
 
 function show(kind: MessageKind, text: string, act?: MessageAction, link?: string): void {
   const e = get();
+  endProgress();
   const entry: Entry = { kind, text, at: new Date(), ...(link ? { link } : {}) };
   history.unshift(entry);
   history.length = Math.min(history.length, historyLimit);
@@ -180,7 +191,7 @@ function show(kind: MessageKind, text: string, act?: MessageAction, link?: strin
 
 function showStatus(text: string, iconName: string): void {
   const e = get();
-  if (e.bar.dataset.kind === "error" || action || performance.now() - shownAt < fadeAfterMs) return;
+  if (progressing || e.bar.dataset.kind === "error" || action || performance.now() - shownAt < fadeAfterMs) return;
   const at = new Date();
   e.bar.dataset.kind = "none";
   e.bar.removeAttribute("data-fresh");
@@ -189,6 +200,34 @@ function showStatus(text: string, iconName: string): void {
   e.text.title = text;
   e.time.dateTime = at.toISOString();
   e.time.textContent = timeFormat.format(at);
+}
+
+function showProgress(text: string, part: number, act?: MessageAction): void {
+  const e = get();
+  const at = new Date();
+  clearTimeout(fadeTimer);
+  e.bar.dataset.kind = "none";
+  e.bar.removeAttribute("data-fresh");
+  e.icon.textContent = "progress_activity";
+  e.text.textContent = text;
+  e.text.title = text;
+  e.time.dateTime = at.toISOString();
+  e.time.textContent = timeFormat.format(at);
+  e.progress.value = Math.min(1, Math.max(0, part));
+  e.progress.hidden = false;
+  setAction(act);
+  if (!progressing) {
+    // Announced once, when it starts; the result is announced as a message.
+    e.status.textContent = "";
+    requestAnimationFrame(() => (e.status.textContent = text));
+  }
+  progressing = true;
+}
+
+function endProgress(): void {
+  if (!progressing) return;
+  progressing = false;
+  get().progress.hidden = true;
 }
 
 function setAction(act: MessageAction | undefined): void {
@@ -246,6 +285,8 @@ export const messageBar = {
   info: (text: string, act?: MessageAction, link?: string): void => show("info", text, act, link),
   /** A neutral status line, not kept in the history (see above); icon is a Material icon name. */
   status: (text: string, icon = "check"): void => showStatus(text, icon),
+  /** How far a job is (part: 0 to 1), with act, e.g. Stop; the next message ends it (see above). */
+  progress: (text: string, part: number, act?: MessageAction): void => showProgress(text, part, act),
   /** Removes the action of the latest message, once it no longer applies. */
   clearAction: (): void => setAction(undefined),
 };
