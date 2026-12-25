@@ -22,6 +22,10 @@
 //            "As of …" shows that it is on.
 // Apply (Ctrl+Enter) applies the draft, Cancel (Escape) drops it.
 //
+// Ctrl+F goes to the quick search of the list the focus is in (e.g. a
+// related list in the detail panel), else of the first list shown; where no
+// list is shown, the browser's own find stays.
+//
 // Events: "change" {filter, search, asOf} when the applied filter, search
 // or history time changes.
 
@@ -250,6 +254,12 @@ export class YawmsFilterBar extends HTMLElement {
 
   focusSearch(): void {
     this.searchInput.focus();
+    this.searchInput.select();
+  }
+
+  /** The quick search can be seen (its bar is in the shown tab, not in a closed panel). */
+  get searchShown(): boolean {
+    return this.searchInput?.checkVisibility() ?? false;
   }
 
   /** The search field and the Filter button (display: contents), to place elsewhere. */
@@ -1276,3 +1286,18 @@ function select(options: [string, string][], value: string, label: string): HTML
 }
 
 customElements.define("yawms-filterbar", YawmsFilterBar);
+
+// Ctrl+F: the quick search of the list the focus is in (the innermost one,
+// e.g. a related list in the detail panel), else of the first list shown.
+// Not from a modal dialog: the page behind it is inert.
+window.addEventListener("keydown", (ev) => {
+  if (!(ev.ctrlKey || ev.metaKey) || ev.altKey || ev.shiftKey || ev.key.toLowerCase() !== "f") return;
+  if (document.querySelector("dialog[open]")) return;
+  const bars = [...document.querySelectorAll<YawmsFilterBar>("yawms-filterbar")].filter((b) => b.searchShown);
+  const focus = document.activeElement;
+  // A bar's parent holds its whole list (toolbar, bar, grid, panel); later bars are nested deeper.
+  const bar = bars.findLast((b) => focus !== null && b.parentElement?.contains(focus)) ?? bars[0];
+  if (!bar) return;
+  ev.preventDefault();
+  bar.focusSearch();
+});

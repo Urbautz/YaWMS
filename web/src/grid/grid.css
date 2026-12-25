@@ -1706,6 +1706,22 @@ yawms-record {
   color: var(--c-accent);
 }
 
+/* the history's filter: only the changes of one field */
+.rec-hist-filter {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  margin-bottom: var(--sp-5);
+  color: var(--c-text-muted);
+  font-size: var(--fs-sm);
+
+  & .rec-input {
+    flex: 1;
+    min-width: 0;
+    max-width: 320px;
+  }
+}
+
 /* the history of a record: a timeline, newest first */
 .rec-history {
   margin: 0;

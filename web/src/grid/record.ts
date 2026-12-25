@@ -217,6 +217,9 @@ export const strings = {
   historyFailed: "The history could not be loaded.",
   historyMore: "Older changes are not shown.",
   historyEmpty: "No changes recorded.",
+  historyField: "Changed field",
+  historyAll: "All changes",
+  historyNone: "This field did not change.",
   ops: { create: "Created", update: "Changed", delete: "Deleted", baseline: "Recorded" } as Record<string, string>,
   noChanges: "No visible field changed.",
   notRecorded: "changed (value not recorded)",
@@ -323,6 +326,8 @@ export class YawmsRecord extends HTMLElement {
   private view: View = "fields";
   /** The history of the shown record, once loaded. */
   private history: { id: string; result?: HistoryResult; events?: RecordEvent[]; failed?: boolean } | undefined;
+  /** The field the history is limited to ("": all changes); it stays while other records are shown. */
+  private historyField = "";
   /** RFC 3339: the record is shown as it was then (read-only). */
   private asOf: string | undefined;
   /** The record was deleted (showDeleted): asOf is when, row its last state. */
@@ -1766,25 +1771,101 @@ export class YawmsRecord extends HTMLElement {
       this.body.replaceChildren(note(strings.historyEmpty));
       return;
     }
-    const list = document.createElement("ol");
-    list.className = "rec-history";
-    // The record's changes and the events, newest first. What was deleted
-    // with the record is not listed one by one.
+    const changes = entries.map((e, i) => this.historyChanges(e, entries[i + 1]));
+    // What was deleted with the record is not listed one by one.
     const deletedAt = entries[0]?.op === "delete" ? Date.parse(entries[0].changedAt) : NaN;
     const events = (h.events ?? []).filter((ev) => !(ev.op === "delete" && Date.parse(ev.at) === deletedAt));
-    let next = 0;
-    entries.forEach((e, i) => {
-      const at = Date.parse(e.changedAt);
-      while (next < events.length && Date.parse(events[next]!.at) > at) list.append(eventItem(events[next++]!));
-      list.append(this.historyItem(e, entries[i + 1]));
-    });
-    for (const ev of events.slice(next)) list.append(eventItem(ev));
-    this.body.replaceChildren(list);
+
+    // The filter, find as you type: the fields that changed somewhere in the
+    // history, in the form's order (and the one chosen before, for another
+    // record). Empty: all changes.
+    const changed = new Set(changes.flatMap((c) => c.items.map((x) => x.name)));
+    const options: Suggestion[] = [{ value: "", label: strings.historyAll }];
+    for (const f of this.cfg.fields) {
+      if (changed.has(f.name) || f.name === this.historyField) options.push({ value: f.name, label: f.title });
+    }
+    for (const n of changed) {
+      if (!this.cfg.fields.some((f) => f.name === n)) options.push({ value: n, label: n }); // redacted, not a field
+    }
+    const input = document.createElement("input");
+    input.type = "text";
+    input.id = `rec-hist-field-${Math.random().toString(36).slice(2, 7)}`;
+    input.className = "rec-control";
+    input.autocomplete = "off";
+    input.spellcheck = false;
+    input.placeholder = strings.historyAll;
+    const label = document.createElement("label");
+    label.htmlFor = input.id;
+    label.textContent = strings.historyField;
+    const inputBox = document.createElement("div");
+    inputBox.className = "rec-input rec-hinted";
+    inputBox.append(input, icon("arrow_drop_down", "rec-type-hint rec-caret"));
+    const filter = document.createElement("div");
+    filter.className = "rec-hist-filter";
+    filter.append(label, inputBox);
+
+    const box = document.createElement("div");
+    const draw = () => {
+      const field = this.historyField;
+      const list = document.createElement("ol");
+      list.className = "rec-history";
+      // The record's changes and the events, newest first; with a field
+      // chosen only the changes of that field.
+      const shown = field === "" ? events : [];
+      let next = 0;
+      entries.forEach((e, i) => {
+        const c = changes[i]!;
+        if (field !== "" && !c.items.some((x) => x.name === field)) return;
+        const at = Date.parse(e.changedAt);
+        while (next < shown.length && Date.parse(shown[next]!.at) > at) list.append(eventItem(shown[next++]!));
+        list.append(this.historyItem(e, c, field));
+      });
+      for (const ev of shown.slice(next)) list.append(eventItem(ev));
+      box.replaceChildren(list.childElementCount > 0 ? list : note(strings.historyNone));
+    };
+    attachChoices(
+      inputBox,
+      input,
+      () => options,
+      () => this.historyField || null,
+      (value) => {
+        if ((value ?? "") === this.historyField) return;
+        this.historyField = value ?? "";
+        draw();
+      },
+    );
+    draw();
+    this.body.replaceChildren(filter, box);
     if (h.result.more) this.body.append(note(strings.historyMore));
   }
 
-  /** One change; prev is the entry before it (older), if there is one. */
-  private historyItem(e: HistoryEntry, prev: HistoryEntry | undefined): HTMLElement {
+  /**
+   * The changes of entry e: against prev, the entry before it (older), or
+   * all values for the first one (first). None for a delete.
+   */
+  private historyChanges(e: HistoryEntry, prev: HistoryEntry | undefined): HistoryChanges {
+    const first = !prev || e.op === "create";
+    const items: HistoryChange[] = [];
+    if (e.op === "delete") return { first, items };
+    for (const f of this.cfg.fields) {
+      if (f.readOnly) continue; // managed by the store: version, times
+      const now = historyText(f, e.row);
+      if (first) {
+        if (now !== "") items.push({ name: f.name, title: f.title, now });
+      } else {
+        const before = historyText(f, prev.row);
+        if (before !== now) items.push({ name: f.name, title: f.title, before, now });
+      }
+    }
+    for (const name of e.redacted ?? []) {
+      const f = this.cfg.fields.find((x) => x.name === name);
+      items.push({ name, title: f?.title ?? name, now: strings.notRecorded });
+    }
+    return { first, items };
+  }
+
+  /** One change, with its changes c; with field, only the change of that field. */
+  private historyItem(e: HistoryEntry, c: HistoryChanges, field: string): HTMLElement {
     const li = document.createElement("li");
     li.className = `rec-hist rec-hist-${e.op}`;
     const head = document.createElement("div");
@@ -1807,27 +1888,13 @@ export class YawmsRecord extends HTMLElement {
     li.append(head);
     if (e.op === "delete") return li;
 
-    // Changes: against the previous state, or all values for the first one.
     const dl = document.createElement("dl");
     dl.className = "rec-hist-changes";
-    const first = !prev || e.op === "create";
-    for (const f of this.cfg.fields) {
-      if (f.readOnly) continue; // managed by the store: version, times
-      const now = historyText(f, e.row);
-      if (first) {
-        if (now === "") continue;
-        appendChange(dl, f.title, undefined, now);
-      } else {
-        const before = historyText(f, prev.row);
-        if (before !== now) appendChange(dl, f.title, before, now);
-      }
-    }
-    for (const name of e.redacted ?? []) {
-      const f = this.cfg.fields.find((x) => x.name === name);
-      appendChange(dl, f?.title ?? name, undefined, strings.notRecorded);
+    for (const x of c.items) {
+      if (field === "" || x.name === field) appendChange(dl, x.title, x.before, x.now);
     }
     if (dl.childElementCount > 0) li.append(dl);
-    else if (!first) {
+    else if (!c.first) {
       const p = document.createElement("p");
       p.className = "rec-help";
       p.textContent = strings.noChanges;
@@ -1983,6 +2050,20 @@ function eventItem(ev: RecordEvent): HTMLElement {
   }
   li.append(head, body);
   return li;
+}
+
+/** A field's change in a history entry: before is missing for the first entry. */
+interface HistoryChange {
+  name: string;
+  title: string;
+  before?: string;
+  now: string;
+}
+
+/** The changes of a history entry; first: all values, not a comparison. */
+interface HistoryChanges {
+  first: boolean;
+  items: HistoryChange[];
 }
 
 /** Adds "title: before → now" (or "title: now") to a change list. */
