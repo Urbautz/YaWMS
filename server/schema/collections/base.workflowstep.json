@@ -1,0 +1,48 @@
+{
+  "name": "base.workflowstep",
+  "version": 1,
+  "changelog": [
+    "v1: initial; client tasks and system actions"
+  ],
+  "history": true,
+  "jsonSchema": {
+    "bsonType": "object",
+    "description": "Workflow step: a run of the workflow goes through its steps by their sequence; a client task is done when its condition holds, a system action sets properties of records",
+    "required": ["_id", "code", "workflow", "seq", "title", "type", "list", "active", "createdAt", "updatedAt", "version"],
+    "additionalProperties": false,
+    "properties": {
+      "_id": { "bsonType": "objectId", "description": "Primary key" },
+      "code": { "bsonType": "string", "description": "Unique step code, e.g. ITEM_TYPE", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
+      "workflow": { "bsonType": "string", "description": "Code of the workflow (base.workflowdefinition)", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
+      "seq": { "bsonType": ["int", "long"], "description": "Sequence: the steps of a workflow run in this order, each number once", "minimum": 1, "maximum": 999999 },
+      "title": { "bsonType": "string", "description": "Display name", "minLength": 1, "maxLength": 100 },
+      "description": { "bsonType": "string", "description": "Optional description", "minLength": 0, "maxLength": 1000 },
+      "type": { "enum": ["clientTask", "systemAction"], "description": "clientTask: done when the condition holds; systemAction: sets the properties of set" },
+      "list": { "bsonType": "string", "description": "The list of the records the step is about: the run's object, or records related to it", "pattern": "^(ind\\.[a-zA-Z][a-zA-Z0-9_-]{0,39}|(base|mas|sys)\\.[a-z][a-z0-9]*)$" },
+      "condition": { "bsonType": "string", "description": "Client task: the condition (a filter tree as JSON) the records must meet", "minLength": 1, "maxLength": 20000 },
+      "set": {
+        "bsonType": "array",
+        "description": "System action: the properties to set",
+        "maxItems": 20,
+        "items": {
+          "bsonType": "object",
+          "required": ["field"],
+          "additionalProperties": false,
+          "properties": {
+            "field": { "bsonType": "string", "description": "Field of the list, e.g. dataStatus", "pattern": "^[a-zA-Z_][a-zA-Z0-9_]*(\\.[a-zA-Z_][a-zA-Z0-9_]*)*$", "maxLength": 100 },
+            "value": { "bsonType": "string", "description": "The value: JSON (true, 12, [\"A\"]) or a text; none clears the field", "minLength": 1, "maxLength": 1000 }
+          }
+        }
+      },
+      "active": { "bsonType": "bool", "description": "Inactive steps are left out of new runs" },
+      "workflowRuns": { "yawmsType": "workflowRuns" },
+      "createdAt": { "bsonType": "date", "description": "When the document was created" },
+      "updatedAt": { "bsonType": "date", "description": "When the document was last changed" },
+      "version": { "bsonType": ["int", "long"], "description": "Document version: 1 on creation, +1 on every change", "minimum": 1, "maximum": 9223372036854775807 }
+    }
+  },
+  "indexes": [
+    { "name": "code_unique", "keys": { "code": 1 }, "unique": true },
+    { "name": "workflow_seq_unique", "keys": { "workflow": 1, "seq": 1 }, "unique": true }
+  ]
+}

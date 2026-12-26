@@ -41,6 +41,9 @@ type HistoryEntry struct {
 	// Redacted names excluded fields this change set; their values are not
 	// recorded.
 	Redacted []string `json:"redacted,omitempty"`
+	// WorkflowRun is the code of the workflow run whose system action made
+	// the change (store.HistoryWorkflowRun).
+	WorkflowRun string `json:"workflowRun,omitempty"`
 }
 
 // HistoryResult answers a history request.
@@ -169,6 +172,7 @@ func (l *List) historyEntry(d bson.D) HistoryEntry {
 		ChangedBy: fmt.Sprint(lookup(d, "changedBy")),
 	}
 	e.Op, _ = lookup(d, "op").(string)
+	e.WorkflowRun, _ = lookup(d, store.HistoryWorkflowRun).(string)
 	switch t := lookup(d, "changedAt").(type) {
 	case bson.DateTime:
 		e.ChangedAt = formatTime(t.Time())

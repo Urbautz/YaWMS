@@ -36,8 +36,9 @@ import { announceChange, forwardMessages, loadListMeta, onRecordChange, remoteSo
 import { loadMenu } from "./menuload.ts";
 import { type MessageAction, messageBar } from "./messagebar.ts";
 import type { View } from "./newtab.ts";
-import { conditionFields } from "./conditions.ts";
+import { conditionFields, listFields } from "./conditions.ts";
 import { followNotes, noteEvents, noteTabs } from "./notes.ts";
+import { workflowTabs } from "./workflows.ts";
 import { type OpenRelated, relatedTabs } from "./related.ts";
 import { putOnScratchpad, scratchpadObject } from "./scratchpad.ts";
 import type { OpenRecord } from "./listview.ts";
@@ -190,6 +191,7 @@ export function renderRecordTab(panel: HTMLElement, template: HTMLTemplateElemen
         ? {}
         : {
             related: [
+              ...workflowTabs(meta, host.openRecord ? { openRecord: host.openRecord } : {}),
               ...noteTabs(meta),
               ...relatedTabs(meta, {
                 ...(host.openRecord ? { openRecord: host.openRecord } : {}),
@@ -199,6 +201,7 @@ export function renderRecordTab(panel: HTMLElement, template: HTMLTemplateElemen
           }),
       events: noteEvents(meta.id),
       conditions: conditionFields,
+      listFields,
       locks: meta.locks ?? [],
       actions: meta.actions ?? [],
     });

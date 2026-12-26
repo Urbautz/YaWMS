@@ -1,4 +1,5 @@
-// The condition fields of plausibility rules (base.rule when and require):
+// The condition fields of plausibility rules (base.rule when and require)
+// and of workflows (base.workflowtrigger when, base.workflowstep condition):
 // edited with the filter bar in rule mode, shown in words.
 //
 // A condition is of the list the rule is for. Besides that list's fields it
@@ -11,7 +12,7 @@ import { type CountTarget, describe, emptyFilter, fieldMap } from "../grid/filte
 import type { RuleSyntax } from "../grid/filterexpr.ts";
 import { strings as filterStrings, type YawmsFilterBar } from "../grid/filterbar.ts";
 import { icon } from "../grid/popup.ts";
-import type { ConditionFields } from "../grid/record.ts";
+import type { ConditionFields, ListFields } from "../grid/record.ts";
 import type { DataSource, FieldDef, FilterGroup, FilterNode, Limits } from "../grid/types.ts";
 import { isGroup } from "../grid/types.ts";
 import { loadListMeta, remoteSource } from "./listview.ts";
@@ -72,7 +73,6 @@ async function buildContext(list: string): Promise<RuleContext | undefined> {
 
   const counts: CountTarget[] = [];
   for (const r of root.related ?? []) {
-    if (r.with && Object.keys(r.with).length > 0) continue;
     const m = await meta(r.list);
     if (m) counts.push({ ref: `${r.list}:${r.field}`, title: r.title, fields: m.fields });
   }
@@ -107,6 +107,14 @@ function toGroup(json: string | null): FilterGroup {
   } catch {
     return emptyFilter();
   }
+}
+
+/** The properties of a list and the records its reference fields may name (RecordConfig.listFields). */
+export async function listFields(list: string): Promise<ListFields | undefined> {
+  const meta = await loadListMeta(list);
+  if (!meta) return undefined;
+  const source = remoteSource(list);
+  return { fields: meta.fields, ...(source.targets ? { targets: source.targets } : {}) };
 }
 
 export const conditionFields: ConditionFields = {

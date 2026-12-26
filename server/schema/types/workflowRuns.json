@@ -1,0 +1,13 @@
+{
+  "name": "workflowRuns",
+  "version": 1,
+  "changelog": ["v1: initial"],
+  "description": "The workflow runs a document started: codes of workflow.run, every versioned collection has it",
+  "jsonSchema": {
+    "bsonType": "array",
+    "description": "Codes of the workflow runs (workflow.run) that changes of the document started, oldest first",
+    "uniqueItems": true,
+    "maxItems": 1000,
+    "items": { "bsonType": "string", "description": "Code of a workflow run", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" }
+  }
+}

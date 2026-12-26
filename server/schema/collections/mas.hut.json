@@ -1,11 +1,12 @@
 {
   "name": "mas.hut",
-  "version": 4,
+  "version": 5,
   "changelog": [
     "v1: initial",
     "v2: optional huTypeSelector",
     "v3: huTypeSelector is a list; EUR1 and PB6440 get the selectors PALLETRACK and PICKSHELF",
-    "v4: huTypeSelector is renamed storeInSelector"
+    "v4: huTypeSelector is renamed storeInSelector",
+    "v5: optional workflowRuns, the workflow runs the document started (shared type workflowRuns)"
   ],
   "history": true,
   "jsonSchema": {
@@ -65,6 +66,7 @@
         "items": { "bsonType": "string", "description": "Selector code", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" }
       },
       "active": { "bsonType": "bool", "description": "Inactive types cannot be used for new handling units" },
+      "workflowRuns": { "yawmsType": "workflowRuns" },
       "createdAt": { "bsonType": "date", "description": "When the document was created" },
       "updatedAt": { "bsonType": "date", "description": "When the document was last changed" },
       "version": { "bsonType": ["int", "long"], "description": "Document version: 1 on creation, +1 on every change", "minimum": 1, "maximum": 9223372036854775807 }

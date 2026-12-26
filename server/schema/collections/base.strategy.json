@@ -1,9 +1,10 @@
 {
   "name": "base.strategy",
-  "version": 2,
+  "version": 3,
   "changelog": [
     "v1: initial",
-    "v2: condition"
+    "v2: condition",
+    "v3: optional workflowRuns, the workflow runs the document started (shared type workflowRuns)"
   ],
   "history": true,
   "jsonSchema": {
@@ -18,6 +19,7 @@
       "description": { "bsonType": "string", "description": "Optional description", "minLength": 0, "maxLength": 1000 },
       "type": { "bsonType": "string", "description": "The process the strategy is for", "enum": ["storeIn", "replenishment", "supply", "huType", "report"] },
       "condition": { "bsonType": "string", "description": "Optional condition, free text for now", "minLength": 0, "maxLength": 10000 },
+      "workflowRuns": { "yawmsType": "workflowRuns" },
       "createdAt": { "bsonType": "date", "description": "When the document was created" },
       "updatedAt": { "bsonType": "date", "description": "When the document was last changed" },
       "version": { "bsonType": ["int", "long"], "description": "Document version: 1 on creation, +1 on every change", "minimum": 1, "maximum": 9223372036854775807 }

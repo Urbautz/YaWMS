@@ -1,8 +1,9 @@
 {
   "name": "base.language",
-  "version": 1,
+  "version": 2,
   "changelog": [
-    "v1: initial; the ISO 639-1 languages are part of the initial data"
+    "v1: initial; the ISO 639-1 languages are part of the initial data",
+    "v2: optional workflowRuns, the workflow runs the document started (shared type workflowRuns)"
   ],
   "history": true,
   "jsonSchema": {
@@ -16,6 +17,7 @@
       "name": { "bsonType": "string", "description": "Name in English, e.g. German", "minLength": 1, "maxLength": 100 },
       "nativeName": { "bsonType": "string", "description": "Optional name in the language itself, e.g. Deutsch", "minLength": 1, "maxLength": 100 },
       "active": { "bsonType": "bool", "description": "Inactive languages cannot be given to new texts" },
+      "workflowRuns": { "yawmsType": "workflowRuns" },
       "createdAt": { "bsonType": "date", "description": "When the document was created" },
       "updatedAt": { "bsonType": "date", "description": "When the document was last changed" },
       "version": { "bsonType": ["int", "long"], "description": "Document version: 1 on creation, +1 on every change", "minimum": 1, "maximum": 9223372036854775807 }

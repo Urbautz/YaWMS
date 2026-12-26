@@ -40,8 +40,11 @@ func lookup(d bson.D, key string) any {
 }
 
 // versionOf returns the "version" field of a document, whatever its numeric type.
-func versionOf(d bson.D) int64 {
-	switch v := lookup(d, "version").(type) {
+func versionOf(d bson.D) int64 { return toInt64(lookup(d, "version")) }
+
+// toInt64 returns a whole number as stored (int32, int64 …); 0 for none.
+func toInt64(x any) int64 {
+	switch v := x.(type) {
 	case int32:
 		return int64(v)
 	case int64:

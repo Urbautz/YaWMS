@@ -1090,13 +1090,39 @@ yawms-filterbar {
     box-shadow: 0 0 0 1px var(--c-danger);
   }
 
-  & > select:first-child {
-    width: 160px;
+  & > .fb-fieldbox:first-child {
+    width: 200px;
   }
 
   & > select:nth-child(2) {
     width: 170px;
   }
+}
+
+/* A field of a condition, found as you type (filterbar.ts fieldPicker) */
+.fb-fieldbox {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+
+  & .fb-fieldinput {
+    width: 100%;
+    min-width: 0;
+    padding-right: 1.75em;
+  }
+
+  & .fb-fieldcaret {
+    position: absolute;
+    right: 4px;
+    color: var(--c-text-muted);
+    pointer-events: none;
+  }
+}
+
+.fb-value > .fb-fieldbox {
+  flex: 1;
+  min-width: 140px;
 }
 
 /* A count of a plausibility rule: "Number of [list] [where …] [≥] [n]" */

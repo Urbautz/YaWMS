@@ -1,6 +1,6 @@
 {
   "name": "base.collection",
-  "version": 7,
+  "version": 8,
   "changelog": [
     "v1: initial",
     "v2: the name of an individual collection is a property (name), required in those from before",
@@ -8,7 +8,8 @@
     "v4: collections of the area mas. (master data) can have own properties",
     "v5: property type selector",
     "v6: property type mltext (Multi Language Text)",
-    "v7: property type rows (a small table) with its columns and maxRows"
+    "v7: property type rows (a small table) with its columns and maxRows",
+    "v8: optional workflowRuns, the workflow runs the document started (shared type workflowRuns)"
   ],
   "history": true,
   "jsonSchema": {
@@ -75,6 +76,7 @@
           }
         }
       },
+      "workflowRuns": { "yawmsType": "workflowRuns" },
       "createdAt": { "bsonType": "date", "description": "When the document was created" },
       "updatedAt": { "bsonType": "date", "description": "When the document was last changed" },
       "version": { "bsonType": ["int", "long"], "description": "Document version: 1 on creation, +1 on every change", "minimum": 1, "maximum": 9223372036854775807 }

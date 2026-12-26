@@ -1,9 +1,10 @@
 {
-  "version": 3,
+  "version": 4,
   "changelog": [
     "v1: initial",
     "v2: no validator: entries keep the shape they were written with, later schema changes never apply to old entries",
-    "v3: sparse index data_record: the comments and documents of a record"
+    "v3: sparse index data_record: the comments and documents of a record",
+    "v4: optional workflowRun in an entry: the code of the workflow run (workflow.run) whose system action made the change"
   ],
   "description": "Template for every <name>.history collection. Deliberately without jsonSchema: a history entry is a snapshot of its time. Entry format: docs/DATA_MODEL.md §3.1.",
   "indexes": [

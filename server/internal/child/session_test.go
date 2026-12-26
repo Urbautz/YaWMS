@@ -712,8 +712,8 @@ func TestMenuAPI(t *testing.T) {
 	// The chosen role counts, not all roles of the user.
 	c.expect("POST", "/api/session/selection", `{"warehouse":"WH1","role":"ADMIN"}`, http.StatusNoContent)
 	body := c.expect("GET", "/api/menu", "", http.StatusOK, `"role":"ADMIN"`, `"id":"base.config"`, `"write.permissions"`)
-	if strings.Count(body, `"name":"write"`) != 18 {
-		t.Errorf("ADMIN should have write on all 13 Base and 5 Masterdata items: %s", body)
+	if strings.Count(body, `"name":"write"`) != 24 {
+		t.Errorf("ADMIN should have write on all 17 Base, 5 Masterdata and 2 Workflow items: %s", body)
 	}
 
 	// A role taken away from the user, or deleted, grants nothing.

@@ -40,7 +40,8 @@ import (
 //     field contains its value.
 //   - {"op": "count", "ref": "<list>:<field>", "where": {…}, "cmp": "gt",
 //     "value": 0} counts the records of another list that refer to this one
-//     by that field (one of the list's References), and of them those where
+//     by that field (one of the list's References; with its further fields,
+//     Reference.With, e.g. the company of an SKU), and of them those where
 //     (a filter of that list, as in the list) matches.
 
 // OpCount is the operator of the count condition of a rule.
@@ -129,7 +130,7 @@ func (c *Catalog) countRef(l *List, ref string) (Reference, *List, bool) {
 		return Reference{}, nil, false
 	}
 	for _, r := range l.References {
-		if r.List == list && r.Field == field && len(r.With) == 0 {
+		if r.List == list && r.Field == field {
 			target, ok := c.lists[r.List]
 			return r, target, ok
 		}
@@ -387,7 +388,7 @@ func (ev *evaluator) count(ctx context.Context, l *List, n *Node, state Row) (bo
 		if err != nil {
 			return false, err
 		}
-		got, err = ev.db.Collection(ref.Collection).CountDocuments(ctx, and(bson.D{{Key: ref.Field, Value: key}}, where),
+		got, err = ev.db.Collection(ref.Collection).CountDocuments(ctx, and(ref.match(key, state), where),
 			options.Count().SetLimit(limit))
 		if err != nil {
 			return false, fmt.Errorf("count %s: %w", n.Ref, err)

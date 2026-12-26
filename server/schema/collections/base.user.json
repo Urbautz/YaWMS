@@ -1,6 +1,6 @@
 {
   "name": "base.user",
-  "version": 15,
+  "version": 16,
   "changelog": [
     "v1: initial",
     "v2: optional mustChangePassword (set for the bootstrapped admin user)",
@@ -16,7 +16,8 @@
     "v12: menu point ids may contain uppercase letters (individual collections, ind.<name>)",
     "v13: optional preferences.volumeUnit: the unit volumes are shown and entered in",
     "v14: optional lastSelection.company: the company chosen at the last login, or \"*\" for any",
-    "v15: optional preferences.contentLanguage: the language Multi Language Texts are shown in"
+    "v15: optional preferences.contentLanguage: the language Multi Language Texts are shown in",
+    "v16: optional workflowRuns, the workflow runs the document started (shared type workflowRuns)"
   ],
   "history": true,
   "historyExclude": ["passwordHash"],
@@ -137,6 +138,7 @@
         }
       },
       "active": { "bsonType": "bool", "description": "Inactive users cannot log in" },
+      "workflowRuns": { "yawmsType": "workflowRuns" },
       "createdAt": { "bsonType": "date", "description": "When the document was created" },
       "updatedAt": { "bsonType": "date", "description": "When the document was last changed" },
       "version": { "bsonType": ["int", "long"], "description": "Document version: 1 on creation, +1 on every change", "minimum": 1, "maximum": 9223372036854775807 }

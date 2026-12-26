@@ -84,6 +84,13 @@ var systemLists = map[string]*List{
 	store.CollCountry:  countryList(),
 	store.CollStrategy: strategyList(),
 	store.CollSelector: selectorList(),
+	// workflow.go
+	store.CollWorkflow:        workflowList(),
+	store.CollWorkflowTrigger: workflowTriggerList(),
+	store.CollWorkflowStep:    workflowStepList(),
+	store.CollWorkflowRun:     workflowRunList(),
+	store.CollWorkflowRunStep: workflowRunStepList(),
+	store.CollNumberRange:     numberRangeList(),
 	"base.devicetype": {
 		ID:         "base.devicetype",
 		Collection: "base.devicetype",

@@ -93,10 +93,11 @@ import {
   type Use,
 } from "../grid/types.ts";
 import { actionDialogs } from "./actiondialogs.ts";
-import { conditionFields } from "./conditions.ts";
+import { conditionFields, listFields } from "./conditions.ts";
 import { type MessageAction, messageBar } from "./messagebar.ts";
 import { strings as multiStrings, outcomeMessage, runOnRows } from "./multiaction.ts";
 import { followNotes, noteEvents, noteTabs } from "./notes.ts";
+import { workflowTabs } from "./workflows.ts";
 import { type OpenRelated, relatedTabs, type Scope, scopedFields, scopedLimits, scopedSource, scopeTitle } from "./related.ts";
 import { putOnScratchpad, scratchpadObject } from "./scratchpad.ts";
 import { savedMenus } from "./viewmenu.ts";
@@ -589,6 +590,7 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
       linkFor: (id) => recordLink(meta.id, id),
       scratchpad: (row, withRemark) => void putOnScratchpad(scratchpadObject(meta, row), meta.title, withRemark),
       related: [
+        ...workflowTabs(meta, host.openRecord ? { openRecord: host.openRecord } : {}),
         ...noteTabs(meta),
         ...relatedTabs(meta, {
           ...(host.openRecord ? { openRecord: host.openRecord } : {}),
@@ -600,6 +602,7 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
       actions: meta.actions ?? [],
       dialogs: actionDialogs,
       conditions: conditionFields,
+      listFields,
     });
     followNotes(form, meta.id);
     forwardMessages(form);

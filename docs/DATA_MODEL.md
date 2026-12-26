@@ -1,6 +1,8 @@
 # YaWMS – Data Model
 
-> Status: **Draft v0.15** · Last updated: 2026-12-25
+> Status: **Draft v0.16** · Last updated: 2026-12-26
+>
+> v0.16: **workflows**. A workflow (`base.workflowdefinition`) has triggers (`base.workflowtrigger`: one list, created, changed in one property, or deleted, with an optional condition and *Only one per object*) and steps in order (`base.workflowstep`: **client tasks**, done when their condition holds, and **Update object** steps, which set properties of the object or of its related records). A trigger that fires starts a **run** (`workflow.run`) with its **run steps** (`workflow.runstep`); every versioned collection names the runs its documents started (`workflowRuns`, shared type), and a history entry names the run whose *Update object* step made the change (`history.json` v4 `workflowRun`, actor `workflow:<code>`). Runs are numbered by the **number range** `WORKFLOW_RUN` (`base.numberrange`). The workflow **Maintain item masterdata** is part of the initial data: a new item gets its item type, its measures and its handling unit types. Conditions can count relations with more than one key field (e.g. the handling unit types of an item, by company and SKU).
 >
 > v0.15: the **handling unit types of an item** (`mas.itemhut`): per item (company and SKU) and handling unit type the max. quantity, whether it was calculated, and a pattern. The item's function **Assign handling unit types** sets them all at once and can calculate the max. quantity from the measures and weights; **Recalculate max. quantity** calculates the selected entries again. Items have **This side up** (`mas.item` v3 `thisSideUp`; the upgrade gives existing items `false`).
 >
@@ -35,6 +37,7 @@
 - **Area `base.`:** the configuration: users, roles, devices, companies, … Always versioned.
 - **Area `mas.`:** the master data of goods and their handling: handling unit types, … Always versioned; admins can add own properties (§8).
 - **Area `ind.`:** the collections that admins create (§8). Their names are `ind.<name>`, in lower case: a letter, then letters, digits, `_` or `-`, at most 40 characters (older ones may keep capitals). YaWMS itself never uses this area.
+- **Area `workflow.`:** the runs of the workflows and their steps. Written only by the workflow engine (§*Workflows*), never through their lists; versioned.
 - **Area `sys.`:** everything else that YaWMS keeps for itself. What users produce while they work (comments, documents, saved views and filters) is versioned like master data. Runtime state (heartbeats, leases, logged-in sessions) changes often, so it is **not versioned** and has no history.
 - **Strict validation:** every collection except the `.history` collections (§2) has a `$jsonSchema` validator with `validationLevel: strict`, `validationAction: error` and `additionalProperties: false`. The database rejects unknown fields and wrong types.
 - **Standard fields on master data:** `_id` (ObjectId), `createdAt`, `updatedAt`, `version`. The store sets these; callers never do.
@@ -130,7 +133,7 @@ All writes to versioned collections go through the store (`server/internal/store
 | `DeleteRecord(record, expectedVersion, actor)` | For records of the lists: `DeleteVersioned`, and the same for every comment and document of the record, all in one transaction with the same time (`notes.go`) |
 
 - **One transaction:** the change and its history entry are written together. Either both happen or neither does; this is covered by an integration test. Transactions are why MongoDB must run as a replica set.
-- **`actor`** says who made the change: `user:<name>`, `apikey:<code>`, `system:dad`, `cli:<os user>`. It always comes from the authenticated session, never from client input.
+- **`actor`** says who made the change: `user:<name>`, `apikey:<code>`, `system:dad`, `cli:<os user>`, `workflow:<workflow code>` (an *Update object* step of a workflow; the entry then also names the run, `workflowRun`). It always comes from the authenticated session, never from client input.
 - **Excluded fields** (`historyExclude`, e.g. `passwordHash`) are never copied into the history. Instead, `redacted: ["passwordHash"]` records that the change set them.
 - **The history is append-only.** The application never updates or deletes history entries.
 - **Never edit versioned collections by hand** (mongosh, Compass). That bypasses the history, and nobody can detect it afterwards. Use the application or the `yawms` CLI.
@@ -150,6 +153,7 @@ All writes to versioned collections go through the store (`server/internal/store
 | `changedBy` | string | Actor, e.g. `user:admin`, `system:dad` |
 | `data` | object | Full state after the change (for `delete`, the last state), without `_id` and without excluded fields |
 | `redacted` | array of strings | Optional: excluded fields that this change set; their values are not recorded |
+| `workflowRun` | string | Optional (v4): the code of the workflow run (`workflow.run`) whose *Update object* step made the change |
 
 ### 3.2 Reading the history
 
@@ -177,32 +181,41 @@ History indexes: `docId_version_unique`, `changedAt`, `changedBy_changedAt`, and
 | Collection | Versioned | Schema version |
 |------------|-----------|----------------|
 | `base.schema` | no (managed by Dad) | 2 |
-| `base.collection` | yes | 7 |
-| `base.company` | yes | 3 |
-| `base.config` | yes | 3 |
-| `base.devicetype` | yes | 3 |
-| `base.language` | yes | 1 |
-| `base.country` | yes | 1 |
-| `base.device` | yes | 3 |
-| `base.role` | yes | 4 |
-| `base.selector` | yes | 3 |
-| `base.strategy` | yes | 2 |
-| `base.user` | yes, `passwordHash` excluded | 15 |
-| `base.warehouse` | yes | 2 |
-| `mas.hut` | yes | 4 |
-| `mas.hutstack` | yes | 1 |
-| `mas.item` | yes | 3 |
-| `mas.itemhut` | yes | 1 |
-| `mas.itemtype` | yes | 1 |
+| `base.collection` | yes | 8 |
+| `base.company` | yes | 4 |
+| `base.config` | yes | 4 |
+| `base.devicetype` | yes | 4 |
+| `base.language` | yes | 2 |
+| `base.country` | yes | 2 |
+| `base.device` | yes | 4 |
+| `base.role` | yes | 5 |
+| `base.rule` | yes | 2 |
+| `base.numberrange` | yes | 1 |
+| `base.workflowdefinition` | yes | 1 |
+| `base.workflowtrigger` | yes | 1 |
+| `base.workflowstep` | yes | 1 |
+| `base.selector` | yes | 4 |
+| `base.strategy` | yes | 3 |
+| `base.user` | yes, `passwordHash` excluded | 16 |
+| `base.warehouse` | yes | 3 |
+| `mas.hut` | yes | 5 |
+| `mas.hutstack` | yes | 2 |
+| `mas.item` | yes | 4 |
+| `mas.itemhut` | yes | 2 |
+| `mas.itemtype` | yes | 2 |
+| `workflow.run` | yes | 1 |
+| `workflow.runstep` | yes | 1 |
 | `sys.commandhistory` | no (runtime state) | 4 |
-| `sys.comment` | yes | 2 |
-| `sys.document` | yes | 2 |
+| `sys.comment` | yes | 3 |
+| `sys.document` | yes | 3 |
 | `sys.file.files`, `sys.file.chunks` | no (file content, written once) | 1 |
 | `sys.process` | no (runtime state) | 1 |
 | `sys.session` | no (runtime state) | 2 |
-| `sys.view` | yes | 2 |
-| `ind.<name>` | yes; history as chosen (§8) | 2 |
-| `<each versioned>.history` | (template `history.json`, no validator) | 3 |
+| `sys.view` | yes | 3 |
+| `ind.<name>` | yes; history as chosen (§8) | 3 |
+| `<each versioned>.history` | (template `history.json`, no validator) | 4 |
+
+**`workflowRuns`** (shared type `types/workflowRuns.json`): every versioned collection, the individual ones (`ind.<name>`) included, has this optional field: the codes of the workflow runs (`workflow.run`) that the document started, oldest first, at most 1000. Only the workflow engine writes it, in the same version as the change that started the run; lists show it read-only. A test (`TestWorkflowRuns`) fails for a versioned collection without it, so new collections get it too. v8 of `base.collection`, v4 of `base.company` … and v3 of `ind.<name>` added it; existing documents need no upgrade.
 
 ### 4.1 Type `address`
 
@@ -501,7 +514,7 @@ An **item**: the master data of goods of a company, by SKU. Menu point Masterdat
 
 Indexes: `company_sku_unique`, `company_gtin`, `otherIds_value`, `itemType`, `dataStatus`.
 
-- A field that is used **only while** a yes/no field is yes (`folded`, `nestOverheadMm`, `inner`; `list.Field.ShownIf`) is hidden in the form while it is no, and saving removes its value then.
+- A field that is used **only while** a yes/no field is yes (`folded`, `nestOverheadMm`, `inner`; `list.Field.ShownIf`) is hidden in the form while it is no, and saving removes its value then. With `ShownFor` the field depends on the values of a choice field instead (`base.workflowstep` `condition` and `set` on its `type`).
 - Removing all three values of a set of measures removes the object (`net`, not an empty `{}`).
 - Quick search: SKU, the descriptions in every language, the GTIN and the values of the other IDs.
 - The form shows the nesting and container fields together, under *Nesting*.
@@ -596,13 +609,108 @@ Indexes: `code_unique`, `collection`.
 
 - use the **fields of related records**: `itemType.assignable` is `assignable` of the item type the item names, up to 3 references away (each a field with `RefersTo`). A step takes the longest name that is a field, so `net.lengthMm` stays one field;
 - **compare a field with another** (`valueField`; `=`, `≠`, `<`, `≤`, `>`, `≥`; formula `grossWeightMg >= [netWeightMg]`). A side without a value makes the comparison false, but `=` of two empty sides and `≠` of one;
-- **count records that refer to the record** (`{"op": "count", "ref": "<list>:<field>", "where": {…}, "cmp": "gt", "value": 0}`; formula `count([Items] where abcClass = A) = 0`): one of the list's relations, filtered by `where` like that list.
+- **count records that refer to the record** (`{"op": "count", "ref": "<list>:<field>", "where": {…}, "cmp": "gt", "value": 0}`; formula `count([Items] where abcClass = A) = 0`): one of the list's relations, filtered by `where` like that list. A relation with more than one key field counts the records that match all of them, e.g. `mas.itemhut:sku` of an item: the entries with its SKU and its company.
 
 The editor is the filter bar with these additions. A rule is checked against its list when it is saved (`unknownField` … at `when`, `require`, `fields`); one that no longer fits, e.g. after a property was removed, is left out until it is corrected.
 
 **When**: on every save through a list (create, change, each record of *Save for all*), after the checks built in, before the write. Not on actions (e.g. *Assign handling unit types*), upgrades or the initial data. Errors come with `422 {"error": "invalid", "fields": {…: "rule"}, "rules": [{code, title, severity, message, fields}]}`; warnings, only where there are no errors, with `422 {"error": "warnings", "rules": […]}`, and the save again with `"confirmed": [codes]` goes through.
 
 **Not as rules** (they stay in Go): the currency of a company while its items have values (needs the value before the change), the item type tree without cycles (any depth), each stacking pair once and the same-layer types each with an entry of their own (records of the same list compared with this one), an item HU type naming an existing item and each type once (keys of two fields), the last administrator, and the checks of single fields (required, pattern, lengths, limits, time zone, references, status transitions, `excludes`).
+
+### `base.numberrange`
+A **number range**: a counter that gives out numbers one after the other. Menu point Base › Number ranges. For now just the last number; prefixes, lengths and intervals come later.
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `code` | string | Unique, e.g. `WORKFLOW_RUN` |
+| `description` | string 1–100 | optional |
+| `number` | long ≥ 0 | The last number given out; 0: none yet |
+
+Index: `code_unique`. `store.NextNumber(code)` adds one to `number` and returns it, with a new version and its history entry, in a transaction of its own. A number is never given out twice; one taken by a save that then fails stays unused (a gap).
+
+### `base.workflowdefinition`
+A **workflow**. Menu point Base › Workflows.
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `code` | string | Unique, e.g. `MAINTAIN_ITEM` |
+| `description` | string 1–100 | |
+| `active` | bool | An inactive workflow starts no runs; its open runs go on |
+
+Index: `code_unique`. A workflow named by a trigger, a step or a run cannot be deleted.
+
+### `base.workflowtrigger`
+What **starts a run** of a workflow. Menu point Base › Workflow triggers. A trigger watches one list and, for a change, one property.
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `code` | string | Unique, e.g. `ITEM_CREATED` |
+| `description` | string | optional |
+| `workflow` | string | The workflow (`base.workflowdefinition`) |
+| `list` | string | The list it watches, e.g. `mas.item`: one whose records are saved through the list; never changes |
+| `event` | `create` \| `change` \| `delete` | |
+| `field` | string | For `change` only, and required there: the property whose change fires it; a property of the list that can be changed |
+| `onePerObject` | bool | **Only one per object**: it fires at most once per record (no run of this trigger for the record yet) |
+| `when` | string | optional; a condition of the list (§`base.rule`) the record must meet: as saved, or its last state for `delete` |
+| `active` | bool | |
+
+Indexes: `code_unique`, `workflow`, `list_event`.
+
+### `base.workflowstep`
+A **step** of a workflow. Menu point Base › Workflow steps. A run does its steps one after the other, by `seq`.
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `code` | string | Unique, e.g. `ITEM_TYPE` |
+| `workflow` | string | The workflow |
+| `seq` | int 1–999999 | The order; unique per workflow |
+| `title` | string 1–100 | |
+| `description` | string | optional |
+| `type` | `clientTask` (*Client task*) \| `systemAction` (*Update object*) | Warehouse tasks, system decisions and system calls come later |
+| `list` | string | The records the step is about: the run's object if it is the object's list, else its related records of this list |
+| `condition` | string | **Done when** (client task only, required there; the form shows it only then, and a save of another type removes it): a condition of `list` |
+| `set` | `[{field, value}]` | *Update object* only, required there (shown and kept only then, like `condition`), at most 20: the properties of `list` to set. The value is typed as in a filter: a number, `true`, a JSON array, or text; empty clears the property |
+| `active` | bool | An inactive step is not part of new runs |
+
+Indexes: `code_unique`, `workflow_seq_unique`.
+
+### `workflow.run`
+A **run** of a workflow, started by a trigger. Menu point Workflow › Runs; read-only, with its run steps as a tab.
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `code` | string | The next number of the number range `WORKFLOW_RUN`: `1`, `2`, … |
+| `workflow`, `trigger` | string | |
+| `event` | string | What fired: `create`, `change`, `delete` |
+| `list`, `record` | string, objectId | The object the run is about |
+| `key` | string | optional; the object's key (e.g. the SKU), which stays when it is deleted |
+| `status` | `active` → `done` | Status field (§2.1) |
+| `doneAt` | date | optional |
+
+Indexes: `code_unique`, `record_status`, `trigger_record`, `list_status`, `workflow`.
+
+### `workflow.runstep`
+A **step of a run**, copied from the active steps of the workflow when the run starts. Menu point Workflow › Run steps; read-only.
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `run` | string | The run's code |
+| `workflow`, `step`, `seq`, `title`, `type`, `list` | | As in the step when the run started |
+| `status` | `waiting` → `active` → `wip` → `done`; `active` → `done` | Status field; the first step starts `active`, the others `waiting`. `wip` (*Work in progress*) is not used yet |
+| `activatedAt`, `doneAt` | date | optional |
+| `message` | string | optional; why the step could not be done, e.g. an update of the object that a check refused |
+
+Indexes: `run_seq`, `status_type`, `step`.
+
+### Workflows
+The engine (`list/workflow_engine.go`) runs in the session Child, in the request that saves the record.
+
+- **Start**: on a save through a list (create, change) the triggers of the list and event are checked against the record as it will be saved; a change trigger only fires when its property changes. Each trigger that fires takes a run code and adds the run, its run steps and the run code in the record's `workflowRuns` to the record's write, **in one transaction**: the record never exists without its runs. A delete trigger starts its run after the delete. Triggers whose workflow is inactive, or that no longer fit their list, are left out.
+- **Advance**: after every save, delete and function (e.g. *Assign handling unit types*), the active runs of the record and of the records it is a relation of (saving an item HU type advances its item's runs) are checked. The active step is done when it holds: a **client task** when its condition holds for the object, or for all its related records of the step's list (at least one); an **Update object** step when it has set its properties on each of them. Then the next step is activated; with none left, the run is `done`. A new run is advanced at once, so steps that already hold are done right away.
+- **Update object** steps go through the checks of the target's list (field checks, references, rules, status transitions; warnings count as confirmed) and are written as the actor `workflow:<code>`, with `workflowRun` in the history entry. Their writes start and advance runs in turn, at most 5 levels deep. A step that fails gets a `message` and is tried again at the next change of the object.
+- **Related records** of a step's list: those that refer to the object (its relations) or that it names (a property with a reference). There must be exactly one such relation, else the step stays active with a message.
+- **On the object**: the detail panel of every record has, as its first tab, **Workflows** with the runs it started (its `workflowRuns`, the newest 50), each with its workflow, status and steps (done, active, waiting, and the message of a step that could not be done). It loads again when the record or a record related to it is saved, and a run opens in a sub-tab.
+- **Not yet**: the writes inside functions (e.g. *Assign handling unit types*) start no runs, but they advance them. A run whose object is deleted stays as it is. Errors after the save are logged and never fail it.
 
 ### `base.collection`
 What admins add: one document per individual collection, and one per collection of YaWMS that has own properties or status values. Written only by `store.Live.SaveCustom`; see §8.
@@ -734,6 +842,10 @@ All writes are versioned (actor `system:dad`), so each gets a `create` or `updat
 | `mas.hutstack` | `PB6440` on `EUR1` | missing | 4 per layer, 4 layers (1,600 mm within the load height of 1,800 mm) |
 | `mas.itemtype` | the starting tree (`store/itemtypes.go`) | missing, each by code | 58 types; groups are not assignable, the types without types below them are. Store-In selectors as marked below |
 | `base.rule` | the plausibility rules of YaWMS (`store/rules.go`): `ITEM_NET_MEASURES`, `ITEM_GROSS_MEASURES`, `ITEM_INNER_MEASURES`, `ITEM_GROSS_NET`, `ITEM_INNER_LENGTH`/`_WIDTH`/`_HEIGHT`, `HUT_LOAD_LENGTH`/`_WIDTH`/`_HEIGHT`, `HUSTACK_SAME_TYPE`, `HUSTACK_SAME_LAYER` | missing, each by code; also by the upgrade that creates `base.rule` | severity `error`, English message; a rule keeps being active or not and keeps its severity |
+| `base.numberrange` | `WORKFLOW_RUN` "Codes of the workflow runs" | missing; never updated | `number: 0`; also by the upgrade that creates `base.numberrange` |
+| `base.workflowdefinition` | `MAINTAIN_ITEM` "Maintain item masterdata" (`store/workflows.go`) | missing; also by the upgrade that creates it | its trigger and steps below; each keeps being active or not |
+| `base.workflowtrigger` | `ITEM_CREATED` | missing | `mas.item`, `create`, *Only one per object* |
+| `base.workflowstep` | `ITEM_TYPE` (10) "Select Item Type", `ITEM_MEASURES` (20) "Set measures", `ITEM_HU_TYPES` (30) "Assign Handling Unit types" | missing | client tasks on `mas.item`: `itemType` is not `UNKNOWN`; the gross length, width and height are all above 0; at least one handling unit type of the item (`mas.itemhut`) |
 | `base.user` | `admin` | missing | role `ADMIN`, warehouses and companies `["*"]`, password **`wms`** (or `YAWMS_ADMIN_INITIAL_PASSWORD`), `mustChangePassword: true`; the password and `mustChangePassword` only when created |
 
 The own company and the first warehouse may be renamed and recoded; they are not recreated as long as an own company or any warehouse exists.

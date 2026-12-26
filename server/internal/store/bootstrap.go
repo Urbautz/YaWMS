@@ -165,7 +165,8 @@ var ErrNotInitialized = errors.New("the database has no initial data: start Dad 
 // 3166-1 (seedCountries), the ADMIN role, the own company, a first warehouse, the Store-In
 // selectors PALLETRACK and PICKSHELF, the handling unit types EUR1 and PB6440
 // with them and with the stacking of PB6440 on EUR1, the tree of item types
-// (seedItemTypeTree), the plausibility rules (seedRules), and the admin user.
+// (seedItemTypeTree), the plausibility rules (seedRules), the number ranges
+// and workflows (numberRangeSteps, seedWorkflows), and the admin user.
 //
 // Missing documents are created. Existing ones get the seeded values of
 // their seeded fields back; their other fields (own properties …) stay. What
@@ -322,6 +323,8 @@ func Bootstrap(ctx context.Context, s *Store, opts BootstrapOptions) (BootstrapR
 		steps = append(steps, st)
 	}
 	steps = append(steps, ruleSteps()...)
+	steps = append(steps, numberRangeSteps()...)
+	steps = append(steps, workflowSteps()...)
 	steps = append(steps, seedStep{coll: CollUser, filter: bson.D{e("username", AdminUsername)}, label: "base.user " + AdminUsername,
 		keep: []string{"passwordHash", "mustChangePassword"}, doc: func() (bson.D, error) {
 			hash, err := password.Hash(adminPassword)

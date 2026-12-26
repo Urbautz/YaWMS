@@ -55,6 +55,18 @@ func (en *Engine) Visible(ctx context.Context, l *List, id string) error {
 	return err
 }
 
+// allCompanies returns ctx unlimited: for the workflows, which work on
+// records whatever companies the user who made the change may see.
+func allCompanies(ctx context.Context) context.Context {
+	if _, limited := companiesOf(ctx); !limited {
+		return ctx
+	}
+	return context.WithValue(ctx, companiesKey{}, unlimitedCompanies{})
+}
+
+// unlimitedCompanies marks a ctx that allCompanies unlimited.
+type unlimitedCompanies struct{}
+
 // companiesOf returns the companies of ctx, and false if it is unlimited.
 func companiesOf(ctx context.Context) ([]string, bool) {
 	c, ok := ctx.Value(companiesKey{}).([]string)

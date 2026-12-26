@@ -1,0 +1,27 @@
+{
+  "name": "base.workflowdefinition",
+  "version": 1,
+  "changelog": [
+    "v1: initial; Maintain item masterdata is part of the initial data"
+  ],
+  "history": true,
+  "jsonSchema": {
+    "bsonType": "object",
+    "description": "Workflow of the warehouse: its triggers (base.workflowtrigger) start runs, which go through its steps (base.workflowstep)",
+    "required": ["_id", "code", "description", "active", "createdAt", "updatedAt", "version"],
+    "additionalProperties": false,
+    "properties": {
+      "_id": { "bsonType": "objectId", "description": "Primary key" },
+      "code": { "bsonType": "string", "description": "Unique workflow code, e.g. MAINTAIN_ITEM", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
+      "description": { "bsonType": "string", "description": "Display name", "minLength": 1, "maxLength": 100 },
+      "active": { "bsonType": "bool", "description": "Inactive workflows start no runs" },
+      "workflowRuns": { "yawmsType": "workflowRuns" },
+      "createdAt": { "bsonType": "date", "description": "When the document was created" },
+      "updatedAt": { "bsonType": "date", "description": "When the document was last changed" },
+      "version": { "bsonType": ["int", "long"], "description": "Document version: 1 on creation, +1 on every change", "minimum": 1, "maximum": 9223372036854775807 }
+    }
+  },
+  "indexes": [
+    { "name": "code_unique", "keys": { "code": 1 }, "unique": true }
+  ]
+}

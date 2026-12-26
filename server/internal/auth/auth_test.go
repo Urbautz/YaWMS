@@ -138,8 +138,8 @@ func TestMenuFor(t *testing.T) {
 			t.Errorf("menu contains %s:\n%s", unwanted, got)
 		}
 	}
-	// Nothing granted: Base and Masterdata are left out, the planned areas stay.
-	if m := MenuFor(NewPermissions(nil)); len(m) != len(Menu)-2 || m[0].ID != "topology" {
+	// Nothing granted: Base, Masterdata and Workflow are left out, the planned areas stay.
+	if m := MenuFor(NewPermissions(nil)); len(m) != len(Menu)-3 || m[0].ID != "topology" {
 		t.Errorf("empty permissions: %+v", m)
 	}
 	if m := MenuFor(NewPermissions([]string{"*"})); len(m[0].Items) != len(Menu[0].Items) {

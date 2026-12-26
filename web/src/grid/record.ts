@@ -100,6 +100,7 @@ import {
   type SaveResult,
   type Scalar,
   type TableRow,
+  type Target,
   type Use,
 } from "./types.ts";
 
@@ -236,6 +237,8 @@ export const strings = {
   notRecorded: "changed (value not recorded)",
   versionN: (v: number) => `Version ${v}`,
   system: "System",
+  workflow: (code: string) => `Workflow ${code}`,
+  run: (code: string) => `Run ${code}`,
   asOf: (t: string) => `As it was on ${t}. Past states cannot be changed.`,
   deletedState: (t: string) => `Deleted on ${t}. This is its last state; it cannot be changed.`,
   related: "Related records",
@@ -277,6 +280,14 @@ export interface RecordConfig {
   dialogs?: Record<string, ActionDialog>;
   /** Edits and shows the condition fields (type condition) of plausibility rules. */
   conditions?: ConditionFields;
+  /** The properties of list, for the fields that name one (FieldDef.fieldOf, valueFor); undefined if it cannot be read. */
+  listFields?(list: string): Promise<ListFields | undefined>;
+}
+
+/** The properties of a list, and the records its reference fields may name. */
+export interface ListFields {
+  fields: FieldDef[];
+  targets?(field: string, search: string, signal: AbortSignal): Promise<Target[]>;
 }
 
 /** The condition fields of a list of plausibility rules: of the list a field of the record names (FieldDef.conditionOf). */
@@ -371,6 +382,9 @@ export class YawmsRecord extends HTMLElement {
   private relatedOpen = -1;
   /** The record each related panel shows (its id), so it is filled again only for another one. */
   private relatedShown: string[] = [];
+  /** The properties of the lists the fields with fieldOf name, once loaded (undefined: cannot be read); being loaded in loadingFields. */
+  private listFieldsOf = new Map<string, ListFields | undefined>();
+  private loadingFields = new Set<string>();
   private relatedCounts: HTMLElement[] = [];
   /** The record the counts are for, and the timer that loads them. */
   private countsOf = "";
@@ -564,10 +578,11 @@ export class YawmsRecord extends HTMLElement {
     this.initial = Object.fromEntries(Object.entries(this.values).map(([k, x]) => [k, Array.isArray(x) ? structuredClone(x) : x]));
   }
 
-  /** Whether field f is in use: not while the yes/no field it depends on (shownIf) is no. */
+  /** Whether field f is in use: not while the yes/no field it depends on (shownIf) is no, or the choice field has none of the values shownFor. */
   private inUse(f: FieldDef): boolean {
     if (!f.shownIf) return true;
     const v = this.mode !== "view" && f.shownIf in this.values ? this.values[f.shownIf] : this.row?.[f.shownIf];
+    if (f.shownFor && f.shownFor.length > 0) return typeof v === "string" && f.shownFor.includes(v);
     return v === true;
   }
 
@@ -587,7 +602,7 @@ export class YawmsRecord extends HTMLElement {
     return this.current(f.name) !== true && this.excluded(f).some((x) => this.current(x.name) === true);
   }
 
-  /** After a yes/no field changed: shows and hides the fields that depend on one, and enables those that exclude one. */
+  /** After a yes/no field, or a choice that fields depend on, changed: shows and hides the fields that depend on one, and enables those that exclude one. */
   private updateShown(): void {
     for (const el of this.body.querySelectorAll<HTMLElement>(".rec-field[data-shown-of]")) {
       const f = this.cfg.fields.find((x) => x.name === el.dataset.shownOf);
@@ -903,6 +918,7 @@ export class YawmsRecord extends HTMLElement {
   private fieldEl(f: FieldDef): HTMLElement {
     const wrap = document.createElement("div");
     wrap.className = `rec-field rec-t-${f.type}`;
+    wrap.dataset.name = f.name;
     const id = `rec-${f.name}-${Math.random().toString(36).slice(2, 7)}`;
     const label = document.createElement("label");
     label.className = "rec-label";
@@ -999,7 +1015,8 @@ export class YawmsRecord extends HTMLElement {
     const v = this.values[f.name] ?? null;
     if (f.conditionOf) wrap.dataset.conditionOf = f.conditionOf;
     if (f.type === "condition" && this.cfg.conditions) {
-      const list = String(this.values[f.conditionOf ?? ""] ?? "");
+      // The list may not be edited (it never changes): then the record's.
+      const list = String(this.current(f.conditionOf ?? "") ?? "");
       control = list
         ? this.cfg.conditions.editor(list, typeof v === "string" && v !== "" ? v : null, (json) => this.setValue(f, json, wrap, help))
         : this.cfg.conditions.placeholder();
@@ -1018,7 +1035,7 @@ export class YawmsRecord extends HTMLElement {
       if (f.maxLength) ta.maxLength = f.maxLength;
       ta.addEventListener("input", () => this.setValue(f, ta.value, wrap, help));
       control = ta;
-    } else if (f.type === "choice" || f.type === "codes") {
+    } else if (f.type === "choice" || f.type === "codes" || (f.fieldOf && this.cfg.listFields)) {
       const input = document.createElement("input");
       input.type = "text";
       input.autocomplete = "off";
@@ -1084,6 +1101,18 @@ export class YawmsRecord extends HTMLElement {
         },
         (value) => this.setValue(f, value, wrap, help),
       );
+    } else if (f.fieldOf && this.cfg.listFields && control instanceof HTMLInputElement) {
+      const lf = this.propertiesOf(String(this.current(f.fieldOf) ?? ""));
+      attachChoices(
+        box,
+        control,
+        () => (lf ? propertyChoices(lf) : []),
+        () => {
+          const x = this.values[f.name];
+          return x === null || x === undefined || x === "" ? null : String(x);
+        },
+        (value) => this.setValue(f, value, wrap, help),
+      );
     } else if (f.refersTo && targets && control instanceof HTMLInputElement) {
       attachLookup(
         box,
@@ -1092,7 +1121,7 @@ export class YawmsRecord extends HTMLElement {
         (code) => this.setValue(f, code, wrap, help),
       );
     }
-    addTypeHint(f, box, control, f.type === "choice" || (f.refersTo !== undefined && targets !== undefined));
+    addTypeHint(f, box, control, f.type === "choice" || (f.fieldOf !== undefined && this.cfg.listFields !== undefined) || (f.refersTo !== undefined && targets !== undefined));
     wrap.append(box, help);
     return wrap;
   }
@@ -1256,8 +1285,31 @@ export class YawmsRecord extends HTMLElement {
         r[sf.name] = v;
         set(rows());
       };
+      // A property of a list (fieldOf), or a value of the property the row names (valueFor).
+      const of = sf.fieldOf ?? subs.find((s) => s.name === sf.valueFor)?.fieldOf;
+      const lf = of && this.cfg.listFields ? this.propertiesOf(String(this.current(of) ?? "")) : undefined;
+      const target = sf.valueFor ? lf?.fields.find((x) => x.name === r[sf.valueFor!]) : undefined;
+      const now = String(r[sf.name] ?? "");
+      const choices: (() => Suggestion[]) | undefined =
+        sf.fieldOf && this.cfg.listFields
+          ? () => (lf ? propertyChoices(lf) : [])
+          : target?.type === "choice"
+            ? () => (target.options ?? []).filter((o) => !o.inactive || o.value === now).map((o) => ({ value: o.value, label: o.title }))
+            : target?.type === "bool"
+              ? () => [
+                  { value: "true", label: strings.yes },
+                  { value: "false", label: strings.no },
+                ]
+              : undefined;
+      const lookup = target?.type === "code" && target.refersTo && lf?.targets ? lf.targets : undefined;
       let ctl: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
-      if (sf.type === "bool") {
+      if (choices) {
+        const t = document.createElement("input");
+        t.type = "text";
+        t.autocomplete = "off";
+        t.spellcheck = false;
+        ctl = t;
+      } else if (sf.type === "bool") {
         const b = document.createElement("input");
         b.type = "checkbox";
         b.className = "rec-check";
@@ -1303,7 +1355,41 @@ export class YawmsRecord extends HTMLElement {
       ctl.dataset.field = f.name;
       ctl.setAttribute("aria-label", label);
       cell.append(ctl);
-      if (sf.refersTo && targets && ctl instanceof HTMLInputElement) {
+      if (choices && ctl instanceof HTMLInputElement) {
+        attachChoices(
+          cell,
+          ctl,
+          choices,
+          () => {
+            const x = String(r[sf.name] ?? "");
+            return x === "" ? null : x;
+          },
+          (v) => {
+            if ((v ?? "") === String(r[sf.name] ?? "")) return;
+            changed(v ?? "");
+            // Another property: its value gets the editor of that property.
+            const at = subs.findIndex((s) => s.valueFor === sf.name);
+            if (at < 0) return;
+            draw();
+            tbody.rows[i]?.querySelectorAll<HTMLElement>(".rec-control")[at]?.focus();
+          },
+        );
+        cell.classList.add("rec-hinted");
+        cell.append(icon("arrow_drop_down", "rec-type-hint rec-caret"));
+      } else if (lookup && target && ctl instanceof HTMLInputElement) {
+        const text = ctl;
+        attachLookup(
+          cell,
+          text,
+          (search, signal) => lookup(target.name, search, signal),
+          (code) => {
+            text.value = code;
+            changed(code);
+          },
+        );
+        cell.classList.add("rec-hinted");
+        cell.append(icon("arrow_drop_down", "rec-type-hint rec-caret"));
+      } else if (sf.refersTo && targets && ctl instanceof HTMLInputElement) {
         const text = ctl;
         attachLookup(
           cell,
@@ -1379,11 +1465,39 @@ export class YawmsRecord extends HTMLElement {
     return shown.map((o) => ({ value: o.value, label: o.title, disabled: o.value !== current?.value && (o.inactive === true || !allowed.includes(o.value)) }));
   }
 
+  /**
+   * The properties of list for the fields that name one (fieldOf), if
+   * loaded; else undefined, and they are loaded and those fields drawn again.
+   */
+  private propertiesOf(list: string): ListFields | undefined {
+    const load = this.cfg.listFields;
+    if (!list || !load) return undefined;
+    if (this.listFieldsOf.has(list)) return this.listFieldsOf.get(list);
+    if (!this.loadingFields.has(list)) {
+      this.loadingFields.add(list);
+      const done = (lf: ListFields | undefined) => {
+        this.loadingFields.delete(list);
+        this.listFieldsOf.set(list, lf);
+        if (this.mode === "view") return;
+        for (const x of this.cfg.fields) if (x.fieldOf || x.fields?.some((s) => s.fieldOf)) this.redrawField(x);
+      };
+      load(list).then(done, () => done(undefined));
+    }
+    return undefined;
+  }
+
+  /** Draws field f of the form again, as it is being edited. */
+  private redrawField(f: FieldDef): void {
+    this.querySelector<HTMLElement>(`.rec-field[data-name="${CSS.escape(f.name)}"]`)?.replaceWith(this.fieldEl(f));
+  }
+
   /** Records an edit and checks it at once (shown when the field had an error, or on save). */
   private setValue(f: FieldDef, v: FieldValue, wrap: HTMLElement, help: HTMLElement): void {
     const before = this.values[f.name];
     this.values[f.name] = v;
-    if (f.type === "bool") this.updateShown();
+    // Properties of another list: offered anew.
+    if (before !== v) for (const x of this.cfg.fields) if (x.fieldOf === f.name || x.fields?.some((s) => s.fieldOf === f.name)) this.redrawField(x);
+    if (f.type === "bool" || this.cfg.fields.some((x) => x.shownIf === f.name)) this.updateShown();
     // Conditions of another list: they start anew.
     const conditions = this.cfg.fields.filter((x) => x.conditionOf === f.name);
     if (conditions.length > 0 && before !== v) {
@@ -1960,7 +2074,7 @@ export class YawmsRecord extends HTMLElement {
     const items: HistoryChange[] = [];
     if (e.op === "delete") return { first, items };
     for (const f of this.cfg.fields) {
-      if (f.readOnly) continue; // managed by the store: version, times
+      if (storeFields.has(f.name)) continue; // the entry says when, and which version
       const now = historyText(f, e.row);
       if (first) {
         if (now !== "") items.push({ name: f.name, title: f.title, now });
@@ -1992,11 +2106,18 @@ export class YawmsRecord extends HTMLElement {
     who.className = "rec-hist-who";
     who.textContent = actorName(e.changedBy);
     who.title = e.changedBy;
+    head.append(op, when, who);
+    if (e.workflowRun) {
+      const run = document.createElement("span");
+      run.className = "rec-hist-who";
+      run.textContent = strings.run(e.workflowRun);
+      head.append(run);
+    }
     const ver = document.createElement("span");
     ver.className = "rec-hist-ver";
     ver.textContent = `v${e.version}`;
     ver.title = strings.versionN(e.version);
-    head.append(op, when, who, ver);
+    head.append(ver);
     li.append(head);
     if (e.op === "delete") return li;
 
@@ -2131,10 +2252,22 @@ function saveProblem(err: unknown): string {
   return strings.why[code] ?? strings.why.other!;
 }
 
-/** "user:anna" → "anna", "system:dad" → "System"; others as they are. */
+/** The fields the store manages (list.standardFields): not changes of their own in the history. Other read-only fields are, e.g. those only YaWMS writes. */
+const storeFields = new Set(["createdAt", "updatedAt", "version"]);
+
+/** The properties of lf that can be set, by title (with the name where two have the same). */
+function propertyChoices(lf: ListFields): Suggestion[] {
+  const fields = lf.fields.filter((f) => !f.readOnly && !f.immutable && f.type !== "condition");
+  const titles = new Map<string, number>();
+  for (const f of fields) titles.set(f.title, (titles.get(f.title) ?? 0) + 1);
+  return fields.map((f) => ({ value: f.name, label: (titles.get(f.title) ?? 0) > 1 ? `${f.title} (${f.name})` : f.title, hint: f.name }));
+}
+
+/** "user:anna" → "anna", "system:dad" → "System", "workflow:X" → "Workflow X"; others as they are. */
 function actorName(actor: string): string {
   if (actor.startsWith("user:")) return actor.slice(5);
   if (actor.startsWith("system:")) return strings.system;
+  if (actor.startsWith("workflow:")) return strings.workflow(actor.slice(9));
   return actor;
 }
 

@@ -1,8 +1,9 @@
 {
   "name": "base.country",
-  "version": 1,
+  "version": 2,
   "changelog": [
-    "v1: initial; the countries of ISO 3166-1 are part of the initial data"
+    "v1: initial; the countries of ISO 3166-1 are part of the initial data",
+    "v2: optional workflowRuns, the workflow runs the document started (shared type workflowRuns)"
   ],
   "history": true,
   "jsonSchema": {
@@ -24,6 +25,7 @@
       },
       "customsUnion": { "enum": ["EU", "EAEU", "CH_LI", "GCC", "SACU"], "description": "Optional customs union the country belongs to: European Union, Eurasian Economic Union, Switzerland and Liechtenstein, Gulf Cooperation Council, Southern African Customs Union" },
       "active": { "bsonType": "bool", "description": "Inactive countries are not offered any more (addresses, country of origin)" },
+      "workflowRuns": { "yawmsType": "workflowRuns" },
       "createdAt": { "bsonType": "date", "description": "When the document was created" },
       "updatedAt": { "bsonType": "date", "description": "When the document was last changed" },
       "version": { "bsonType": ["int", "long"], "description": "Document version: 1 on creation, +1 on every change", "minimum": 1, "maximum": 9223372036854775807 }

@@ -1,0 +1,27 @@
+{
+  "name": "base.numberrange",
+  "version": 1,
+  "changelog": [
+    "v1: initial; just the last number given out for now"
+  ],
+  "history": true,
+  "jsonSchema": {
+    "bsonType": "object",
+    "description": "Number range: gives out numbers one after the other, e.g. the codes of the workflow runs",
+    "required": ["_id", "code", "number", "createdAt", "updatedAt", "version"],
+    "additionalProperties": false,
+    "properties": {
+      "_id": { "bsonType": "objectId", "description": "Primary key" },
+      "code": { "bsonType": "string", "description": "Unique code, e.g. WORKFLOW_RUN", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
+      "description": { "bsonType": "string", "description": "Optional description", "minLength": 1, "maxLength": 100 },
+      "number": { "bsonType": ["int", "long"], "description": "The last number given out; 0: none yet", "minimum": 0 },
+      "workflowRuns": { "yawmsType": "workflowRuns" },
+      "createdAt": { "bsonType": "date", "description": "When the document was created" },
+      "updatedAt": { "bsonType": "date", "description": "When the document was last changed" },
+      "version": { "bsonType": ["int", "long"], "description": "Document version: 1 on creation, +1 on every change", "minimum": 1, "maximum": 9223372036854775807 }
+    }
+  },
+  "indexes": [
+    { "name": "code_unique", "keys": { "code": 1 }, "unique": true }
+  ]
+}

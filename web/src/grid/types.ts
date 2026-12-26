@@ -111,14 +111,19 @@ export interface FieldDef {
   maxRows?: number;
   /** Put between the values of a row where rows are shown as text: "MPN:A-100", "600 × 400 × 300 mm". */
   join?: string;
-  /** The field is used only while this bool field is true: hidden otherwise, and its value removed on save. */
+  /** The field is used only while this bool field is true (with shownFor: this choice field has one of those values): hidden otherwise, and its value removed on save. */
   shownIf?: string;
+  shownFor?: string[];
   /** Bool fields that cannot be true while this bool field is (both ways): the form disables them while it is ticked. */
   excludes?: string[];
   /** The number is an amount in the currency of the company this reference field names (row[currencyKey(currencyOf)]). */
   currencyOf?: string;
   /** A condition (type condition, a filter tree as JSON) of the list this field of the record names (a plausibility rule's list). */
   conditionOf?: string;
+  /** The name of a property (one that can be changed) of the list this field of the record names; in a table, a field of the record too. */
+  fieldOf?: string;
+  /** A value, as text, of the property the sub-field valueFor of the same row names (a fieldOf field). */
+  valueFor?: string;
   /** The filter operators the field allows. */
   ops: Op[];
   groupable: boolean;
@@ -390,8 +395,10 @@ export interface HistoryEntry {
   op: "create" | "update" | "delete" | "baseline";
   /** RFC 3339. */
   changedAt: string;
-  /** Who: user:<name>, system:dad … */
+  /** Who: user:<name>, system:dad, workflow:<code> … */
   changedBy: string;
+  /** The code of the workflow run whose system action made the change. */
+  workflowRun?: string;
   /** The state after the change (for delete: the last state). */
   row: Row;
   /** Fields the change set whose values are not recorded. */

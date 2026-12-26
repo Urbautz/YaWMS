@@ -23,10 +23,14 @@ type Engine struct {
 	cat *Catalog
 	// rules are the plausibility rules (rules.go).
 	rules *ruleSet
+	// workflows are the triggers and steps of the workflows (workflow_engine.go).
+	workflows *workflowSet
 }
 
 // NewEngine returns an Engine for the lists of cat on the store's database.
-func NewEngine(s *store.Store, cat *Catalog) *Engine { return &Engine{s: s, cat: cat, rules: &ruleSet{}} }
+func NewEngine(s *store.Store, cat *Catalog) *Engine {
+	return &Engine{s: s, cat: cat, rules: &ruleSet{}, workflows: &workflowSet{}}
+}
 
 // Query runs a list request. Errors: *FilterError for an invalid request.
 func (en *Engine) Query(ctx context.Context, l *List, q Query) (Result, error) {
@@ -182,12 +186,14 @@ func (en *Engine) derivedRow(ctx context.Context, l *List, id bson.ObjectID) (Ro
 var ErrLocked = errors.New("the record is locked")
 
 // Save creates or changes a document and returns it as saved, with the
-// secret of a new document, if its list has one (List.onCreate). Errors:
+// secret of a new document, if its list has one (List.onCreate). The
+// workflow runs the change starts are written with it, and the runs it
+// concerns advance afterwards (workflow_engine.go). Errors:
 // *ValidationError, *WarningError, store.ErrVersionConflict,
-// store.ErrNotFound (also for a derived list, which has nothing to save),
-// ErrLocked.
+// store.ErrNotFound (also for a derived or read-only list, which has
+// nothing to save), ErrLocked.
 func (en *Engine) Save(ctx context.Context, l *List, req SaveRequest, actor string) (Row, string, error) {
-	if l.Derived {
+	if l.Derived || l.ReadOnly {
 		return nil, "", store.ErrNotFound
 	}
 	create := req.ID == ""
@@ -216,12 +222,23 @@ func (en *Engine) Save(ctx context.Context, l *List, req SaveRequest, actor stri
 			}
 			set, secret = append(slices.Clone(set), more...), s
 		}
-		id, err := en.s.InsertVersioned(ctx, l.Collection, nest(set), actor)
+		id := bson.NewObjectID()
+		codes, runOps, err := en.newRuns(ctx, l, store.EventCreate, id, nil, Row{"id": id.Hex()}.with(Changes{Set: set}), actor)
 		if err != nil {
+			return nil, "", fmt.Errorf("list %s: %w", l.ID, err)
+		}
+		if len(codes) > 0 {
+			set = append(slices.Clone(set), bson.E{Key: store.WorkflowRunsField, Value: withRuns(nil, codes)})
+		}
+		ops := append([]store.VersionedOp{{Coll: l.Collection, Insert: nest(append(bson.D{{Key: "_id", Value: id}}, set...))}}, runOps...)
+		if err := en.s.WriteVersioned(ctx, ops, actor); err != nil {
 			return nil, "", en.writeError(l, ch.Set, err)
 		}
 		// Not limited to ctx's companies: a new company is not yet one of them.
-		row, err := en.row(ctx, l, id.(bson.ObjectID).Hex())
+		row, err := en.row(ctx, l, id.Hex())
+		if err == nil {
+			en.afterWrite(ctx, l, id, row, newCall())
+		}
 		return row, secret, err
 	}
 
@@ -257,28 +274,44 @@ func (en *Engine) Save(ctx context.Context, l *List, req SaveRequest, actor stri
 	if l.onSave != nil {
 		ch.Set = l.onSave(slices.Clone(ch.Set), false)
 	}
-	if _, err := en.s.UpdateVersionedUnset(ctx, l.Collection, oid, req.Version, ch.Set, ch.Unset, actor); err != nil {
-		return nil, "", en.writeError(l, ch.Set, err)
+	if err := en.change(ctx, l, oid, row, req.Version, ch, actor, "", newCall()); err != nil {
+		return nil, "", err
 	}
 	row, err = en.Row(ctx, l, req.ID)
 	return row, "", err
 }
 
 // applyShownIf removes the values of the fields that are used only while a
-// bool field is true (Field.ShownIf), where it is not true after the changes
-// ch to row (the record as it is; empty for a new one): they are not set,
-// and those the record has are removed.
+// bool field is true or a choice field has certain values (Field.ShownIf,
+// ShownFor), where that is not so after the changes ch to row (the record
+// as it is; empty for a new one): they are not set, and those the record
+// has are removed.
 func (l *List) applyShownIf(row Row, ch *Changes, create bool) {
 	state := row.with(*ch)
 	for i := range l.Fields {
 		f := &l.Fields[i]
-		if f.ShownIf == "" || state[f.ShownIf] == true {
+		if f.inUse(state) {
 			continue
 		}
 		ch.Set = slices.DeleteFunc(ch.Set, func(e bson.E) bool { return e.Key == f.Name })
 		if _, has := row[f.Name]; has && !create && !slices.Contains(ch.Unset, f.Name) {
 			ch.Unset = append(ch.Unset, f.Name)
 		}
+	}
+}
+
+// inUse reports whether f is used in the record state: always, unless it
+// depends on another field (ShownIf) that is not true or has none of the
+// values ShownFor.
+func (f *Field) inUse(state Row) bool {
+	switch {
+	case f.ShownIf == "":
+		return true
+	case len(f.ShownFor) > 0:
+		v, ok := state[f.ShownIf].(string)
+		return ok && slices.Contains(f.ShownFor, v)
+	default:
+		return state[f.ShownIf] == true
 	}
 }
 
@@ -432,6 +465,11 @@ func (en *Engine) Action(ctx context.Context, l *List, name string, req ActionRe
 	secret, err := a.run(ctx, en, oid, req.Version, req.Params, actor)
 	if err != nil {
 		return nil, "", err
+	}
+	// What it wrote may finish steps of the record's runs, or of those of
+	// the records it is a relation of (workflow_engine.go).
+	if after, err := en.row(ctx, l, req.ID); err == nil {
+		en.afterWrite(ctx, l, oid, after, newCall())
 	}
 	row, err := en.Row(ctx, l, req.ID)
 	return row, secret, err

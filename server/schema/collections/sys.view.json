@@ -1,9 +1,10 @@
 {
   "name": "sys.view",
-  "version": 2,
+  "version": 3,
   "changelog": [
     "v1: initial: saved views (layouts) and filters of the object lists, personal or shared with all users; named base.view at first",
-    "v2: menu point ids may contain uppercase letters (individual collections, ind.<name>)"
+    "v2: menu point ids may contain uppercase letters (individual collections, ind.<name>)",
+    "v3: optional workflowRuns, the workflow runs the document started (shared type workflowRuns)"
   ],
   "history": true,
   "jsonSchema": {
@@ -20,6 +21,7 @@
       "owner": { "bsonType": "string", "description": "Username (base.user) of the owner; missing: shared with all users", "pattern": "^[a-z0-9][a-z0-9._@-]{0,63}$" },
       "state": { "bsonType": "string", "description": "The saved part of the list view's state, as JSON (checked against the list in Go: list.ValidateSaved)", "minLength": 2, "maxLength": 16000 },
       "default": { "bsonType": "bool", "description": "Optional, shared ones only: the default for everyone of its list and kind (at most one; users can choose their own)" },
+      "workflowRuns": { "yawmsType": "workflowRuns" },
       "createdAt": { "bsonType": "date", "description": "When the document was created" },
       "updatedAt": { "bsonType": "date", "description": "When the document was last changed" },
       "version": { "bsonType": ["int", "long"], "description": "Document version: 1 on creation, +1 on every change", "minimum": 1, "maximum": 9223372036854775807 }

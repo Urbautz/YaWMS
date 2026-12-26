@@ -105,6 +105,34 @@ func TestSchemaFiles(t *testing.T) {
 	}
 }
 
+// TestWorkflowRuns: every versioned collection, of the schema files and
+// individual ones, has workflowRuns (the type workflowRuns), so a workflow
+// run can be named in any document its change started; the schema of the
+// individual collections is the type's.
+func TestWorkflowRuns(t *testing.T) {
+	types, err := loadTypes(schema.FS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := bson.MarshalExtJSON(types["workflowRuns"], true, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(name string, s bson.D) {
+		props, _ := lookup(s, "properties").(bson.D)
+		got, err := bson.MarshalExtJSON(lookup(props, WorkflowRunsField), true, false)
+		if err != nil || string(got) != string(want) {
+			t.Errorf("%s: %s = %s, want the type workflowRuns %s", name, WorkflowRunsField, got, want)
+		}
+	}
+	for _, d := range loadDefs(t) {
+		if d.History && d.HistoryOf == "" {
+			check(d.Name, d.Schema)
+		}
+	}
+	check("individual collections", individualSchema())
+}
+
 // checkSchemaNode verifies, recursively, that every required field is declared
 // in properties and that every pattern compiles. Subschemas of anyOf, oneOf
 // and allOf may require fields declared by the enclosing node (inherited).

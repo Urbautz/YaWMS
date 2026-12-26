@@ -1,0 +1,107 @@
+/* The workflows of a record in the detail panel (workflows.ts): its runs, each with its steps. */
+
+.wf-runs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wf-run {
+  padding: var(--sp-3);
+  border: 1px solid var(--c-border);
+  border-radius: 6px;
+  background: var(--c-surface);
+
+  &.wf-done {
+    border-color: var(--c-border);
+  }
+
+  &.wf-active {
+    border-color: var(--c-accent);
+  }
+}
+
+.wf-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--sp-2);
+}
+
+.wf-name {
+  font-weight: 600;
+}
+
+.wf-code {
+  margin-left: auto;
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.wf-status {
+  padding: 0 var(--sp-2);
+  border-radius: 999px;
+  font-size: var(--fs-xs);
+  color: var(--c-text-muted);
+  background: var(--c-bg);
+
+  &.wf-active {
+    color: var(--c-on-accent);
+    background: var(--c-accent);
+  }
+}
+
+.wf-when {
+  margin: var(--sp-1) 0 0;
+  color: var(--c-text-faint);
+  font-size: var(--fs-xs);
+}
+
+.wf-steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  margin: var(--sp-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wf-step {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  column-gap: var(--sp-2);
+  font-size: var(--fs-sm);
+
+  &.wf-done {
+    color: var(--c-text-muted);
+
+    & .wf-icon {
+      color: var(--c-accent);
+    }
+  }
+
+  &.wf-active,
+  &.wf-wip {
+    font-weight: 600;
+
+    & .wf-icon {
+      color: var(--c-accent);
+    }
+  }
+
+  &.wf-waiting {
+    color: var(--c-text-faint);
+  }
+}
+
+.wf-message {
+  grid-column: 2;
+  margin: 0;
+  color: var(--c-danger);
+  font-size: var(--fs-xs);
+  font-weight: normal;
+}

@@ -77,6 +77,9 @@ func NewCatalog(defs []store.Collection, custom []store.CustomCollection) *Catal
 			}
 		}
 	}
+	for _, l := range c.lists {
+		l.addWorkflowRuns()
+	}
 	c.addReferences()
 	c.addLanguageReferences()
 	for _, l := range c.lists {
@@ -89,8 +92,14 @@ func NewCatalog(defs []store.Collection, custom []store.CustomCollection) *Catal
 	if f, ok := c.lists[store.CollSelector].Field("usableOn"); ok {
 		f.Options = c.useOptions()
 	}
+	lists := c.ruleLists()
 	if f, ok := c.lists[store.CollRule].Field("collection"); ok {
-		f.Options = c.ruleLists()
+		f.Options = lists
+	}
+	for _, id := range []string{store.CollWorkflowTrigger, store.CollWorkflowStep, store.CollWorkflowRun, store.CollWorkflowRunStep} {
+		if f, ok := c.lists[id].Field("list"); ok {
+			f.Options = lists
+		}
 	}
 	return c
 }
@@ -121,6 +130,25 @@ func (l *List) addProperties(doc store.CustomCollection, d store.Collection) {
 			l.Search = append(l.Search, name)
 		}
 	}
+}
+
+// workflowRunsField is the field of every list with the workflow runs that
+// changes of the record started (store.WorkflowRunsField); only the engine
+// writes it (workflow_engine.go).
+var workflowRunsField = Field{Name: store.WorkflowRunsField, Title: "Workflow runs", Type: TypeCodes, ReadOnly: true, Hidden: true,
+	Pattern: codePattern, MaxLength: 32}
+
+// addWorkflowRuns adds workflowRunsField before the fields managed by the
+// store (createdAt …), as every versioned collection has it.
+func (l *List) addWorkflowRuns() {
+	if _, ok := l.Field(workflowRunsField.Name); ok {
+		return
+	}
+	at := slices.IndexFunc(l.Fields, func(f Field) bool { return f.Name == createdAtField.Name })
+	if at < 0 {
+		at = len(l.Fields)
+	}
+	l.Fields = slices.Insert(l.Fields, at, workflowRunsField)
 }
 
 // findCompanyField makes the reference to base.company the CompanyField of a
@@ -270,11 +298,14 @@ func (c *Catalog) Get(id string) (*List, bool) {
 // Custom returns the documents of base.collection.
 func (c *Catalog) Custom() []store.CustomCollection { return c.custom }
 
-// System returns the lists of YaWMS that admins can add properties to, by title.
+// System returns the lists of YaWMS that admins can add properties to, by
+// title: not those YaWMS writes itself (List.ReadOnly).
 func (c *Catalog) System() []*List {
 	var out []*List
-	for id := range systemLists {
-		out = append(out, c.lists[id])
+	for id, l := range systemLists {
+		if !l.ReadOnly {
+			out = append(out, c.lists[id])
+		}
 	}
 	slices.SortFunc(out, func(a, b *List) int { return strings.Compare(a.Title, b.Title) })
 	return out

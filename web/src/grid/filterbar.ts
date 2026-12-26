@@ -55,6 +55,7 @@ import {
   withoutField,
 } from "./filter.ts";
 import { highlight, ParseError, parse, print, type RuleSyntax } from "./filterexpr.ts";
+import { attachChoices } from "./lookup.ts";
 import {
   fieldUnit,
   formatCount,
@@ -995,14 +996,8 @@ export class YawmsFilterBar extends HTMLElement {
     const f = this.byName.get(c.field) ?? this.fields[0]!;
     const k = key(path);
 
-    const fieldSel = select(
-      this.fields.map((x) => [x.name, x.title]),
-      c.field,
-      strings.field,
-    );
-    fieldSel.dataset.focus = `${k}:field`;
-    fieldSel.addEventListener("change", () => {
-      const nf = this.byName.get(fieldSel.value)!;
+    const fieldSel = fieldPicker(this.fields, c.field, strings.field, `${k}:field`, (name) => {
+      const nf = this.byName.get(name)!;
       // Keep the operator where the new field allows it.
       const op: Op = nf.ops.includes(c.op) ? c.op : (nf.ops[0] ?? "eq");
       const other = c.valueField ? this.byName.get(c.valueField) : undefined;
@@ -1033,13 +1028,9 @@ export class YawmsFilterBar extends HTMLElement {
     value.className = "fb-value";
     const others = this.rule ? this.fields.filter((g) => comparableFields(f, g, c.op)) : [];
     if (c.valueField) {
-      const other = select(
-        others.map((x) => [x.name, x.title]),
-        c.valueField,
-        strings.otherField,
+      const other = fieldPicker(others, c.valueField, strings.otherField, `${k}:v0`, (name) =>
+        this.change(path, { field: c.field, op: c.op, valueField: name }, `${k}:v0`),
       );
-      other.dataset.focus = `${k}:v0`;
-      other.addEventListener("change", () => this.change(path, { field: c.field, op: c.op, valueField: other.value }, `${k}:v0`));
       value.append(other);
     } else {
       this.valueEditor(value, c, f, path);
@@ -1423,6 +1414,35 @@ function isDay(f: FieldDef): boolean {
 
 function key(path: readonly number[]): string {
   return path.length === 0 ? "r" : `r.${path.join(".")}`;
+}
+
+/**
+ * A find-as-you-type choice of one of fields (by title), showing value;
+ * pick gets the name of another one. The input has focusKey (data-focus).
+ */
+function fieldPicker(fields: FieldDef[], value: string, label: string, focusKey: string, pick: (name: string) => void): HTMLElement {
+  const box = document.createElement("div");
+  box.className = "fb-fieldbox";
+  const input = document.createElement("input");
+  input.type = "text";
+  input.className = "fb-fieldinput";
+  input.autocomplete = "off";
+  input.spellcheck = false;
+  input.dataset.focus = focusKey;
+  input.setAttribute("aria-label", label);
+  box.append(input);
+  attachChoices(
+    box,
+    input,
+    () => fields.map((f) => ({ value: f.name, label: f.title })),
+    () => value,
+    (name) => {
+      if (name !== null && name !== value) pick(name);
+    },
+  );
+  const caret = icon("arrow_drop_down", "fb-fieldcaret");
+  box.append(caret);
+  return box;
 }
 
 function select(options: [string, string][], value: string, label: string): HTMLSelectElement {

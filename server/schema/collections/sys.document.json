@@ -1,9 +1,10 @@
 {
   "name": "sys.document",
-  "version": 2,
+  "version": 3,
   "changelog": [
     "v1: initial: documents (files) attached to the records of any list; the content is in GridFS (sys.file); named base.document at first",
-    "v2: menu point ids may contain uppercase letters (individual collections, ind.<name>)"
+    "v2: menu point ids may contain uppercase letters (individual collections, ind.<name>)",
+    "v3: optional workflowRuns, the workflow runs the document started (shared type workflowRuns)"
   ],
   "history": true,
   "jsonSchema": {
@@ -20,6 +21,7 @@
       "size": { "bsonType": ["int", "long"], "description": "Size in bytes; at most 25 MB (images 5 MB)", "minimum": 1, "maximum": 26214400 },
       "file": { "bsonType": "objectId", "description": "The content: _id in sys.file.files" },
       "author": { "bsonType": "string", "description": "Username (base.user) of who added it", "pattern": "^[a-z0-9][a-z0-9._@-]{0,63}$" },
+      "workflowRuns": { "yawmsType": "workflowRuns" },
       "createdAt": { "bsonType": "date", "description": "When the document was created" },
       "updatedAt": { "bsonType": "date", "description": "When the document was last changed" },
       "version": { "bsonType": ["int", "long"], "description": "Document version: 1 on creation, +1 on every change", "minimum": 1, "maximum": 9223372036854775807 }

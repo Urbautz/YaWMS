@@ -1,9 +1,10 @@
 {
   "name": "base.warehouse",
-  "version": 2,
+  "version": 3,
   "changelog": [
     "v1: initial",
-    "v2: address required (existing warehouses get the placeholder address, country ZZ)"
+    "v2: address required (existing warehouses get the placeholder address, country ZZ)",
+    "v3: optional workflowRuns, the workflow runs the document started (shared type workflowRuns)"
   ],
   "history": true,
   "jsonSchema": {
@@ -20,6 +21,7 @@
       "timeZone": { "bsonType": "string", "description": "IANA time zone, e.g. Europe/Berlin", "pattern": "^[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9_+-]+)*$", "maxLength": 64 },
       "gln": { "bsonType": "string", "description": "GS1 Global Location Number (13 digits)", "pattern": "^[0-9]{13}$" },
       "active": { "bsonType": "bool", "description": "Inactive warehouses cannot be worked in" },
+      "workflowRuns": { "yawmsType": "workflowRuns" },
       "createdAt": { "bsonType": "date", "description": "When the document was created" },
       "updatedAt": { "bsonType": "date", "description": "When the document was last changed" },
       "version": { "bsonType": ["int", "long"], "description": "Document version: 1 on creation, +1 on every change", "minimum": 1, "maximum": 9223372036854775807 }

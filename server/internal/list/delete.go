@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
 	"strings"
@@ -56,7 +57,7 @@ func (e *InUseError) Error() string {
 // master data, which is rarely deleted; it needs a lock or a check inside
 // the transaction once deletes become frequent.
 func (en *Engine) Delete(ctx context.Context, l *List, req DeleteRequest, actor string) error {
-	if l.Derived {
+	if l.Derived || l.ReadOnly {
 		return store.ErrNotFound
 	}
 	oid, err := bson.ObjectIDFromHex(req.ID)
@@ -116,5 +117,27 @@ func (en *Engine) Delete(ctx context.Context, l *List, req DeleteRequest, actor 
 			return &InUseError{Uses: uses}
 		}
 	}
-	return en.s.DeleteRecord(ctx, store.RecordRef{List: l.ID, Collection: l.Collection, ID: oid}, req.Version, actor)
+	last, err := en.row(ctx, l, req.ID)
+	if err != nil {
+		return err
+	}
+	if err := en.s.DeleteRecord(ctx, store.RecordRef{List: l.ID, Collection: l.Collection, ID: oid}, req.Version, actor); err != nil {
+		return err
+	}
+	en.afterDelete(ctx, l, oid, last, actor)
+	return nil
+}
+
+// afterDelete starts the runs of the delete triggers of l for the record id
+// (last: its last state), and advances the runs it concerns
+// (workflow_engine.go). Errors are logged: the delete is done.
+func (en *Engine) afterDelete(ctx context.Context, l *List, id bson.ObjectID, last Row, actor string) {
+	_, ops, err := en.newRuns(ctx, l, store.EventDelete, id, nil, last, actor)
+	if err == nil && len(ops) > 0 {
+		err = en.s.WriteVersioned(ctx, ops, actor)
+	}
+	if err != nil {
+		slog.Warn("workflow: runs of a delete", "list", l.ID, "id", id.Hex(), "err", err)
+	}
+	en.afterWrite(ctx, l, id, last, newCall())
 }

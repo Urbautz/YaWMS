@@ -35,8 +35,9 @@ const customFieldPrefix = "ind_"
 
 // individualVersion is the schema version of individual collections: raise
 // it when the fields they all have change. v2: the name is a property
-// (NameProperty), no longer a field they all have.
-const individualVersion = 2
+// (NameProperty), no longer a field they all have. v3: workflowRuns, as
+// every versioned collection (WorkflowRunsSchema).
+const individualVersion = 3
 
 // PropertyType is the data type of an own property.
 type PropertyType string
@@ -417,6 +418,25 @@ func enumOf(r StatusRules) bson.A {
 	return out
 }
 
+// WorkflowRunsField is the field of every versioned document that holds the
+// codes of the workflow runs its changes started (schema type workflowRuns).
+const WorkflowRunsField = "workflowRuns"
+
+// MaxWorkflowRuns bounds the runs a document names (maxItems of the type).
+const MaxWorkflowRuns = 1000
+
+// WorkflowRunsSchema returns the schema of WorkflowRunsField: the jsonSchema
+// of the type workflowRuns (server/schema/types), which a test keeps equal.
+func WorkflowRunsSchema() bson.D {
+	return bson.D{
+		e("bsonType", "array"),
+		e("description", "Codes of the workflow runs (workflow.run) that changes of the document started, oldest first"),
+		e("uniqueItems", true),
+		e("maxItems", int32(MaxWorkflowRuns)),
+		e("items", bson.D{e("bsonType", "string"), e("description", "Code of a workflow run"), e("pattern", codePattern)}),
+	}
+}
+
 // individualSchema is the validator of an individual collection without its
 // own properties.
 func individualSchema() bson.D {
@@ -428,6 +448,7 @@ func individualSchema() bson.D {
 		e("properties", bson.D{
 			e("_id", bson.D{e("bsonType", "objectId")}),
 			e("code", str(e("pattern", codePattern))),
+			e(WorkflowRunsField, WorkflowRunsSchema()),
 			e("createdAt", bson.D{e("bsonType", "date")}),
 			e("updatedAt", bson.D{e("bsonType", "date")}),
 			e("version", bson.D{e("bsonType", bson.A{"int", "long"}), e("minimum", int64(1))}),

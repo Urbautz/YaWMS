@@ -62,7 +62,7 @@ func verifyRule(c *Catalog, r Row) map[string]string {
 	errs := map[string]string{}
 	id, _ := r["collection"].(string)
 	l, ok := c.lists[id]
-	if !ok || l.Derived {
+	if !ok || l.Derived || l.ReadOnly {
 		errs["collection"] = ReasonInvalid
 		return errs
 	}
@@ -95,7 +95,7 @@ func verifyRule(c *Catalog, r Row) map[string]string {
 func (c *Catalog) ruleLists() []store.StatusValue {
 	var out []store.StatusValue
 	for id, l := range c.lists {
-		if !l.Derived {
+		if !l.Derived && !l.ReadOnly {
 			out = append(out, store.StatusValue{Value: id, Title: l.Title})
 		}
 	}

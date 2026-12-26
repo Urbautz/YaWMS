@@ -1,10 +1,11 @@
 {
   "name": "base.config",
-  "version": 3,
+  "version": 4,
   "changelog": [
     "v1: initial",
     "v2: JSON schema file; history enabled; createdAt added; updatedBy removed (who changed what is in base.config.history)",
-    "v3: passwordMinLength (minimum length of a new password; existing documents get 5)"
+    "v3: passwordMinLength (minimum length of a new password; existing documents get 5)",
+    "v4: optional workflowRuns, the workflow runs the document started (shared type workflowRuns)"
   ],
   "history": true,
   "jsonSchema": {
@@ -26,6 +27,7 @@
         }
       },
       "passwordMinLength": { "bsonType": ["int", "long"], "description": "Minimum length of a new password, in characters", "minimum": 1, "maximum": 1024 },
+      "workflowRuns": { "yawmsType": "workflowRuns" },
       "createdAt": { "bsonType": "date", "description": "When the document was created" },
       "updatedAt": { "bsonType": "date", "description": "When the document was last changed" },
       "version": { "bsonType": ["int", "long"], "description": "Document version: 1 on creation, +1 on every change", "minimum": 1, "maximum": 9223372036854775807 }

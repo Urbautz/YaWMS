@@ -1,8 +1,9 @@
 {
   "name": "mas.hutstack",
-  "version": 1,
+  "version": 2,
   "changelog": [
-    "v1: initial"
+    "v1: initial",
+    "v2: optional workflowRuns, the workflow runs the document started (shared type workflowRuns)"
   ],
   "history": true,
   "jsonSchema": {
@@ -23,6 +24,7 @@
         "items": { "bsonType": "string", "description": "Handling unit type code", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" }
       },
       "active": { "bsonType": "bool", "description": "Inactive entries are not used" },
+      "workflowRuns": { "yawmsType": "workflowRuns" },
       "createdAt": { "bsonType": "date", "description": "When the document was created" },
       "updatedAt": { "bsonType": "date", "description": "When the document was last changed" },
       "version": { "bsonType": ["int", "long"], "description": "Document version: 1 on creation, +1 on every change", "minimum": 1, "maximum": 9223372036854775807 }

@@ -1,10 +1,11 @@
 {
   "name": "base.devicetype",
-  "version": 3,
+  "version": 4,
   "changelog": [
     "v1: initial",
     "v2: maxWeightKg optional, for device types that carry no load (e.g. WEB)",
-    "v3: JSON schema file; history enabled"
+    "v3: JSON schema file; history enabled",
+    "v4: optional workflowRuns, the workflow runs the document started (shared type workflowRuns)"
   ],
   "history": true,
   "jsonSchema": {
@@ -24,6 +25,7 @@
         "exclusiveMinimum": true
       },
       "active": { "bsonType": "bool", "description": "Inactive types cannot be assigned to new devices" },
+      "workflowRuns": { "yawmsType": "workflowRuns" },
       "createdAt": { "bsonType": "date", "description": "When the document was created" },
       "updatedAt": { "bsonType": "date", "description": "When the document was last changed" },
       "version": { "bsonType": ["int", "long"], "description": "Document version: 1 on creation, +1 on every change", "minimum": 1, "maximum": 9223372036854775807 }

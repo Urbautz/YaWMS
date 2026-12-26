@@ -1,0 +1,49 @@
+{
+  "name": "workflow.runstep",
+  "version": 1,
+  "changelog": [
+    "v1: initial"
+  ],
+  "history": true,
+  "statuses": {
+    "status": {
+      "values": [
+        { "value": "waiting", "title": "Waiting" },
+        { "value": "active", "title": "Active" },
+        { "value": "wip", "title": "Work in progress" },
+        { "value": "done", "title": "Done" }
+      ],
+      "initial": ["waiting", "active"],
+      "transitions": { "waiting": ["active"], "active": ["wip", "done"], "wip": ["done"] }
+    }
+  },
+  "jsonSchema": {
+    "bsonType": "object",
+    "description": "Step of a workflow run: a copy of a step of the workflow (base.workflowstep) and how far it is. Written by YaWMS only",
+    "required": ["_id", "run", "workflow", "step", "seq", "title", "type", "list", "status", "createdAt", "updatedAt", "version"],
+    "additionalProperties": false,
+    "properties": {
+      "_id": { "bsonType": "objectId", "description": "Primary key" },
+      "run": { "bsonType": "string", "description": "Code of the run (workflow.run)", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
+      "workflow": { "bsonType": "string", "description": "Code of the workflow (base.workflowdefinition)", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
+      "step": { "bsonType": "string", "description": "Code of the step (base.workflowstep)", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
+      "seq": { "bsonType": ["int", "long"], "description": "Sequence of the step when the run started", "minimum": 1, "maximum": 999999 },
+      "title": { "bsonType": "string", "description": "Title of the step when the run started", "minLength": 1, "maxLength": 100 },
+      "type": { "enum": ["clientTask", "systemAction"], "description": "Type of the step when the run started" },
+      "list": { "bsonType": "string", "description": "List of the step when the run started", "pattern": "^(ind\\.[a-zA-Z][a-zA-Z0-9_-]{0,39}|(base|mas|sys)\\.[a-z][a-z0-9]*)$" },
+      "status": { "enum": ["waiting", "active", "wip", "done"], "description": "waiting: an earlier step is not done; active: it is checked at every change of the object; wip: work in progress (not used yet); done" },
+      "activatedAt": { "bsonType": "date", "description": "When the step became active" },
+      "doneAt": { "bsonType": "date", "description": "When the step was done" },
+      "message": { "bsonType": "string", "description": "Why the last check or action failed", "minLength": 1, "maxLength": 1000 },
+      "workflowRuns": { "yawmsType": "workflowRuns" },
+      "createdAt": { "bsonType": "date", "description": "When the document was created" },
+      "updatedAt": { "bsonType": "date", "description": "When the document was last changed" },
+      "version": { "bsonType": ["int", "long"], "description": "Document version: 1 on creation, +1 on every change", "minimum": 1, "maximum": 9223372036854775807 }
+    }
+  },
+  "indexes": [
+    { "name": "run_seq", "keys": { "run": 1, "seq": 1 } },
+    { "name": "status_type", "keys": { "status": 1, "type": 1 } },
+    { "name": "step", "keys": { "step": 1 } }
+  ]
+}

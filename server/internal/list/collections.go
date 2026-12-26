@@ -45,9 +45,13 @@ func collectionsList() *List {
 
 // collectionStages add the collections of YaWMS to the documents of
 // base.collection, and what the list shows but the documents do not have.
+// Not those YaWMS writes itself (List.ReadOnly): nothing can be added to them.
 func collectionStages() bson.A {
 	system := bson.A{}
 	for _, id := range slices.Sorted(maps.Keys(systemLists)) {
+		if systemLists[id].ReadOnly {
+			continue
+		}
 		system = append(system, bson.D{{Key: "collection", Value: id}, {Key: "system", Value: bson.D{
 			{Key: "_id", Value: collectionID(id)},
 			{Key: "title", Value: systemLists[id].Title},

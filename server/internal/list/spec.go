@@ -15,6 +15,7 @@ package list
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"slices"
 	"strings"
 
@@ -194,8 +195,11 @@ type Field struct {
 	Join string `json:"join,omitempty"`
 	// ShownIf names a bool field: the field is used only while that one is
 	// true. The form hides it otherwise, and a save removes its value then
-	// (Engine.Save).
-	ShownIf string `json:"shownIf,omitempty"`
+	// (Engine.Save). With ShownFor it names a choice field instead: the
+	// field is used only while that one has one of these values (e.g. the
+	// properties to set only for steps of type systemAction).
+	ShownIf  string   `json:"shownIf,omitempty"`
+	ShownFor []string `json:"shownFor,omitempty"`
 	// Excludes names bool fields that cannot be true while this bool field
 	// is: at most one of them is (both ways). The form disables the others
 	// while one is ticked; a save that has two refuses them (Engine.verify).
@@ -208,6 +212,14 @@ type Field struct {
 	// ConditionOf names the field whose value is the list a TypeCondition
 	// field is a condition of (base.rule collection).
 	ConditionOf string `json:"conditionOf,omitempty"`
+	// FieldOf names the field whose value is the list this field names a
+	// property of (base.workflowtrigger field): one that can be changed. In
+	// a table it is a field of the record, not of the row.
+	FieldOf string `json:"fieldOf,omitempty"`
+	// ValueFor names the sub-field of the same row whose value is a property
+	// (a FieldOf field): this sub-field is a value of that property, as text
+	// (base.workflowstep set.value).
+	ValueFor string `json:"valueFor,omitempty"`
 	// catalogOptions: the Options of a choice come from the catalog, not the
 	// schema (e.g. the lists of base.rule collection), so the schema has no enum.
 	catalogOptions bool
@@ -308,6 +320,9 @@ type List struct {
 	// Derived: stages compute (some of) the fields. Such a list is read-only;
 	// its documents are changed elsewhere.
 	Derived bool
+	// ReadOnly: YaWMS writes the documents (the workflow runs); the list
+	// shows them, but nothing is created, changed or deleted through it.
+	ReadOnly bool
 	// Locks keep documents from being changed or deleted through the list.
 	Locks []Lock
 	// Actions are what can be done with one document besides changing and
@@ -410,6 +425,17 @@ type Reference struct {
 	// field of this list's document (referring field → field here), for
 	// keys that are unique only together, e.g. the company of an SKU.
 	With map[string]string
+}
+
+// match is the filter of the documents that refer by r to the record state
+// (encoded) with the key key: their Field is key, their With fields those
+// of state.
+func (r Reference) match(key any, state Row) bson.D {
+	d := bson.D{{Key: r.Field, Value: key}}
+	for _, there := range slices.Sorted(maps.Keys(r.With)) {
+		d = append(d, bson.E{Key: there, Value: state[r.With[there]]})
+	}
+	return d
 }
 
 // Relation is a list of documents that refer to a document of this list

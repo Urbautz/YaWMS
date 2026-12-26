@@ -1,0 +1,35 @@
+{
+  "name": "base.workflowtrigger",
+  "version": 1,
+  "changelog": [
+    "v1: initial; the creation of an item starts Maintain item masterdata"
+  ],
+  "history": true,
+  "jsonSchema": {
+    "bsonType": "object",
+    "description": "Workflow trigger: when a record of a list is created, deleted or one of its properties changes, it starts a run of the workflow",
+    "required": ["_id", "code", "workflow", "list", "event", "onePerObject", "active", "createdAt", "updatedAt", "version"],
+    "additionalProperties": false,
+    "properties": {
+      "_id": { "bsonType": "objectId", "description": "Primary key" },
+      "code": { "bsonType": "string", "description": "Unique trigger code, e.g. ITEM_CREATED", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
+      "description": { "bsonType": "string", "description": "Optional description", "minLength": 0, "maxLength": 1000 },
+      "workflow": { "bsonType": "string", "description": "Code of the workflow it starts (base.workflowdefinition)", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
+      "list": { "bsonType": "string", "description": "The list whose records it watches, e.g. mas.item", "pattern": "^(ind\\.[a-zA-Z][a-zA-Z0-9_-]{0,39}|(base|mas|sys)\\.[a-z][a-z0-9]*)$" },
+      "event": { "enum": ["create", "change", "delete"], "description": "create: a record is created; change: its property field changes; delete: it is deleted" },
+      "field": { "bsonType": "string", "description": "For change: the property whose change fires the trigger", "pattern": "^[a-zA-Z_][a-zA-Z0-9_]*(\\.[a-zA-Z_][a-zA-Z0-9_]*)*$", "maxLength": 100 },
+      "onePerObject": { "bsonType": "bool", "description": "Only one per object: at most one run of this trigger per record" },
+      "when": { "bsonType": "string", "description": "Optional condition (a filter tree as JSON) the record must meet; none: always", "minLength": 1, "maxLength": 20000 },
+      "active": { "bsonType": "bool", "description": "Inactive triggers start no runs" },
+      "workflowRuns": { "yawmsType": "workflowRuns" },
+      "createdAt": { "bsonType": "date", "description": "When the document was created" },
+      "updatedAt": { "bsonType": "date", "description": "When the document was last changed" },
+      "version": { "bsonType": ["int", "long"], "description": "Document version: 1 on creation, +1 on every change", "minimum": 1, "maximum": 9223372036854775807 }
+    }
+  },
+  "indexes": [
+    { "name": "code_unique", "keys": { "code": 1 }, "unique": true },
+    { "name": "workflow", "keys": { "workflow": 1 } },
+    { "name": "list_event", "keys": { "list": 1, "event": 1 } }
+  ]
+}

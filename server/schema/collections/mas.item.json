@@ -1,10 +1,11 @@
 {
   "name": "mas.item",
-  "version": 3,
+  "version": 4,
   "changelog": [
     "v1: initial",
     "v2: gtin is one text of up to 20 characters; further GTINs of before are other IDs of type GTIN",
-    "v3: thisSideUp, false for the items of before"
+    "v3: thisSideUp, false for the items of before",
+    "v4: optional workflowRuns, the workflow runs the document started (shared type workflowRuns)"
   ],
   "history": true,
   "jsonSchema": {
@@ -123,6 +124,7 @@
           "insurance": { "bsonType": ["int", "long", "decimal"], "description": "Insurance value", "minimum": 0 }
         }
       },
+      "workflowRuns": { "yawmsType": "workflowRuns" },
       "createdAt": { "bsonType": "date", "description": "When the document was created" },
       "updatedAt": { "bsonType": "date", "description": "When the document was last changed" },
       "version": { "bsonType": ["int", "long"], "description": "Document version: 1 on creation, +1 on every change", "minimum": 1, "maximum": 9223372036854775807 }

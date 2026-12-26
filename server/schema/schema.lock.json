@@ -1,91 +1,107 @@
 {
   "base.collection": {
-    "version": 7,
-    "validatorSha256": "7e5a39ec3e2133b8d77e95e023cfa4aad449c6b38b2231c39f43970b63faa61d"
+    "version": 8,
+    "validatorSha256": "f8c6e3cc76fc72811318ebaec0a24137366c6725a23791aeb80a2733dae353ef"
   },
   "base.company": {
-    "version": 3,
-    "validatorSha256": "f44960777dcb7c0fdd30c37110f8b93ec136b6e709466faa60eecbcfd12aa40e"
+    "version": 4,
+    "validatorSha256": "e50265ded05b637075ef13ec59984c55537b63473353c9b09b9a87ee5c43cea4"
   },
   "base.config": {
-    "version": 3,
-    "validatorSha256": "e015ed414c4a48d8093488b33b1541ff922302ea056c9afba8cc7b6390b35c6f"
+    "version": 4,
+    "validatorSha256": "032ef4aae1a25bc72ebc4a8d41ed4643c8c5308c2de83df3f1825b79d29044e1"
   },
   "base.country": {
-    "version": 1,
-    "validatorSha256": "551735dd185db394eae440dcfd87e0c8aafe247f4c1f53ca1a4277fd06fce408"
+    "version": 2,
+    "validatorSha256": "cd53f53d1ce249a2b9156fd5e32666834422d89c92f762bf9883a3b8e60248c0"
   },
   "base.device": {
-    "version": 3,
-    "validatorSha256": "2fbc978843042eead519c3f79afdb2e3d8907ef9eba4535047a9db54fa11c95f"
+    "version": 4,
+    "validatorSha256": "c5f4bfcdde342d967362c75623441ac632dc6ab84242497cee502e0d69ee13b7"
   },
   "base.devicetype": {
-    "version": 3,
-    "validatorSha256": "658a81821c6ae6d991c3bb322647edcc6d82a6c55a846eadab103e1b6fdb0855"
+    "version": 4,
+    "validatorSha256": "75398f373f8af2582de4af112ee538311b54febe2fd3227806085c2d40ef4d46"
   },
   "base.language": {
+    "version": 2,
+    "validatorSha256": "bb8ba4fd4ed3151a03b9cf471af58356433ef56aa95c11003dbaf780752cb132"
+  },
+  "base.numberrange": {
     "version": 1,
-    "validatorSha256": "f639e264cabbd0368c54563979b2f165d3aeb12f02b7c5fed36effbb33283f55"
+    "validatorSha256": "9a25d38a2dd342ac0ce49456df9c6b93f74e0e5145b117655bde27e5d3a7d3ae"
   },
   "base.role": {
-    "version": 4,
-    "validatorSha256": "57a508546c53bc72499374a35e1e588809c4eab49a2c08386e9f0236921358b5"
+    "version": 5,
+    "validatorSha256": "27a99180d778374a8a317ec345c1a01ab8276464e0ec225b6369dea3e83becc3"
   },
   "base.rule": {
-    "version": 1,
-    "validatorSha256": "2e2e12eaaf8673b0102c348065e332338822aef0d7dca142d274c9cb6707a874"
+    "version": 2,
+    "validatorSha256": "261508e928b71a065d14fc8128793d188868e8a71fe0ec32c4bcf6937d928bcf"
   },
   "base.schema": {
     "version": 2,
     "validatorSha256": "0293fa6315faf257ca399de0d3351bbef3245f2f418b603f3bff96bd42ef75d8"
   },
   "base.selector": {
-    "version": 3,
-    "validatorSha256": "f8adc0a8a0e5eae3bc9b5e51a557265a9b9ed26cf7d393296b533fb72d4132f4"
+    "version": 4,
+    "validatorSha256": "7a5d11a13facb040637d02e2c8c046f4bd53def6f081967e23bbb1f926956ea7"
   },
   "base.strategy": {
-    "version": 2,
-    "validatorSha256": "707d0f1ab3cfce6b914374137c19b8cec739309ed17bbf30a47ed96df85a5bb0"
+    "version": 3,
+    "validatorSha256": "b6c5c6bac08fa798f52a0881ba2fc7c2f6894808de0a88af42beae53482c1afa"
   },
   "base.user": {
-    "version": 15,
-    "validatorSha256": "5a1aa28fabfed528f3cbb4d78bb57545915ca581ecf5bef8eddb17b9cbdd6912"
+    "version": 16,
+    "validatorSha256": "0a98ebeb721d836248a7a449b7d6c780ec9ed6afddce08f0aee32acb8a690a25"
   },
   "base.warehouse": {
-    "version": 2,
-    "validatorSha256": "a184c1826b58513be30a8d7e05655651b9f4da8811d2655c0ec4555b2fa2d589"
+    "version": 3,
+    "validatorSha256": "ea6504125f5a734bcffbee5e734664412e2e1546ebe6d65f1d008e01ed9ca96d"
+  },
+  "base.workflowdefinition": {
+    "version": 1,
+    "validatorSha256": "88d5e04a8bcc247922401584267e4b1e5f5fbec72aedb3d176baf4f4022604f1"
+  },
+  "base.workflowstep": {
+    "version": 1,
+    "validatorSha256": "76ba1a8d0cd8aadc6d343da506e8826df81b2caf7fc3199d722da3bc63cb5123"
+  },
+  "base.workflowtrigger": {
+    "version": 1,
+    "validatorSha256": "b1aa629f8008cdb4c13cd3f543bdb41263655c851792bded059efe12a607fe44"
   },
   "mas.hut": {
-    "version": 4,
-    "validatorSha256": "615a47864dc974a7a2dc86c39d894ef35ccec5ca4630b427800b4c7fe299d347"
+    "version": 5,
+    "validatorSha256": "5edef6d80ebd6eb1b21f89c7e4bfd7cb055ecce470ed57e2926420b7b368877e"
   },
   "mas.hutstack": {
-    "version": 1,
-    "validatorSha256": "2ea522a2a92cbe83bf3daa80e24688fed44d2703abc33b83b39d6e56aa1b55d8"
+    "version": 2,
+    "validatorSha256": "d5498dad8088dbadfa1738e7ffe59fa76de542aa4a6258a3165f9371d30665e7"
   },
   "mas.item": {
-    "version": 3,
-    "validatorSha256": "3daa7b5e8248fb23f37d1004e2ba13305e99f7a74e78592fa8bf02e6c0f83605"
+    "version": 4,
+    "validatorSha256": "683e56a953ef8d78bb6513ff07184e91ac4ea79a0b9d671f2658d11ab43e2bd2"
   },
   "mas.itemhut": {
-    "version": 1,
-    "validatorSha256": "de66acbbd144323af83dc2846e571c9a6a16739ade49b6acb749aab5b59b2077"
+    "version": 2,
+    "validatorSha256": "de43581513fb00b63142937d6422076f4231649d6395ca611cffe5b9fe4f21eb"
   },
   "mas.itemtype": {
-    "version": 1,
-    "validatorSha256": "a20f930ea8386835ebd0bdbde6bd3ad531ff52c727059f9a16607f3b085fc84c"
+    "version": 2,
+    "validatorSha256": "a418de73f52c20852f114a924471e83cc257bea79788714fda5f8c5275c3dc45"
   },
   "sys.commandhistory": {
     "version": 4,
     "validatorSha256": "83bb1a0d60e60b4076517f8cfdaf937e237602a62c015b3889f0b09b2555aec2"
   },
   "sys.comment": {
-    "version": 2,
-    "validatorSha256": "0293ff91fb55f07351c4df7bc797143eee5afb56b71953783600efee10f25baa"
+    "version": 3,
+    "validatorSha256": "e5ccdb03a97093b2e50280ebe2e11659a4579b50a00654870c39347f21bc9b5e"
   },
   "sys.document": {
-    "version": 2,
-    "validatorSha256": "2ec689558e9b51a6d80e5a0bc788f5e93a1eacadf68dc40cbaf6a3e8e84b19bd"
+    "version": 3,
+    "validatorSha256": "79f1ca1576438833b43eaff9ab5b6fc0a297eec328f442c8d96337c87d36a4ae"
   },
   "sys.file.chunks": {
     "version": 1,
@@ -104,7 +120,15 @@
     "validatorSha256": "985b72a5617ed41923ba51540433d9b30a2afd76a008109390727ba3e19f38e2"
   },
   "sys.view": {
-    "version": 2,
-    "validatorSha256": "9f0f1d0a23db2f7f0cbdbd4d94e8aa964b18d1c86146c66a055cceead41ff16b"
+    "version": 3,
+    "validatorSha256": "c54eb6965989b298f0940f66952d2f9bdc1ed57c9289533354e9840c476e3b48"
+  },
+  "workflow.run": {
+    "version": 1,
+    "validatorSha256": "368fc9ace15a94f2b05dc4f4fec90d64b22816c9bf49082ffa56d4b655aae7cd"
+  },
+  "workflow.runstep": {
+    "version": 1,
+    "validatorSha256": "4b3ecab1d1a6ccc59b2d687e9521bb724ec396e06f42e533d8273d766437011d"
   }
 }

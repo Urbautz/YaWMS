@@ -69,6 +69,10 @@ var Menu = []Area{
 		{ID: "base.language", Title: "Languages", Icon: "translate"},
 		{ID: "base.country", Title: "Countries", Icon: "flag"},
 		{ID: "base.rule", Title: "Plausibility rules", Icon: "rule"},
+		{ID: "base.workflowdefinition", Title: "Workflows", Icon: "schema"},
+		{ID: "base.workflowtrigger", Title: "Workflow triggers", Icon: "bolt"},
+		{ID: "base.workflowstep", Title: "Workflow steps", Icon: "format_list_numbered"},
+		{ID: "base.numberrange", Title: "Number ranges", Icon: "pin"},
 		{ID: "base.collection", Title: "Collections", Icon: "dataset_linked"},
 		{ID: "base.config", Title: "System configuration", Icon: "tune"},
 	}},
@@ -84,7 +88,10 @@ var Menu = []Area{
 	{ID: "inbound", Title: "Inbound", Icon: "move_to_inbox"},
 	{ID: "inventory", Title: "Inventory", Icon: "inventory_2"},
 	{ID: "outbound", Title: "Outbound", Icon: "outbox"},
-	{ID: "workflow", Title: "Workflow", Icon: "schema"},
+	{ID: "workflow", Title: "Workflow", Icon: "schema", Items: []Item{
+		{ID: "workflow.run", Title: "Runs", Icon: "play_circle"},
+		{ID: "workflow.runstep", Title: "Run steps", Icon: "checklist"},
+	}},
 }
 
 // Rights returns all rights of the menu point: the standard ones, then its

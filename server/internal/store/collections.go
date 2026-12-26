@@ -4,8 +4,8 @@ package store
 // (validators, indexes, versions) are JSON files in server/schema/collections.
 //
 // base.* holds the configuration, mas.* the master data of the goods and
-// their handling (handling unit types …), sys.* what users produce while they
-// work, and runtime state.
+// their handling (handling unit types …), workflow.* the runs of the
+// workflows, sys.* what users produce while they work, and runtime state.
 const (
 	CollSchema     = "base.schema"
 	CollCustom     = "base.collection" // individual collections, properties and status values (custom.go)
@@ -33,6 +33,18 @@ const (
 	CollSession    = "sys.session"   // logged-in browser sessions (sessions.go)
 	// CollCommandHistory is the command bar history of each user (commandhistory.go).
 	CollCommandHistory = "sys.commandhistory"
+)
+
+// The workflows (workflows.go): definitions, their triggers and steps, and
+// the runs with their steps; the number ranges give the runs their codes
+// (numberranges.go).
+const (
+	CollNumberRange     = "base.numberrange"
+	CollWorkflow        = "base.workflowdefinition"
+	CollWorkflowTrigger = "base.workflowtrigger"
+	CollWorkflowStep    = "base.workflowstep"
+	CollWorkflowRun     = "workflow.run"
+	CollWorkflowRunStep = "workflow.runstep"
 )
 
 // SelectorFields are the selector fields (they name codes of base.selector)

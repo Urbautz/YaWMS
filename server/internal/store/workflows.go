@@ -1,0 +1,169 @@
+package store
+
+import (
+	"context"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
+)
+
+// The workflows of the initial data (docs/DATA_MODEL.md, workflows): created
+// at the first start (Bootstrap) and, for a database from before the
+// workflows, by the upgrade that creates base.workflowdefinition. A
+// definition, trigger or step keeps being active or not across -init; the
+// rest comes back as seeded. How workflows run is in package list
+// (workflow_engine.go).
+
+// Values of the fields of workflows.
+const (
+	// WorkflowTrigger event
+	EventCreate = "create"
+	EventChange = "change"
+	EventDelete = "delete"
+	// WorkflowStep type
+	StepClientTask   = "clientTask"
+	StepSystemAction = "systemAction"
+	// WorkflowRun status
+	RunActive = "active"
+	RunDone   = "done"
+	// WorkflowRunStep status (RunActive, RunDone, and these)
+	RunStepWaiting = "waiting"
+	RunStepWIP     = "wip"
+)
+
+// MaintainItemWorkflow is the workflow every new item goes through.
+const MaintainItemWorkflow = "MAINTAIN_ITEM"
+
+// seedWorkflow is a workflow of the initial data with its triggers and steps.
+type seedWorkflow struct {
+	code, description string
+	triggers          []seedTrigger
+	steps             []seedWorkflowStep
+}
+
+type seedTrigger struct {
+	code, description, list, event, field string
+	onePerObject                          bool
+	when                                  any // a condition (rules.go); nil: always
+}
+
+type seedWorkflowStep struct {
+	code      string
+	seq       int64
+	title     string
+	typ, list string
+	condition any // client task: a condition (rules.go)
+}
+
+// itemMeasures: the measures of prefix (gross …) are all there and above 0.
+func itemMeasures(prefix string) any {
+	var all []any
+	for _, d := range measureNames {
+		all = append(all, ruleIs(prefix+"."+d.name, "gt", 0))
+	}
+	return ruleAnd(all...)
+}
+
+// seedWorkflows are the workflows of the initial data.
+func seedWorkflows() []seedWorkflow {
+	return []seedWorkflow{{
+		code: MaintainItemWorkflow, description: "Maintain item masterdata",
+		triggers: []seedTrigger{{code: "ITEM_CREATED", description: "A new item gets its master data maintained",
+			list: CollItem, event: EventCreate, onePerObject: true}},
+		steps: []seedWorkflowStep{
+			{code: "ITEM_TYPE", seq: 10, title: "Select Item Type", typ: StepClientTask, list: CollItem,
+				condition: ruleIs("itemType", "ne", "UNKNOWN")},
+			{code: "ITEM_MEASURES", seq: 20, title: "Set measures", typ: StepClientTask, list: CollItem,
+				condition: itemMeasures("gross")},
+			{code: "ITEM_HU_TYPES", seq: 30, title: "Assign Handling Unit types", typ: StepClientTask, list: CollItem,
+				condition: map[string]any{"op": "count", "ref": CollItemHUT + ":sku", "cmp": "gt", "value": 0}},
+		},
+	}}
+}
+
+// SeedWorkflowConditions returns the conditions of the seeded triggers (when)
+// and steps (condition) by code, with their lists. For tests in package list.
+func SeedWorkflowConditions() (map[string]string, map[string]string, error) {
+	conds, lists := map[string]string{}, map[string]string{}
+	for _, w := range seedWorkflows() {
+		for _, t := range w.triggers {
+			js, err := ruleJSON(t.when)
+			if err != nil {
+				return nil, nil, err
+			}
+			conds[t.code], lists[t.code] = js, t.list
+		}
+		for _, st := range w.steps {
+			js, err := ruleJSON(st.condition)
+			if err != nil {
+				return nil, nil, err
+			}
+			conds[st.code], lists[st.code] = js, st.list
+		}
+	}
+	return conds, lists, nil
+}
+
+// workflowSteps are the seed steps of the workflows: each definition, then
+// its steps, then its triggers.
+func workflowSteps() []seedStep {
+	keep := []string{"active"}
+	var steps []seedStep
+	for _, w := range seedWorkflows() {
+		steps = append(steps, seedStep{coll: CollWorkflow, filter: bson.D{e("code", w.code)}, label: CollWorkflow + " " + w.code, keep: keep,
+			doc: func() (bson.D, error) {
+				return bson.D{e("code", w.code), e("description", w.description), e("active", true)}, nil
+			}})
+		for _, st := range w.steps {
+			steps = append(steps, seedStep{coll: CollWorkflowStep, filter: bson.D{e("code", st.code)}, label: CollWorkflowStep + " " + st.code, keep: keep,
+				unset: []string{"set"},
+				doc: func() (bson.D, error) {
+					d := bson.D{e("code", st.code), e("workflow", w.code), e("seq", st.seq), e("title", st.title), e("type", st.typ), e("list", st.list)}
+					cond, err := ruleJSON(st.condition)
+					if err != nil {
+						return nil, err
+					}
+					if cond != "" {
+						d = append(d, e("condition", cond))
+					}
+					return append(d, e("active", true)), nil
+				}})
+		}
+		for _, t := range w.triggers {
+			st := seedStep{coll: CollWorkflowTrigger, filter: bson.D{e("code", t.code)}, label: CollWorkflowTrigger + " " + t.code, keep: keep,
+				doc: func() (bson.D, error) {
+					d := bson.D{e("code", t.code), e("description", t.description), e("workflow", w.code), e("list", t.list), e("event", t.event)}
+					if t.field != "" {
+						d = append(d, e("field", t.field))
+					}
+					when, err := ruleJSON(t.when)
+					if err != nil {
+						return nil, err
+					}
+					d = append(d, e("onePerObject", t.onePerObject))
+					if when != "" {
+						d = append(d, e("when", when))
+					}
+					return append(d, e("active", true)), nil
+				}}
+			if t.field == "" {
+				st.unset = append(st.unset, "field")
+			}
+			if t.when == nil {
+				st.unset = append(st.unset, "when")
+			}
+			steps = append(steps, st)
+		}
+	}
+	return steps
+}
+
+// upgradeWorkflow
+//
+//	v1: base.workflowdefinition is new: the workflows of YaWMS are created
+//	    at once, so new items of a database from before go through them.
+func upgradeWorkflow(ctx context.Context, s *Store, from int) error {
+	if from >= 1 {
+		return nil
+	}
+	return seedAll(ctx, s, workflowSteps())
+}

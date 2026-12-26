@@ -179,9 +179,9 @@ func (h *handler) serveList(w http.ResponseWriter, r *http.Request, rest string)
 		}
 		writeJSON(w, http.StatusOK, metaResponse{
 			Meta:          meta,
-			CanWrite:      !l.Derived && canWrite,
-			CanCreate:     !l.Derived && perms.Allows(l.ID, auth.Write),
-			CanDelete:     !l.Derived && perms.Allows(l.ID, auth.Delete),
+			CanWrite:      !l.Derived && !l.ReadOnly && canWrite,
+			CanCreate:     !l.Derived && !l.ReadOnly && perms.Allows(l.ID, auth.Write),
+			CanDelete:     !l.Derived && !l.ReadOnly && perms.Allows(l.ID, auth.Delete),
 			CanHistory:    l.History && perms.Allows(l.ID, auth.History),
 			CanShareViews: perms.Allows(l.ID, auth.Views),
 			CanComment:    !l.Derived && perms.Allows(l.ID, auth.Comment),

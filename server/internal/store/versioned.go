@@ -59,7 +59,7 @@ func (s *Store) InsertVersioned(ctx context.Context, coll string, doc bson.D, ac
 		return nil, err
 	}
 	err = s.inTransaction(ctx, func(ctx context.Context) error {
-		return s.insertOne(ctx, d, id, full, fields, now, actor)
+		return s.insertOne(ctx, d, id, full, fields, now, actor, "")
 	})
 	if err != nil {
 		return nil, fmt.Errorf("insert into %s: %w", coll, err)
@@ -90,12 +90,13 @@ func (d Collection) newDocument(doc bson.D, now time.Time, actor string) (any, b
 	return id, full, fields, nil
 }
 
-// insertOne is the body of InsertVersioned, inside a transaction.
-func (s *Store) insertOne(ctx context.Context, d Collection, id any, full, fields bson.D, now time.Time, actor string) error {
+// insertOne is the body of InsertVersioned, inside a transaction; run is
+// the workflow run that makes the change (VersionedOp.Run), if any.
+func (s *Store) insertOne(ctx context.Context, d Collection, id any, full, fields bson.D, now time.Time, actor, run string) error {
 	if _, err := s.db.Collection(d.Name).InsertOne(ctx, full); err != nil {
 		return err
 	}
-	return s.insertHistory(ctx, d, id, 1, "create", now, actor, full, topLevelKeys(fields))
+	return s.insertHistory(ctx, d, id, 1, "create", now, actor, run, full, topLevelKeys(fields))
 }
 
 // VersionedOp is one write of WriteVersioned on a versioned collection:
@@ -111,6 +112,9 @@ type VersionedOp struct {
 	Set     bson.D
 	Unset   []string
 	Delete  bool
+	// Run is the code of the workflow run (workflow.run) whose system
+	// action makes the write: its history entry names it (workflowRun).
+	Run string
 }
 
 // WriteVersioned makes the writes ops, in order, in one transaction and at
@@ -147,11 +151,11 @@ func (s *Store) WriteVersioned(ctx context.Context, ops []VersionedOp, actor str
 			var err error
 			switch {
 			case op.Insert != nil:
-				err = s.insertOne(ctx, defs[i], inserts[i].id, inserts[i].full, inserts[i].fields, now, actor)
+				err = s.insertOne(ctx, defs[i], inserts[i].id, inserts[i].full, inserts[i].fields, now, actor, op.Run)
 			case op.Delete:
-				err = s.deleteOne(ctx, defs[i], op.ID, op.Version, now, actor)
+				err = s.deleteOneRun(ctx, defs[i], op.ID, op.Version, now, actor, op.Run)
 			default:
-				_, err = s.updateOne(ctx, defs[i], op.ID, op.Version, op.Set, op.Unset, now, actor)
+				_, err = s.updateOneRun(ctx, defs[i], op.ID, op.Version, op.Set, op.Unset, now, actor, op.Run)
 			}
 			if err != nil {
 				return fmt.Errorf("%s %v: %w", op.Coll, op.ID, err)
@@ -198,6 +202,11 @@ func (s *Store) UpdateVersionedUnset(ctx context.Context, coll string, id any, e
 
 // updateOne is the body of UpdateVersionedUnset, inside a transaction.
 func (s *Store) updateOne(ctx context.Context, d Collection, id any, expectedVersion int64, set bson.D, unset []string, now time.Time, actor string) (int64, error) {
+	return s.updateOneRun(ctx, d, id, expectedVersion, set, unset, now, actor, "")
+}
+
+// updateOneRun is updateOne by the workflow run run ("": none).
+func (s *Store) updateOneRun(ctx context.Context, d Collection, id any, expectedVersion int64, set bson.D, unset []string, now time.Time, actor, run string) (int64, error) {
 	coll := d.Name
 	if len(set) == 0 && len(unset) == 0 {
 		return 0, fmt.Errorf("%s: nothing to update", coll)
@@ -247,7 +256,7 @@ func (s *Store) updateOne(ctx context.Context, d Collection, id any, expectedVer
 		return 0, err
 	}
 	newVersion := versionOf(after)
-	return newVersion, s.insertHistory(ctx, d, id, newVersion, "update", now, actor, after, append(topLevelKeys(set), unset...))
+	return newVersion, s.insertHistory(ctx, d, id, newVersion, "update", now, actor, run, after, append(topLevelKeys(set), unset...))
 }
 
 // DeleteVersioned removes the document if its version is still
@@ -270,6 +279,11 @@ func (s *Store) DeleteVersioned(ctx context.Context, coll string, id any, expect
 
 // deleteOne is the body of DeleteVersioned, inside a transaction.
 func (s *Store) deleteOne(ctx context.Context, d Collection, id any, expectedVersion int64, now time.Time, actor string) error {
+	return s.deleteOneRun(ctx, d, id, expectedVersion, now, actor, "")
+}
+
+// deleteOneRun is deleteOne by the workflow run run ("": none).
+func (s *Store) deleteOneRun(ctx context.Context, d Collection, id any, expectedVersion int64, now time.Time, actor, run string) error {
 	c := s.db.Collection(d.Name)
 	var before bson.D
 	err := c.FindOneAndDelete(ctx, bson.D{e("_id", id), e("version", expectedVersion)}).Decode(&before)
@@ -279,7 +293,7 @@ func (s *Store) deleteOne(ctx context.Context, d Collection, id any, expectedVer
 	if err != nil {
 		return err
 	}
-	return s.insertHistory(ctx, d, id, versionOf(before)+1, "delete", now, actor, before, nil)
+	return s.insertHistory(ctx, d, id, versionOf(before)+1, "delete", now, actor, run, before, nil)
 }
 
 func (s *Store) versioned(coll, actor string) (Collection, error) {
@@ -318,11 +332,14 @@ func notFoundOrConflict(ctx context.Context, c *mongo.Collection, id any) error 
 	return ErrNotFound
 }
 
-func (s *Store) insertHistory(ctx context.Context, d Collection, id any, version int64, op string, at time.Time, actor string, state bson.D, changed []string) error {
+func (s *Store) insertHistory(ctx context.Context, d Collection, id any, version int64, op string, at time.Time, actor, run string, state bson.D, changed []string) error {
 	if !d.History {
 		return nil
 	}
 	entry := historyEntry(id, version, op, at, actor, state, d.HistoryExclude, changed)
+	if run != "" {
+		entry = append(entry, e(HistoryWorkflowRun, run))
+	}
 	if _, err := s.db.Collection(d.Name+historySuffix).InsertOne(ctx, entry); err != nil {
 		return fmt.Errorf("write history: %w", err)
 	}
@@ -358,6 +375,10 @@ func historyEntry(id any, version int64, op string, at time.Time, actor string, 
 	}
 	return entry
 }
+
+// HistoryWorkflowRun is the field of a history entry that names the
+// workflow run (workflow.run) whose system action made the change.
+const HistoryWorkflowRun = "workflowRun"
 
 // topLevelKeys returns the first path segment of each key ("a.b" → "a").
 func topLevelKeys(d bson.D) []string {
