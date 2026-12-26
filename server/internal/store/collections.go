@@ -20,6 +20,7 @@ const (
 	CollSelector   = "base.selector" // which strategy a process uses
 	CollLanguage   = "base.language" // the languages of Multi Language Texts (languages.go)
 	CollCountry    = "base.country"  // the countries of ISO 3166-1 (countries.go)
+	CollRule       = "base.rule"     // plausibility rules checked when records are saved (rules.go)
 	CollHUType     = "mas.hut"       // handling unit types (pallets, boxes …)
 	CollHUStack    = "mas.hutstack"  // which handling unit types go on or into which
 	CollItemType   = "mas.itemtype"  // the tree of item types (goods, handling unit types …)

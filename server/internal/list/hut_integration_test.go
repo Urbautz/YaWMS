@@ -67,14 +67,14 @@ func TestHandlingUnitTypes(t *testing.T) {
 		t.Errorf("stored = %v", stored)
 	}
 	// The load space of a box cannot be higher than the box.
-	if _, err := saveRow(ctx, en, huts, SaveRequest{ID: a["id"].(string), Version: 1, Values: vals(`{"loadSpace.heightMm":301}`)}, "user:test"); !refused(err, "loadSpace.heightMm", ReasonExceedsOutside) {
+	if _, err := saveRow(ctx, en, huts, SaveRequest{ID: a["id"].(string), Version: 1, Values: vals(`{"loadSpace.heightMm":301}`)}, "user:test"); !refused(err, "loadSpace.heightMm", ReasonRule) {
 		t.Errorf("load space above the box: %v", err)
 	}
 
 	stack := func(js string) (Row, error) {
 		return saveRow(ctx, en, stacks, SaveRequest{Values: vals(js)}, "user:test")
 	}
-	if _, err := stack(`{"upper":"BOXA","lower":"BOXA","perLayer":1,"maxLayers":1}`); !refused(err, "lower", ReasonSameType) {
+	if _, err := stack(`{"upper":"BOXA","lower":"BOXA","perLayer":1,"maxLayers":1}`); !refused(err, "lower", ReasonRule) {
 		t.Errorf("same type: %v", err)
 	}
 	if _, err := stack(`{"upper":"BOXA","lower":"NOPE","perLayer":1,"maxLayers":1}`); !refused(err, "lower", ReasonNoReference) {
@@ -101,7 +101,7 @@ func TestHandlingUnitTypes(t *testing.T) {
 	if _, err := saveRow(ctx, en, stacks, same, "user:test"); !refused(err, "sameLayer", ReasonNotOnLower) {
 		t.Errorf("same layer without an entry: %v", err)
 	}
-	if _, err := saveRow(ctx, en, stacks, SaveRequest{ID: onEUR["id"].(string), Version: 1, Values: vals(`{"sameLayer":["BOXA"]}`)}, "user:test"); !refused(err, "sameLayer", ReasonSameType) {
+	if _, err := saveRow(ctx, en, stacks, SaveRequest{ID: onEUR["id"].(string), Version: 1, Values: vals(`{"sameLayer":["BOXA"]}`)}, "user:test"); !refused(err, "sameLayer", ReasonRule) {
 		t.Errorf("same layer with itself: %v", err)
 	}
 	if _, err := stack(`{"upper":"BOXB","lower":"EUR1","perLayer":6,"maxLayers":5}`); err != nil {

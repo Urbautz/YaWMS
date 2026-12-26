@@ -75,6 +75,7 @@ func validTimeZone(s string) string {
 // the schema files and the admins define.
 var systemLists = map[string]*List{
 	store.CollHUType:   huTypeList(),
+	store.CollRule:     ruleList(),
 	store.CollHUStack:  huStackList(),
 	store.CollItemType: itemTypeList(),
 	store.CollItem:     itemList(),

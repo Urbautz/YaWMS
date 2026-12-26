@@ -89,6 +89,7 @@ const defaultWidths: Record<FieldDef["type"], number> = {
   text: 260,
   rows: 220,
   mltext: 260,
+  condition: 320,
   number: 120,
   int: 90,
   bool: 80,

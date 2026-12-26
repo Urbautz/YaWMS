@@ -17,11 +17,6 @@ import (
 
 // Reasons of the checks of handling unit types.
 const (
-	// ReasonExceedsOutside: a measure of the load space is larger than the
-	// outside measure.
-	ReasonExceedsOutside = "exceedsOutside"
-	// ReasonSameType: a stacking entry names the same type twice.
-	ReasonSameType = "sameType"
 	// ReasonNotOnLower: a type that shares the layer has no entry of its own
 	// for the lower type.
 	ReasonNotOnLower = "notOnLower"
@@ -52,7 +47,7 @@ func measureFields(prefix, group string, shown bool) []Field {
 }
 
 // optionalMeasureFields are measureFields that may be left out, all three
-// together (checkMeasures): titled "<title> length" …, hidden, used only
+// together (the rules ITEM_*_MEASURES, store.seedRules): titled "<title> length" …, hidden, used only
 // while the bool field shownIf is true (none: always).
 func optionalMeasureFields(prefix, title, group, shownIf string) []Field {
 	var out []Field
@@ -61,23 +56,6 @@ func optionalMeasureFields(prefix, title, group, shownIf string) []Field {
 			Positive: true, Decimals: &zeroDecimals, Group: group, Hidden: true, ShownIf: shownIf})
 	}
 	return out
-}
-
-// checkMeasures reports the missing measures of the embedded object prefix
-// where it has some but not all three (ReasonIncomplete), in errs.
-func checkMeasures(r Row, prefix string, errs map[string]string) {
-	var missing []string
-	for _, d := range measureDims {
-		if _, ok := r[prefix+"."+d.name].(int64); !ok {
-			missing = append(missing, prefix+"."+d.name)
-		}
-	}
-	if len(missing) == len(measureDims) {
-		return
-	}
-	for _, m := range missing {
-		errs[m] = ReasonIncomplete
-	}
 }
 
 // flexibleFields say which dimensions can be smaller than the stored measures.
@@ -126,7 +104,8 @@ func huTypeList() *List {
 			{Collection: store.CollHUStack, Field: "sameLayer", Title: "Same layer", List: store.CollHUStack},
 			{Collection: store.CollItemHUT, Field: "hut", Title: "Items", List: store.CollItemHUT},
 		},
-		verify: verifyHUType,
+		// The load space within the outside measures: plausibility rules of
+		// the initial data (store.seedRules).
 	}
 }
 
@@ -163,38 +142,16 @@ func huStackList() *List {
 	}
 }
 
-// verifyHUType checks the load space against the outside measures: its
-// length and width never exceed them, and inside also its height. On top the
-// height is the load height above the unit.
-func verifyHUType(_ context.Context, _ *mongo.Database, _ bson.ObjectID, r Row) (map[string]string, error) {
-	errs := map[string]string{}
-	dims := []string{"lengthMm", "widthMm"}
-	if r["loadType"] == loadInside {
-		dims = append(dims, "heightMm")
-	}
-	for _, d := range dims {
-		load, okLoad := r["loadSpace."+d].(int64)
-		out, okOut := r["outside."+d].(int64)
-		if okLoad && okOut && load > out {
-			errs["loadSpace."+d] = ReasonExceedsOutside
-		}
-	}
-	return errs, nil
-}
-
-// verifyHUStack checks an entry of the stacking: two different types, each
-// pair once, and the types that share the layer neither of them and each
-// with an entry of its own for the lower type.
+// verifyHUStack checks an entry of the stacking: each pair once, and the
+// types that share the layer each with an entry of its own for the lower
+// type. That the types differ, and differ from those of the layer, are
+// plausibility rules of the initial data (store.seedRules).
 func verifyHUStack(ctx context.Context, db *mongo.Database, id bson.ObjectID, r Row) (map[string]string, error) {
 	errs := map[string]string{}
 	upper, _ := r["upper"].(string)
 	lower, _ := r["lower"].(string)
 	if upper == "" || lower == "" {
 		return errs, nil // required: Validate reports it
-	}
-	if upper == lower {
-		errs["lower"] = ReasonSameType
-		return errs, nil
 	}
 	coll := db.Collection(store.CollHUStack)
 	n, err := coll.CountDocuments(ctx, bson.D{{Key: "upper", Value: upper}, {Key: "lower", Value: lower}, {Key: "_id", Value: bson.D{{Key: "$ne", Value: id}}}})
@@ -206,11 +163,7 @@ func verifyHUStack(ctx context.Context, db *mongo.Database, id bson.ObjectID, r 
 		return errs, nil
 	}
 	same := rowCodes(r["sameLayer"])
-	if slices.Contains(same, upper) || slices.Contains(same, lower) {
-		errs["sameLayer"] = ReasonSameType
-		return errs, nil
-	}
-	if len(same) == 0 {
+	if len(same) == 0 || slices.Contains(same, upper) || slices.Contains(same, lower) {
 		return errs, nil
 	}
 	n, err = coll.CountDocuments(ctx, bson.D{{Key: "lower", Value: lower}, {Key: "upper", Value: bson.D{{Key: "$in", Value: same}}}})

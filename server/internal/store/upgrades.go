@@ -40,6 +40,7 @@ var upgrades = map[string]UpgradeFunc{
 	CollSelector:  upgradeSelector,
 	CollHUType:    upgradeHUType,
 	CollItem:      upgradeItem,
+	CollRule:      upgradeRule, // rules.go
 	// commandhistory.go
 	CollCommandHistory: upgradeCommandHistory,
 }

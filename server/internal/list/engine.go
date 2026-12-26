@@ -21,10 +21,12 @@ import (
 type Engine struct {
 	s   *store.Store
 	cat *Catalog
+	// rules are the plausibility rules (rules.go).
+	rules *ruleSet
 }
 
 // NewEngine returns an Engine for the lists of cat on the store's database.
-func NewEngine(s *store.Store, cat *Catalog) *Engine { return &Engine{s: s, cat: cat} }
+func NewEngine(s *store.Store, cat *Catalog) *Engine { return &Engine{s: s, cat: cat, rules: &ruleSet{}} }
 
 // Query runs a list request. Errors: *FilterError for an invalid request.
 func (en *Engine) Query(ctx context.Context, l *List, q Query) (Result, error) {
@@ -181,8 +183,9 @@ var ErrLocked = errors.New("the record is locked")
 
 // Save creates or changes a document and returns it as saved, with the
 // secret of a new document, if its list has one (List.onCreate). Errors:
-// *ValidationError, store.ErrVersionConflict, store.ErrNotFound (also for a
-// derived list, which has nothing to save), ErrLocked.
+// *ValidationError, *WarningError, store.ErrVersionConflict,
+// store.ErrNotFound (also for a derived list, which has nothing to save),
+// ErrLocked.
 func (en *Engine) Save(ctx context.Context, l *List, req SaveRequest, actor string) (Row, string, error) {
 	if l.Derived {
 		return nil, "", store.ErrNotFound
@@ -199,7 +202,7 @@ func (en *Engine) Save(ctx context.Context, l *List, req SaveRequest, actor stri
 		return nil, "", err
 	}
 	if create {
-		if err := en.verify(ctx, l, bson.ObjectID{}, Row{}, ch); err != nil {
+		if err := en.verify(ctx, l, bson.ObjectID{}, Row{}, ch, req); err != nil {
 			return nil, "", err
 		}
 		set, secret := ch.Set, ""
@@ -248,7 +251,7 @@ func (en *Engine) Save(ctx context.Context, l *List, req SaveRequest, actor stri
 			return nil, "", err
 		}
 	}
-	if err := en.verify(ctx, l, oid, row, ch); err != nil {
+	if err := en.verify(ctx, l, oid, row, ch, req); err != nil {
 		return nil, "", err
 	}
 	if l.onSave != nil {
@@ -309,24 +312,48 @@ func (l *List) dropEmptyGroups(row Row, ch *Changes) {
 	}
 }
 
-// verify runs the list's verify on row, the record as it is (empty for a new
-// one), with the changes ch: a *ValidationError if it refuses them.
-func (en *Engine) verify(ctx context.Context, l *List, id bson.ObjectID, row Row, ch Changes) error {
+// verify runs the list's verify and then its plausibility rules (rules.go)
+// on row, the record as it is (empty for a new one), with the changes ch: a
+// *ValidationError if they refuse them, else a *WarningError for warnings
+// that req does not confirm.
+func (en *Engine) verify(ctx context.Context, l *List, id bson.ObjectID, row Row, ch Changes, req SaveRequest) error {
 	r := row.with(ch)
 	errs := l.checkExcludes(r, ch)
-	if l.verify != nil {
-		more, err := l.verify(ctx, en.s.DB(), id, r)
-		if err != nil {
-			return fmt.Errorf("list %s: verify: %w", l.ID, err)
-		}
+	merge := func(more map[string]string) {
 		for k, v := range more {
 			if _, ok := errs[k]; !ok {
 				errs[k] = v
 			}
 		}
 	}
+	if l.verify != nil {
+		more, err := l.verify(ctx, en.s.DB(), id, r)
+		if err != nil {
+			return fmt.Errorf("list %s: verify: %w", l.ID, err)
+		}
+		merge(more)
+	}
+	if l.verifyIn != nil {
+		merge(l.verifyIn(en.cat, r))
+	}
+	broken, warnings, err := en.checkRules(ctx, l, r, req)
+	if err != nil {
+		return fmt.Errorf("list %s: %w", l.ID, err)
+	}
+	for _, v := range broken {
+		if len(v.Fields) == 0 {
+			merge(map[string]string{"": ReasonRule})
+		}
+		for _, f := range v.Fields {
+			merge(map[string]string{f: ReasonRule})
+		}
+	}
 	if len(errs) > 0 {
-		return &ValidationError{Fields: errs}
+		return &ValidationError{Fields: errs, Rules: broken}
+	}
+	warnings = slices.DeleteFunc(warnings, func(v RuleViolation) bool { return slices.Contains(req.Confirmed, v.Code) })
+	if len(warnings) > 0 {
+		return &WarningError{Rules: warnings}
 	}
 	return nil
 }

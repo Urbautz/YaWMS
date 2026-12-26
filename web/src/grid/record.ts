@@ -95,6 +95,9 @@ import {
   mltextText,
   type RecordAction,
   type Row,
+  type RuleViolation,
+  type SaveRequest,
+  type SaveResult,
   type Scalar,
   type TableRow,
   type Use,
@@ -114,9 +117,11 @@ export const strings = {
     `Change ${fields} in all ${m} selected records? Their other fields stay as they are. This cannot be undone${history ? " in one step; the history keeps the old values" : ""}.`,
   savedSome: (done: number, m: number, failed: string) => `Saved in ${done} of ${m} records. Not saved: ${failed}`,
   notSaved: (name: string, why: string) => `${name} (${why})`,
+  warnings: (messages: string[]) => `${messages.join("\n")}\n\nSave anyway?`,
   why: {
     versionConflict: "changed by someone else meanwhile",
     invalid: "values refused",
+    cancelled: "not confirmed",
     transition: "status change not allowed",
     notFound: "no longer there",
     forbidden: "not allowed",
@@ -190,14 +195,16 @@ export const strings = {
     link: "Enter a web address starting with https:// or http://.",
     filtered: "This record cannot be chosen here.",
     lastAdmin: "At least one active user must keep the ADMIN role and a warehouse.",
-    exceedsOutside: "Must not exceed the outside measure.",
-    sameType: "Must differ from the upper type and the carrier.",
     notOnLower: "Each type needs its own entry for this carrier.",
     cycle: "Must not be the type itself or a type below it.",
-    incomplete: "Enter length, width and height, or none of them.",
     excludes: "Not possible together with another option that is ticked.",
-    belowNet: "Must not be less than the net weight.",
     inUse: "Cannot be changed while other records depend on it.",
+    rule: "Not plausible.",
+    unknownField: "Names a field the list does not have.",
+    unknownOperator: "Has an unknown operator.",
+    operatorNotAllowed: "Uses an operator the field does not allow.",
+    invalidValue: "Has a value that does not fit its field.",
+    valueCount: "Has a condition with the wrong number of values.",
     noMeasures: "The item has no measures to calculate with.",
     doesNotFit: "Not one piece fits, or it is heavier than the max. load.",
   } as Record<string, string>,
@@ -268,6 +275,18 @@ export interface RecordConfig {
   actions?: RecordAction[];
   /** The dialogs of the actions that ask for parameters, by RecordAction.dialog. */
   dialogs?: Record<string, ActionDialog>;
+  /** Edits and shows the condition fields (type condition) of plausibility rules. */
+  conditions?: ConditionFields;
+}
+
+/** The condition fields of a list of plausibility rules: of the list a field of the record names (FieldDef.conditionOf). */
+export interface ConditionFields {
+  /** The editor of a condition of list, with its JSON (null: none); onChange gets the new one. */
+  editor(list: string, value: string | null, onChange: (json: string | null) => void): HTMLElement;
+  /** The control while the record names no list yet: the editor, disabled. */
+  placeholder(): HTMLElement;
+  /** The condition as text, with the titles of the fields. */
+  text(list: string, value: string): Promise<string>;
 }
 
 /** Something that belongs to the record was added or deleted. */
@@ -940,6 +959,11 @@ export class YawmsRecord extends HTMLElement {
           }
           out.append(ul);
         }
+      } else if (f.type === "condition" && typeof v === "string" && v !== "" && this.cfg.conditions) {
+        out.textContent = formatValue(f, v, this.row);
+        out.classList.add("rec-condition");
+        const list = String(this.row?.[f.conditionOf ?? ""] ?? "");
+        void this.cfg.conditions.text(list, v).then((t) => (out.textContent = t));
       } else {
         const text = formatValue(f, v, this.row);
         const href = linkHref(f, v);
@@ -973,7 +997,13 @@ export class YawmsRecord extends HTMLElement {
 
     let control: HTMLElement;
     const v = this.values[f.name] ?? null;
-    if (f.type === "bool") {
+    if (f.conditionOf) wrap.dataset.conditionOf = f.conditionOf;
+    if (f.type === "condition" && this.cfg.conditions) {
+      const list = String(this.values[f.conditionOf ?? ""] ?? "");
+      control = list
+        ? this.cfg.conditions.editor(list, typeof v === "string" && v !== "" ? v : null, (json) => this.setValue(f, json, wrap, help))
+        : this.cfg.conditions.placeholder();
+    } else if (f.type === "bool") {
       const box = document.createElement("input");
       box.type = "checkbox";
       box.className = "rec-check";
@@ -1351,8 +1381,18 @@ export class YawmsRecord extends HTMLElement {
 
   /** Records an edit and checks it at once (shown when the field had an error, or on save). */
   private setValue(f: FieldDef, v: FieldValue, wrap: HTMLElement, help: HTMLElement): void {
+    const before = this.values[f.name];
     this.values[f.name] = v;
     if (f.type === "bool") this.updateShown();
+    // Conditions of another list: they start anew.
+    const conditions = this.cfg.fields.filter((x) => x.conditionOf === f.name);
+    if (conditions.length > 0 && before !== v) {
+      for (const c of conditions) {
+        this.values[c.name] = null;
+        const old = this.querySelector<HTMLElement>(`.rec-field[data-condition-of="${CSS.escape(f.name)}"] [data-field="${CSS.escape(c.name)}"]`)?.closest(".rec-field");
+        old?.replaceWith(this.fieldEl(c));
+      }
+    }
     if (this.errors[f.name] !== undefined) {
       const err = this.check(f, this.values[f.name] ?? null);
       if (err) this.errors[f.name] = err;
@@ -1499,7 +1539,7 @@ export class YawmsRecord extends HTMLElement {
     this.busy = true;
     this.renderBar();
     try {
-      const { row, secret } = await this.cfg.source.save(created ? { values } : { id: this.row!.id, version: this.row!.version ?? 0, values });
+      const { row, secret } = await this.saveConfirmed(created ? { values } : { id: this.row!.id, version: this.row!.version ?? 0, values }, []);
       this.busy = false;
       this.history = undefined;
       this.row = row;
@@ -1513,6 +1553,26 @@ export class YawmsRecord extends HTMLElement {
       this.handleSaveError(err);
       this.render();
       this.focusFirstInvalid();
+    }
+  }
+
+  /**
+   * Saves req; where plausibility rules warn, asks the user and saves again
+   * with them confirmed (and so on, if the save brings up new ones). Warnings
+   * confirmed before (confirmed, which it adds to) are not asked again.
+   * Rejects with DataError "cancelled" if the user does not confirm.
+   */
+  private async saveConfirmed(req: SaveRequest, confirmed: string[]): Promise<SaveResult> {
+    for (;;) {
+      try {
+        return await this.cfg.source.save(confirmed.length > 0 ? { ...req, confirmed: [...confirmed] } : req);
+      } catch (err) {
+        if (!(err instanceof DataError) || err.code !== "warnings") throw err;
+        const rules = ((err.details.rules ?? []) as RuleViolation[]).filter((r) => !confirmed.includes(r.code));
+        if (rules.length === 0) throw err;
+        if (!window.confirm(strings.warnings(rules.map((r) => r.message)))) throw new DataError("cancelled");
+        confirmed.push(...rules.map((r) => r.code));
+      }
     }
   }
 
@@ -1549,8 +1609,10 @@ export class YawmsRecord extends HTMLElement {
     this.busy = true;
     this.renderBar();
     let first: Row;
+    // Warnings confirmed for one record count for all.
+    const confirmed: string[] = [];
     try {
-      first = (await this.cfg.source.save({ id: shown.id, version: shown.version ?? 0, values })).row;
+      first = (await this.saveConfirmed({ id: shown.id, version: shown.version ?? 0, values }, confirmed)).row;
     } catch (err) {
       this.busy = false;
       this.handleSaveError(err);
@@ -1564,7 +1626,7 @@ export class YawmsRecord extends HTMLElement {
     for (const ref of others) {
       try {
         const version = ref.version ?? (await this.cfg.source.row(ref.id)).version ?? 0;
-        const { row } = await this.cfg.source.save({ id: ref.id, version, values });
+        const { row } = await this.saveConfirmed({ id: ref.id, version, values }, confirmed);
         rows.push(row);
         this.noteVersion(row);
       } catch (error) {
@@ -1591,11 +1653,22 @@ export class YawmsRecord extends HTMLElement {
       return;
     }
     switch (err.code) {
+      case "cancelled":
+        return;
       case "invalid": {
         const fields = (err.details.fields ?? {}) as Record<string, string>;
+        // Plausibility rules: their messages, at their fields or for the record.
+        const rules = (err.details.rules ?? []) as RuleViolation[];
+        const ruleMessage = new Map<string, string>();
+        const general: string[] = [];
+        for (const r of rules) {
+          const shown = r.fields.filter((name) => this.cfg.fields.some((x) => x.name === name));
+          if (shown.length === 0) general.push(r.message);
+          for (const name of shown) ruleMessage.set(name, ruleMessage.has(name) ? `${ruleMessage.get(name)!} ${r.message}` : r.message);
+        }
         for (const [name, reason] of Object.entries(fields)) {
           if (name === "") continue;
-          const why = strings.reasons[reason] ?? strings.reasons.invalid!;
+          const why = (reason === "rule" ? ruleMessage.get(name) : undefined) ?? strings.reasons[reason] ?? strings.reasons.invalid!;
           // A sub-field of a row: "folded.1.heightMm", shown at the table.
           const t = this.cfg.fields.find((x) => isTable(x) && name.startsWith(`${x.name}.`));
           if (t) {
@@ -1607,7 +1680,8 @@ export class YawmsRecord extends HTMLElement {
           }
           this.errors[name] = why;
         }
-        this.problem(fields[""] === "rejected" ? strings.rejected : strings.fixFields);
+        if (general.length > 0) this.problem(general.join(" "));
+        else this.problem(fields[""] === "rejected" ? strings.rejected : strings.fixFields);
         return;
       }
       case "versionConflict": {

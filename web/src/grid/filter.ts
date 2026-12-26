@@ -3,7 +3,7 @@
 // as is; the server checks it again (server/internal/list/filter.go).
 
 import { formatKey } from "./format.ts";
-import { type FieldDef, type FilterCondition, type FilterGroup, type FilterNode, isGroup, type Op, type Scalar } from "./types.ts";
+import { type CompareOp, compareOps, type FieldDef, type FilterCondition, type FilterCount, type FilterGroup, type FilterNode, isCount, isGroup, type Op, type Scalar } from "./types.ts";
 
 /** How many values an operator takes. */
 export type Arity = "none" | "one" | "two" | "list";
@@ -72,10 +72,45 @@ export const strings = {
   and: "and",
   or: "or",
   not: "not",
+  count: (what: string, where: string) => (where ? `Number of ${what} with ${where}` : `Number of ${what}`),
 } as const;
 
 export function emptyFilter(): FilterGroup {
   return { op: "and", items: [] };
+}
+
+/** What values of a field compare as (rule conditions); "" for none. */
+export function kindOf(f: FieldDef): "number" | "text" | "date" | "datetime" | "bool" | "" {
+  switch (f.type) {
+    case "number":
+    case "int":
+      return "number";
+    case "code":
+    case "string":
+    case "text":
+    case "choice":
+      return "text";
+    case "date":
+    case "datetime":
+    case "bool":
+      return f.type;
+    default:
+      return "";
+  }
+}
+
+/** Whether field a can be compared by op with field b, as the server allows (rules.go comparable): a codes field contains a text. */
+export function comparableFields(a: FieldDef, b: FieldDef, op: Op): boolean {
+  if (!(compareOps as readonly string[]).includes(op) || a.name === b.name) return false;
+  if (a.type === "codes") return (op === "eq" || op === "ne") && kindOf(b) === "text";
+  const k = kindOf(a);
+  if (k === "" || k !== kindOf(b)) return false;
+  return k !== "bool" || op === "eq" || op === "ne";
+}
+
+/** A new count of the records of target, none of them. */
+export function newCount(target: CountTarget): FilterCount {
+  return { op: "count", ref: target.ref, cmp: "eq" satisfies CompareOp, value: 0 };
 }
 
 /** A new condition on field f with its first operator. */
@@ -99,8 +134,10 @@ export function withOp(c: FilterCondition, op: Op, f: FieldDef): FilterCondition
   }
 }
 
-/** Whether c has the values its operator needs. */
-export function isComplete(c: FilterCondition): boolean {
+/** Whether c has the values its operator needs (a count: a reference and a number). */
+export function isComplete(c: FilterCondition | FilterCount): boolean {
+  if (isCount(c)) return c.ref !== "" && Number.isInteger(c.value) && c.value >= 0;
+  if (c.valueField) return arity(c.op) === "one" && c.valueField !== "";
   const filled = (v: Scalar | undefined) => v !== undefined && v !== null && v !== "";
   switch (arity(c.op)) {
     case "none":
@@ -172,7 +209,7 @@ export function withoutField(root: FilterGroup, field: string): FilterGroup {
     const items: FilterNode[] = [];
     let constant: boolean | undefined;
     for (const i of g.items) {
-      const r = isGroup(i) ? walk(i, inner) : i.field === field ? inner : i;
+      const r = isGroup(i) ? walk(i, inner) : !isCount(i) && (i.field === field || i.valueField === field) ? inner : i;
       if (typeof r !== "boolean") items.push(r);
       // true decides an OR, false decides an AND; the other value is neutral.
       else if (r === (g.op === "or")) constant = r;
@@ -236,16 +273,29 @@ export function valueText(f: FieldDef | undefined, v: Scalar | undefined): strin
   return formatKey(f, v);
 }
 
+/** What describe needs to know of counts: the referring lists by ref, with their title and fields. */
+export interface CountTarget {
+  ref: string;
+  title: string;
+  fields: FieldDef[];
+}
+
 /** A condition or group in words, for chips: Code like "F*", (Active = Yes or Max. load > 100 kg). */
-export function describe(n: FilterNode, fields: Map<string, FieldDef>, nested = false): string {
+export function describe(n: FilterNode, fields: Map<string, FieldDef>, nested = false, counts: readonly CountTarget[] = []): string {
   if (isGroup(n)) {
-    const inner = n.items.map((i) => describe(i, fields, true)).join(` ${n.op === "and" ? strings.and : strings.or} `);
+    const inner = n.items.map((i) => describe(i, fields, true, counts)).join(` ${n.op === "and" ? strings.and : strings.or} `);
     const s = nested || n.not ? `(${inner})` : inner;
     return n.not ? `${strings.not} ${s}` : s;
+  }
+  if (isCount(n)) {
+    const target = counts.find((c) => c.ref === n.ref);
+    const where = n.where && n.where.items.length > 0 ? describe(n.where, fieldMap(target?.fields ?? []), false) : "";
+    return `${strings.count(target?.title ?? n.ref, where)} ${opLabels[n.cmp]} ${n.value}`;
   }
   const f = fields.get(n.field);
   const title = f?.title ?? n.field;
   const op = f?.type === "datetime" || f?.type === "date" ? (dateOpNames[n.op] ?? opLabels[n.op]) : opLabels[n.op];
+  if (n.valueField) return `${title} ${op} ${fields.get(n.valueField)?.title ?? n.valueField}`;
   switch (arity(n.op)) {
     case "none":
       return `${title} ${op}`;

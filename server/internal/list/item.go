@@ -18,14 +18,6 @@ import (
 // the currency of the company. The data check status is a plain status for
 // now: workflows will decide what it needs.
 
-// Reasons of the checks of items.
-const (
-	// ReasonIncomplete: a measure is missing where the others are given.
-	ReasonIncomplete = "incomplete"
-	// ReasonBelowNet: the gross weight is less than the net weight.
-	ReasonBelowNet = "belowNet"
-)
-
 // skuPattern is the pattern of the SKU, as in the schema file.
 const skuPattern = `^\S(.*\S)?$`
 
@@ -157,8 +149,9 @@ func itemList() *List {
 		References: []Reference{
 			{Collection: store.CollItemHUT, Field: "sku", Title: "HU types", List: store.CollItemHUT, With: map[string]string{"company": "company"}},
 		},
+		// The measures and weights against each other: plausibility rules
+		// of the initial data (store.seedRules).
 		Actions: []Action{assignHUTypesAction},
-		verify:  verifyItem,
 	}
 }
 
@@ -166,33 +159,6 @@ func itemList() *List {
 func withHidden(f Field) Field {
 	f.Hidden = true
 	return f
-}
-
-// verifyItem checks an item as it would be saved: each set of measures all
-// three or none, the gross weight not below the net weight, and the inner
-// measures of a container within its own: the net ones, else the gross ones.
-func verifyItem(_ context.Context, _ *mongo.Database, _ bson.ObjectID, r Row) (map[string]string, error) {
-	errs := map[string]string{}
-	for _, g := range []string{"net", "gross", "inner"} {
-		checkMeasures(r, g, errs)
-	}
-	net, okNet := r["netWeightMg"].(int64)
-	gross, okGross := r["grossWeightMg"].(int64)
-	if okNet && okGross && gross < net {
-		errs["grossWeightMg"] = ReasonBelowNet
-	}
-	outer := "net"
-	if _, ok := r["net.lengthMm"].(int64); !ok {
-		outer = "gross"
-	}
-	for _, d := range measureDims {
-		in, okIn := r["inner."+d.name].(int64)
-		out, okOut := r[outer+"."+d.name].(int64)
-		if okIn && okOut && in > out && errs["inner."+d.name] == "" {
-			errs["inner."+d.name] = ReasonExceedsOutside
-		}
-	}
-	return errs, nil
 }
 
 // ReasonInUse: the value cannot change while other records depend on it,

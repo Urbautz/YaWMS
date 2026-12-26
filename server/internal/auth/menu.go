@@ -68,6 +68,7 @@ var Menu = []Area{
 		{ID: "base.selector", Title: "Selectors", Icon: "alt_route"},
 		{ID: "base.language", Title: "Languages", Icon: "translate"},
 		{ID: "base.country", Title: "Countries", Icon: "flag"},
+		{ID: "base.rule", Title: "Plausibility rules", Icon: "rule"},
 		{ID: "base.collection", Title: "Collections", Icon: "dataset_linked"},
 		{ID: "base.config", Title: "System configuration", Icon: "tune"},
 	}},

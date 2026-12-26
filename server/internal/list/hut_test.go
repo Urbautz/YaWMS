@@ -3,7 +3,6 @@ package list
 import (
 	"encoding/json"
 	"errors"
-	"maps"
 	"testing"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -20,26 +19,6 @@ func huType(loadType string, load ...int64) Row {
 		r["loadSpace."+d] = load[i]
 	}
 	return r
-}
-
-func TestVerifyHUType(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		row  Row
-		want map[string]string
-	}{
-		{"inside, within", huType(loadInside), map[string]string{}},
-		{"inside, equal", huType(loadInside, 600, 400, 300), map[string]string{}},
-		{"inside, too high", huType(loadInside, 580, 380, 301), map[string]string{"loadSpace.heightMm": ReasonExceedsOutside}},
-		{"on top, load height above the unit", huType(loadOnTop, 600, 400, 1800), map[string]string{}},
-		{"on top, overhang", huType(loadOnTop, 601, 401, 1800),
-			map[string]string{"loadSpace.lengthMm": ReasonExceedsOutside, "loadSpace.widthMm": ReasonExceedsOutside}},
-	} {
-		got, err := verifyHUType(t.Context(), nil, bson.ObjectID{}, tc.row)
-		if err != nil || !maps.Equal(got, tc.want) {
-			t.Errorf("%s: %v, %v; want %v", tc.name, got, err, tc.want)
-		}
-	}
 }
 
 // TestHUTypeValidate: measures and weights are whole numbers in mm and mg,
@@ -78,15 +57,6 @@ func TestHUTypeValidate(t *testing.T) {
 		t.Errorf("required: %v", err)
 	}
 
-	// A change to inside is checked against the stored measures.
-	ch, err = l.Validate(vals(`{"loadType":"inside"}`), false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, _ := verifyHUType(t.Context(), nil, bson.ObjectID{}, huType(loadOnTop, 600, 400, 1800).with(ch))
-	if got["loadSpace.heightMm"] != ReasonExceedsOutside {
-		t.Errorf("on top to inside: %v", got)
-	}
 }
 
 func TestRowWith(t *testing.T) {

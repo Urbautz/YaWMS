@@ -36,6 +36,7 @@ import { announceChange, forwardMessages, loadListMeta, onRecordChange, remoteSo
 import { loadMenu } from "./menuload.ts";
 import { type MessageAction, messageBar } from "./messagebar.ts";
 import type { View } from "./newtab.ts";
+import { conditionFields } from "./conditions.ts";
 import { followNotes, noteEvents, noteTabs } from "./notes.ts";
 import { type OpenRelated, relatedTabs } from "./related.ts";
 import { putOnScratchpad, scratchpadObject } from "./scratchpad.ts";
@@ -197,6 +198,7 @@ export function renderRecordTab(panel: HTMLElement, template: HTMLTemplateElemen
             ],
           }),
       events: noteEvents(meta.id),
+      conditions: conditionFields,
       locks: meta.locks ?? [],
       actions: meta.actions ?? [],
     });

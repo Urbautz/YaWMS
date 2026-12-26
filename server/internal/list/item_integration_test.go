@@ -110,7 +110,7 @@ func TestItems(t *testing.T) {
 	if err := s.DB().Collection(store.CollItem).FindOne(ctx, map[string]any{"sku": "Box-1", "company": "OWN"}).Decode(&doc); err != nil || doc.Inner != nil {
 		t.Errorf("inner after container off: %+v %v", doc, err)
 	}
-	if _, err := change(items, box, `{"net.lengthMm":null}`); !refused(err, "net.lengthMm", ReasonIncomplete) {
+	if _, err := change(items, box, `{"net.lengthMm":null}`); !refused(err, "net.lengthMm", ReasonRule) {
 		t.Errorf("one net measure cleared: %v", err)
 	}
 	if box, err = change(items, box, `{"net.lengthMm":null,"net.widthMm":null,"net.heightMm":null}`); err != nil {

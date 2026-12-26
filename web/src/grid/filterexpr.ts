@@ -20,9 +20,27 @@
 // "and" binds tighter than "or". print() gives the canonical text of a
 // tree, and parse(print(t)) gives t back, so the builder and the text mode
 // can be switched freely.
+//
+// The conditions of plausibility rules (RuleSyntax) have two more forms:
+//
+//   condition := field ("=" | "!=" | "<>" | ">" | ">=" | "<" | "<=") "[" field "]"
+//              | "count" "(" "[" list "]" ["where" expr] ")" ("=" | "!=" | ">" | ">=" | "<" | "<=") number
+//
+//   grossWeightMg >= [netWeightMg]
+//   count([Items] where abcClass = A) = 0
+//
+// A field on the right is always in brackets: a bare word is a value. The
+// fields of related records are fields like any other (itemType.assignable,
+// "Item type › Assignable"); the expression after where is of the counted list.
 
-import { normalize } from "./filter.ts";
-import { type FieldDef, type FilterCondition, type FilterGroup, type FilterNode, isGroup, type Op, type Scalar } from "./types.ts";
+import { type CountTarget, comparableFields, normalize } from "./filter.ts";
+import { setConditionText } from "./format.ts";
+import { type CompareOp, compareOps, type FieldDef, type FilterCondition, type FilterCount, type FilterGroup, type FilterNode, isCount, isGroup, type Op, type Scalar } from "./types.ts";
+
+/** What the conditions of plausibility rules add: the lists count(…) can count. */
+export interface RuleSyntax {
+  counts: readonly CountTarget[];
+}
 
 export const strings = {
   unexpectedEnd: "The filter ends too early.",
@@ -40,6 +58,11 @@ export const strings = {
   badDate: (t: string) => `“${t}” is not a date (YYYY-MM-DD).`,
   unclosedString: "A text in quotes is not closed.",
   unclosedBracket: "A [field] is not closed.",
+  unknownCount: (t: string) => `No records of “${t}” refer to this list.`,
+  expectedCount: "A [list] whose records refer to this one is expected here.",
+  expectedCompare: "A comparison is expected here: =, !=, >, >=, < or <=.",
+  badCount: (t: string) => `“${t}” is not a whole number of 0 or more.`,
+  notComparable: (a: string, b: string) => `${a} cannot be compared with ${b}.`,
 } as const;
 
 /** A syntax error, with the range of the text it is about. */
@@ -121,8 +144,8 @@ export function tokenize(src: string): Token[] {
 
 const symbolOps: Record<string, Op> = { "=": "eq", "!=": "ne", "<>": "ne", ">": "gt", ">=": "ge", "<": "lt", "<=": "le" };
 
-/** Parses filter text into a tree (the root is always a group). Throws ParseError. */
-export function parse(src: string, fields: readonly FieldDef[]): FilterGroup {
+/** Parses filter text into a tree (the root is always a group). Throws ParseError. rule: the condition of a plausibility rule. */
+export function parse(src: string, fields: readonly FieldDef[], rule?: RuleSyntax): FilterGroup {
   const tokens = tokenize(src);
   let pos = 0;
   const peek = () => tokens[pos]!;
@@ -140,8 +163,8 @@ export function parse(src: string, fields: readonly FieldDef[]): FilterGroup {
     next();
   };
 
-  const byName = new Map(fields.map((f) => [f.name.toLowerCase(), f]));
-  const byTitle = new Map(fields.map((f) => [f.title.toLowerCase(), f]));
+  let byName = new Map(fields.map((f) => [f.name.toLowerCase(), f]));
+  let byTitle = new Map(fields.map((f) => [f.title.toLowerCase(), f]));
 
   function expr(): FilterNode {
     const items = [and()];
@@ -176,7 +199,36 @@ export function parse(src: string, fields: readonly FieldDef[]): FilterGroup {
       // Brackets make a group, even around a single condition.
       return isGroup(inner) ? inner : { op: "and", items: [inner] };
     }
+    if (rule && isWord(t, "count") && tokens[pos + 1]?.kind === "(") return count();
     return condition();
+  }
+
+  function count(): FilterCount {
+    next(); // count
+    expectKind("(");
+    const t = next();
+    const name = t.text.toLowerCase();
+    const target = t.kind === "field" || t.kind === "word" ? rule!.counts.find((c) => c.title.toLowerCase() === name || c.ref.toLowerCase() === name) : undefined;
+    if (t.kind !== "field" && t.kind !== "word") fail(strings.expectedCount, t);
+    if (!target) fail(strings.unknownCount(t.text), t);
+    let where: FilterGroup | undefined;
+    if (isWord(peek(), "where")) {
+      next();
+      const outer = [byName, byTitle] as const;
+      byName = new Map(target!.fields.map((f) => [f.name.toLowerCase(), f]));
+      byTitle = new Map(target!.fields.map((f) => [f.title.toLowerCase(), f]));
+      const inner = expr();
+      [byName, byTitle] = outer;
+      where = normalize(isGroup(inner) && inner.op === "and" && !inner.not ? inner : { op: "and", items: [inner] });
+    }
+    expectKind(")");
+    const opTok = next();
+    const cmp = opTok.kind === "op" ? symbolOps[opTok.text] : undefined;
+    if (!cmp || !(compareOps as readonly string[]).includes(cmp)) return fail(strings.expectedCompare, opTok);
+    const n = next();
+    if (n.kind !== "word" || !/^\d+$/.test(n.text)) return fail(strings.badCount(n.text), n);
+    const out: FilterCount = { op: "count", ref: target!.ref, cmp: cmp as CompareOp, value: Number(n.text) };
+    return where && where.items.length > 0 ? { ...out, where } : out;
   }
 
   function field(): FieldDef {
@@ -225,6 +277,13 @@ export function parse(src: string, fields: readonly FieldDef[]): FilterGroup {
     }
     if (!f.ops.includes(op)) {
       throw new ParseError(strings.opNotAllowed(opTok.text, f.title), fieldTok.start, peek().start);
+    }
+    // A rule compares with a field: [field].
+    if (rule && peek().kind === "field" && (compareOps as readonly string[]).includes(op)) {
+      const otherTok = peek();
+      const g = field();
+      if (!comparableFields(f, g, op)) throw new ParseError(strings.notComparable(f.title, g.title), fieldTok.start, otherTok.end);
+      return { field: f.name, op, valueField: g.name };
     }
 
     switch (op) {
@@ -328,17 +387,29 @@ const opWords: Record<Op, string> = {
  * shows the tree's structure. For a normalized tree (filter.ts) these are
  * exactly the brackets the structure needs.
  */
-export function print(root: FilterGroup, fields: readonly FieldDef[]): string {
-  const byName = new Map(fields.map((f) => [f.name, f]));
+export function print(root: FilterGroup, fields: readonly FieldDef[], rule?: RuleSyntax): string {
+  let byName = new Map(fields.map((f) => [f.name, f]));
   const node = (n: FilterNode, top: boolean): string => {
     if (isGroup(n)) {
       const inner = n.items.map((i) => node(i, false)).join(` ${n.op} `);
       if (n.not) return `not (${inner})`;
       return top ? inner : `(${inner})`;
     }
+    if (isCount(n)) {
+      const target = rule?.counts.find((c) => c.ref === n.ref);
+      let where = "";
+      if (n.where && n.where.items.length > 0) {
+        const outer = byName;
+        byName = new Map((target?.fields ?? []).map((f) => [f.name, f]));
+        where = ` where ${node(n.where, true)}`;
+        byName = outer;
+      }
+      return `count([${target?.title ?? n.ref}]${where}) ${opWords[n.cmp]} ${n.value}`;
+    }
     const f = byName.get(n.field);
     const v = (x: Scalar | undefined) => printValue(f, x ?? null, n.op === "like" || n.op === "notLike");
     const head = `${n.field} ${opWords[n.op]}`;
+    if (n.valueField) return `${head} [${n.valueField}]`;
     if (n.op === "empty" || n.op === "notEmpty") return head;
     if (n.op === "between") return `${head} ${v(n.values?.[0])} and ${v(n.values?.[1])}`;
     if (n.op === "in" || n.op === "notIn") return `${head} (${(n.values ?? []).map(v).join(", ")})`;
@@ -366,9 +437,12 @@ const literals = new Set(["true", "false", "yes", "no", "null"]);
  * field can stand (at the start, after "(", and, or, not); there an unknown
  * name is "unknownField".
  */
-export function highlight(src: string, fields: readonly FieldDef[]): HighlightSpan[] {
-  const names = new Set(fields.map((f) => f.name.toLowerCase()));
-  const titles = new Set(fields.map((f) => f.title.toLowerCase()));
+export function highlight(src: string, fields: readonly FieldDef[], rule?: RuleSyntax): HighlightSpan[] {
+  // A rule: also the counted lists and their fields (in where).
+  const all = [...fields, ...(rule?.counts.flatMap((c) => c.fields) ?? [])];
+  const names = new Set(all.map((f) => f.name.toLowerCase()));
+  const titles = new Set([...all.map((f) => f.title.toLowerCase()), ...(rule?.counts.map((c) => c.title.toLowerCase()) ?? [])]);
+  const ruleWords = rule ? new Set(["count", "where"]) : new Set<string>();
   const out: HighlightSpan[] = [];
   /** Whether a field can stand next: nothing yet, or after "(", and, or, not. */
   let fieldNext = true;
@@ -404,7 +478,8 @@ export function highlight(src: string, fields: readonly FieldDef[]): HighlightSp
       const j = src.indexOf("]", i);
       const end = j < 0 ? src.length : j + 1;
       const title = src.slice(i + 1, j < 0 ? src.length : j).trim().toLowerCase();
-      push(fieldNext && j >= 0 && titles.has(title) ? "field" : fieldNext ? "unknownField" : "value", end);
+      const known = j >= 0 && (titles.has(title) || names.has(title));
+      push(fieldNext || rule ? (known ? "field" : "unknownField") : "value", end);
       fieldNext = false;
       prev = "";
       continue;
@@ -424,7 +499,7 @@ export function highlight(src: string, fields: readonly FieldDef[]): HighlightSp
     }
     const word = w[0].toLowerCase();
     let kind: HighlightKind;
-    if (keywords.has(word)) kind = "keyword";
+    if (keywords.has(word) || ruleWords.has(word)) kind = "keyword";
     else if (fieldNext) kind = names.has(word) || titles.has(word) ? "field" : "unknownField";
     else if (literals.has(word)) kind = "literal";
     else if (/^\d{4}-\d{2}-\d{2}$/.test(word)) kind = "date";
@@ -437,7 +512,7 @@ export function highlight(src: string, fields: readonly FieldDef[]): HighlightSp
     } else if (word === "and" && inBetween) {
       inBetween = false;
       fieldNext = false;
-    } else if (word === "and" || word === "or") {
+    } else if (word === "and" || word === "or" || (rule && word === "where")) {
       fieldNext = true;
     } else if (word === "not") {
       // "not active = true" starts a condition; "code not like …" does not.
@@ -457,6 +532,7 @@ function quote(s: string): string {
 function printValue(f: FieldDef | undefined, v: Scalar, pattern: boolean): string {
   if (v === null) return "null";
   if (pattern) return quote(String(v));
+  if (!f && (typeof v === "number" || typeof v === "boolean")) return String(v);
   switch (f?.type) {
     case "number":
     case "int":
@@ -470,3 +546,18 @@ function printValue(f: FieldDef | undefined, v: Scalar, pattern: boolean): strin
       return quote(String(v));
   }
 }
+
+/**
+ * The text of a stored rule condition (JSON of a tree) without the list's
+ * fields: field names, values as they are. For the grid.
+ */
+export function conditionText(json: string): string {
+  try {
+    const n = JSON.parse(json) as FilterNode;
+    return print(isGroup(n) && n.op === "and" && !n.not ? n : { op: "and", items: [n] }, [], { counts: [] });
+  } catch {
+    return json;
+  }
+}
+
+setConditionText(conditionText);

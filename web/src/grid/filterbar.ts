@@ -28,10 +28,15 @@
 //
 // Events: "change" {filter, search, asOf} when the applied filter, search
 // or history time changes.
+//
+// For the condition of a plausibility rule (FilterBarConfig.rule) the
+// builder also compares a field with another one (the toggle after the
+// operator) and counts the records that refer to the record ("Add count").
 
 import {
   arity,
   clone,
+  comparableFields,
   countConditions,
   dateOpNames,
   depth,
@@ -41,13 +46,15 @@ import {
   fieldMap,
   isComplete,
   newCondition,
+  newCount,
   normalize,
+  opLabels,
   opNames,
   replaceAt,
   withOp,
   withoutField,
 } from "./filter.ts";
-import { highlight, ParseError, parse, print } from "./filterexpr.ts";
+import { highlight, ParseError, parse, print, type RuleSyntax } from "./filterexpr.ts";
 import {
   fieldUnit,
   formatCount,
@@ -65,11 +72,15 @@ import {
 import { preferences } from "./prefs.ts";
 import { icon, iconButton, openMenu } from "./popup.ts";
 import {
+  type CompareOp,
+  compareOps,
   type DataSource,
   type FieldDef,
   type FilterCondition,
+  type FilterCount,
   type FilterGroup,
   type FilterNode,
+  isCount,
   isGroup,
   type Limits,
   type Op,
@@ -98,6 +109,13 @@ export const strings = {
   notHint: "Negate the group: rows that do not match it",
   addCondition: "Condition",
   addGroup: "Group (brackets)",
+  addCount: "Count",
+  countOf: "Number of",
+  countList: "Records that refer to this one",
+  countWhere: "where …",
+  otherField: "Other field",
+  compareField: "Compare with another field",
+  compareValue: "Compare with a value",
   removeGroup: "Remove group",
   remove: "Remove condition",
   field: "Field",
@@ -160,6 +178,8 @@ export interface FilterBarConfig {
   history?: boolean;
   /** RFC 3339: the applied history time. */
   asOf?: string;
+  /** The filter is the condition of a plausibility rule: comparisons with fields and counts. */
+  rule?: RuleSyntax;
 }
 
 /** What the filter bar applies. */
@@ -191,6 +211,9 @@ export class YawmsFilterBar extends HTMLElement {
   private asOf: string | undefined;
   private historyCheck: HTMLInputElement | undefined;
   private historyInput: HTMLInputElement | undefined;
+  private rule: RuleSyntax | undefined;
+  /** Counts whose "where" formula does not parse, by key. */
+  private badWhere = new Set<string>();
 
   private searchInput!: HTMLInputElement;
   private filterButton!: HTMLButtonElement;
@@ -217,6 +240,7 @@ export class YawmsFilterBar extends HTMLElement {
     this.search = cfg.search ?? "";
     this.historyAllowed = cfg.history === true;
     this.asOf = this.historyAllowed ? cfg.asOf : undefined;
+    this.rule = cfg.rule;
     this.build(cfg.searchFields);
     this.renderChips();
   }
@@ -529,7 +553,7 @@ export class YawmsFilterBar extends HTMLElement {
     const items = this.applied.op === "and" && !this.applied.not ? this.applied.items : [this.applied];
     items.forEach((item, i) => {
       if (isGroup(item) && item.items.length === 0) return;
-      const text = describe(item, this.byName);
+      const text = describe(item, this.byName, false, this.rule?.counts);
       const chip = document.createElement("span");
       chip.className = "fb-chip";
       const b = document.createElement("button");
@@ -599,7 +623,7 @@ export class YawmsFilterBar extends HTMLElement {
       this.draft = tree;
     }
     if (t === "text" && (this.mode !== "text" || force)) {
-      this.textArea.value = print(normalize(dropIncomplete(this.draft)), this.fields);
+      this.textArea.value = print(normalize(dropIncomplete(this.draft)), this.fields, this.rule);
     }
     if (t !== "history") this.mode = t;
     this.tab = t;
@@ -627,7 +651,7 @@ export class YawmsFilterBar extends HTMLElement {
     const src = this.textArea.value;
     const out: Node[] = [];
     let at = 0;
-    for (const s of highlight(src, this.fields)) {
+    for (const s of highlight(src, this.fields, this.rule)) {
       if (s.start > at) out.push(document.createTextNode(src.slice(at, s.start)));
       const span = document.createElement("span");
       span.className = `fb-hl-${s.kind}`;
@@ -650,7 +674,7 @@ export class YawmsFilterBar extends HTMLElement {
 
   private parseText(): FilterGroup | undefined {
     try {
-      const tree = parse(this.textArea.value, this.fields);
+      const tree = parse(this.textArea.value, this.fields, this.rule);
       this.textArea.removeAttribute("aria-invalid");
       this.renderHighlight();
       return tree;
@@ -666,7 +690,7 @@ export class YawmsFilterBar extends HTMLElement {
 
   private checkText(): void {
     try {
-      parse(this.textArea.value, this.fields);
+      parse(this.textArea.value, this.fields, this.rule);
       this.textArea.removeAttribute("aria-invalid");
       this.say("", false);
       this.renderHighlight();
@@ -734,6 +758,13 @@ export class YawmsFilterBar extends HTMLElement {
     const walk = (n: FilterNode, path: number[]) => {
       if (isGroup(n)) {
         n.items.forEach((c, i) => walk(c, [...path, i]));
+        return;
+      }
+      if (isCount(n)) {
+        if (!isComplete(n) || this.badWhere.has(key(path))) {
+          this.invalid.add(key(path));
+          message ||= strings.incomplete;
+        }
         return;
       }
       const f = this.byName.get(n.field);
@@ -838,7 +869,7 @@ export class YawmsFilterBar extends HTMLElement {
         j.setAttribute("aria-hidden", "true");
         items.append(j);
       }
-      items.append(isGroup(item) ? this.groupEl(item, p, level + 1) : this.conditionEl(item, p));
+      items.append(isGroup(item) ? this.groupEl(item, p, level + 1) : isCount(item) ? this.countEl(item, p) : this.conditionEl(item, p));
     });
 
     const foot = document.createElement("div");
@@ -864,8 +895,97 @@ export class YawmsFilterBar extends HTMLElement {
       });
       foot.append(addGroup);
     }
+    const target = this.rule?.counts[0];
+    if (target) {
+      const addCount = iconButton("tag", strings.addCount, "g-button g-small", strings.addCount);
+      addCount.addEventListener("click", () => {
+        const n = [...path, g.items.length];
+        this.change(path, { ...g, items: [...g.items, newCount(target)] });
+        this.focusNode(n);
+      });
+      foot.append(addCount);
+    }
     box.append(head, items, foot);
     return box;
+  }
+
+  /** A count of a rule: the list counted, its "where" as a formula, the comparison and the number. */
+  private countEl(c: FilterCount, path: number[]): HTMLElement {
+    const counts = this.rule?.counts ?? [];
+    const k = key(path);
+    const row = document.createElement("div");
+    row.className = `fb-cond fb-count${this.invalid.has(k) ? " fb-invalid" : ""}`;
+    row.dataset.path = k;
+    const set = (next: FilterCount) => {
+      this.draft = replaceAt(this.draft, path, next);
+      c = next;
+    };
+
+    const label = document.createElement("span");
+    label.className = "fb-countlabel";
+    label.textContent = strings.countOf;
+    const listSel = select(
+      counts.map((x) => [x.ref, x.title]),
+      c.ref,
+      strings.countList,
+    );
+    listSel.dataset.focus = `${k}:ref`;
+    listSel.addEventListener("change", () => {
+      this.badWhere.delete(k);
+      this.change(path, { op: "count", ref: listSel.value, cmp: c.cmp, value: c.value }, `${k}:ref`);
+    });
+
+    const target = counts.find((x) => x.ref === c.ref);
+    const where = document.createElement("input");
+    where.type = "text";
+    where.className = "fb-input fb-where";
+    where.autocomplete = "off";
+    where.spellcheck = false;
+    where.placeholder = strings.countWhere;
+    where.setAttribute("aria-label", strings.countWhere);
+    where.dataset.focus = `${k}:where`;
+    where.value = c.where && c.where.items.length > 0 ? print(c.where, target?.fields ?? []) : "";
+    where.addEventListener("input", () => {
+      try {
+        const tree = parse(where.value, target?.fields ?? []);
+        const next: FilterCount = { op: "count", ref: c.ref, cmp: c.cmp, value: c.value };
+        set(tree.items.length > 0 ? { ...next, where: tree } : next);
+        this.badWhere.delete(k);
+        where.removeAttribute("aria-invalid");
+        where.title = "";
+      } catch (err) {
+        if (!(err instanceof ParseError)) throw err;
+        this.badWhere.add(k);
+        where.setAttribute("aria-invalid", "true");
+        where.title = err.message;
+      }
+    });
+
+    const cmpSel = select(
+      compareOps.map((op) => [op, opLabels[op]]),
+      c.cmp,
+      strings.operator,
+    );
+    cmpSel.dataset.focus = `${k}:cmp`;
+    cmpSel.addEventListener("change", () => set({ ...c, cmp: cmpSel.value as CompareOp }));
+
+    const n = document.createElement("input");
+    n.type = "number";
+    n.min = "0";
+    n.step = "1";
+    n.className = "fb-input fb-countvalue";
+    n.setAttribute("aria-label", strings.value);
+    n.dataset.focus = `${k}:v0`;
+    n.value = String(c.value);
+    n.addEventListener("input", () => set({ ...c, value: n.value === "" ? Number.NaN : Number(n.value) }));
+
+    const rm = iconButton("close", strings.remove, "g-icon-button fb-remove");
+    rm.addEventListener("click", () => {
+      this.badWhere.delete(k);
+      this.change(path, undefined);
+    });
+    row.append(label, listSel, where, cmpSel, n, rm);
+    return row;
   }
 
   private conditionEl(c: FilterCondition, path: number[]): HTMLElement {
@@ -885,7 +1005,12 @@ export class YawmsFilterBar extends HTMLElement {
       const nf = this.byName.get(fieldSel.value)!;
       // Keep the operator where the new field allows it.
       const op: Op = nf.ops.includes(c.op) ? c.op : (nf.ops[0] ?? "eq");
-      const keepValues = nf.type === f.type && f.type !== "choice";
+      const other = c.valueField ? this.byName.get(c.valueField) : undefined;
+      if (other && comparableFields(nf, other, op)) {
+        this.change(path, { field: nf.name, op, valueField: other.name }, `${k}:field`);
+        return;
+      }
+      const keepValues = nf.type === f.type && f.type !== "choice" && !c.valueField;
       const base: FilterCondition = keepValues ? { ...c, field: nf.name } : { field: nf.name, op };
       this.change(path, withOp(base, op, nf), `${k}:field`);
     });
@@ -897,15 +1022,44 @@ export class YawmsFilterBar extends HTMLElement {
       strings.operator,
     );
     opSel.dataset.focus = `${k}:op`;
-    opSel.addEventListener("change", () => this.change(path, withOp(c, opSel.value as Op, f), `${k}:op`));
+    opSel.addEventListener("change", () => {
+      const op = opSel.value as Op;
+      const other = c.valueField ? this.byName.get(c.valueField) : undefined;
+      if (other && comparableFields(f, other, op)) this.change(path, { field: c.field, op, valueField: other.name }, `${k}:op`);
+      else this.change(path, withOp({ field: c.field, op, ...(c.value !== undefined ? { value: c.value } : {}) }, op, f), `${k}:op`);
+    });
 
     const value = document.createElement("div");
     value.className = "fb-value";
-    this.valueEditor(value, c, f, path);
+    const others = this.rule ? this.fields.filter((g) => comparableFields(f, g, c.op)) : [];
+    if (c.valueField) {
+      const other = select(
+        others.map((x) => [x.name, x.title]),
+        c.valueField,
+        strings.otherField,
+      );
+      other.dataset.focus = `${k}:v0`;
+      other.addEventListener("change", () => this.change(path, { field: c.field, op: c.op, valueField: other.value }, `${k}:v0`));
+      value.append(other);
+    } else {
+      this.valueEditor(value, c, f, path);
+    }
 
     const rm = iconButton("close", strings.remove, "g-icon-button fb-remove");
     rm.addEventListener("click", () => this.change(path, undefined));
-    row.append(fieldSel, opSel, value, rm);
+    row.append(fieldSel, opSel, value);
+    if (this.rule && (others.length > 0 || c.valueField)) {
+      // Compare with another field, or with a value again.
+      const toggle = iconButton(c.valueField ? "text_fields" : "compare_arrows", c.valueField ? strings.compareValue : strings.compareField, "g-icon-button fb-fieldtoggle");
+      toggle.setAttribute("aria-pressed", String(c.valueField !== undefined));
+      toggle.dataset.focus = `${k}:toggle`;
+      toggle.addEventListener("click", () => {
+        if (c.valueField) this.change(path, withOp({ field: c.field, op: c.op }, c.op, f), `${k}:toggle`);
+        else this.change(path, { field: c.field, op: c.op, valueField: others[0]!.name }, `${k}:toggle`);
+      });
+      row.append(toggle);
+    }
+    row.append(rm);
     return row;
   }
 

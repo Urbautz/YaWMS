@@ -432,7 +432,7 @@ A **handling unit type**: a kind of pallet, box, crate … that goods are kept a
 | `storeInSelector` | string[] | optional; **Store-In selector**: codes of selectors that can be used on `mas.hut.storeInSelector` (`base.selector`). Called `huTypeSelector` before v4. The upgrade to v3 made a code of v2 a list, and gave `EUR1` and `PB6440` without one their seeded selector (`PALLETRACK`, `PICKSHELF`); the upgrade to v4 renamed it and dropped its old index |
 | `active` | bool | Inactive types cannot be used for new handling units |
 
-**Checks** (at the field, `list/hut.go`): the length and width of the load space never exceed the outside ones (`exceedsOutside`); with `inside`, the height neither. On top, the load height may be larger than the unit (a pallet is 144 mm high, its load 1,800 mm).
+**Checks** (plausibility rules of the initial data, `base.rule` `HUT_LOAD_*`): the length and width of the load space never exceed the outside ones; with `inside`, the height neither. On top, the load height may be larger than the unit (a pallet is 144 mm high, its load 1,800 mm).
 
 A type cannot be deleted while a stacking entry names it (as upper, lower or same-layer type).
 
@@ -449,7 +449,7 @@ Which handling unit type goes on or into which, and how many. Menu point Masterd
 | `active` | bool | |
 
 - **The pair is unique:** one entry per `upper` and `lower` (index `upper_lower_unique`), so one box type can go on several carriers, one entry each. A duplicate is refused at `lower`; a record made from another one starts without `lower`.
-- `upper` and `lower` differ, and `sameLayer` names neither of them (`sameType`).
+- `upper` and `lower` differ, and `sameLayer` names neither of them (plausibility rules `HUSTACK_SAME_TYPE`, `HUSTACK_SAME_LAYER`).
 - Every type in `sameLayer` has its own entry for the same carrier (`notOnLower`).
 - On a handling unit type the detail panel shows the entries as *Carries* (it is the carrier), *Placed on* (`upper`) and *Same layer*.
 
@@ -486,15 +486,15 @@ An **item**: the master data of goods of a company, by SKU. Menu point Masterdat
 | `dataStatus` | string | **Data check status**: `new` *New*, `receivable` *Can be received*, `storable` *Can be stored in*, `shippable` *Can be shipped*. New items start with `new`, or any of the others; every value can change to every other. What an item needs for each comes later with workflows |
 | `itemType` | string | Code of an item type that can be assigned (`mas.itemtype assignable`, else `filtered`); default `UNKNOWN` |
 | `abcClass` | string | optional; `A`, `B`, `C`, `obsolete` |
-| `netWeightMg`, `grossWeightMg` | int / long ≥ 0 | optional; the gross weight is never below the net weight (`belowNet`) |
-| `net`, `gross` | object | optional; **net** and **gross measures** `{ lengthMm, widthMm, heightMm }`, each ≥ 1: all three or none (`incomplete`) |
+| `netWeightMg`, `grossWeightMg` | int / long ≥ 0 | optional; the gross weight is never below the net weight (rule `ITEM_GROSS_NET`) |
+| `net`, `gross` | object | optional; **net** and **gross measures** `{ lengthMm, widthMm, heightMm }`, each ≥ 1: all three or none (rules `ITEM_NET_MEASURES`, `ITEM_GROSS_MEASURES`) |
 | `thisSideUp` | bool | **This side up** (v3): the item stays upright; it may only be turned around its vertical axis. The upgrade to v3 gave the items of before `false` |
 | `foldable` | bool | The item can be folded |
 | `folded` | object[] | optional, only while `foldable`; 1–10 **folded measures** `{ lengthMm, widthMm, heightMm }` |
 | `nestable` | bool | **Can be stacked in itself** |
 | `nestOverheadMm` | int / long ≥ 0 | optional, only while `nestable`; **height overhead**: what each further item nested in it adds to the height |
 | `container` | bool | **Smaller items can be put in it** |
-| `inner` | object | optional, only while `container`; **inner measures**, all three or none. None exceeds the net measure, or without net measures the gross one (`exceedsOutside`) |
+| `inner` | object | optional, only while `container`; **inner measures**, all three or none (rule `ITEM_INNER_MEASURES`). None exceeds the net measure, or without net measures the gross one (rules `ITEM_INNER_LENGTH`, `_WIDTH`, `_HEIGHT`) |
 | `customs` | object | `commodityCode` (6–14 digits: HS, CN or TARIC), `supplementaryUnit` (a supplementary unit of the EU Combined Nomenclature, e.g. `p/st`, `l alc. 100 %`), `supplementaryFactor` (> 0, supplementary units per item), `description` (≤ 512), `originCountry` (default **country of origin**, a code of `base.country`), all optional; the control flags `dualUse`, `dangerousGoods`, `excise`, `cbam`, `eudr` (bool, required) |
 | `values` | object | optional; `purchase`, `standard`, `customs`, `sales`, `insurance` (int / long / decimal ≥ 0, per piece) in the currency of the company. Lists show them with that currency (the row gets `company@currency`, `list.CurrencyKey`); they have no sum or average |
 | `active` | bool | |
@@ -573,6 +573,36 @@ Indexes: `code_unique`, `alpha3_unique`, `numericCode_unique` (only where there 
 
 - A country cannot be deleted while a company, a warehouse or an item uses it; the detail panel shows them as *Companies*, *Warehouses* and *Items*.
 - The **EU** customs union holds the 27 member states, Monaco, and the parts of the EU that have codes of their own: Åland (`AX`), French Guiana (`GF`), Guadeloupe (`GP`), Martinique (`MQ`), Mayotte (`YT`), Réunion (`RE`) and Saint Martin (`MF`). Andorra, San Marino and Türkiye have separate customs unions with the EU for some goods and are not in it.
+
+### `base.rule`
+A **plausibility rule**: a condition that the records of a list must meet when they are saved. Menu point Base › Plausibility rules. The checks built into YaWMS that rules can express are rules of the initial data (§5); the others stay in Go (`List.verify`, `guard`, the field checks).
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `code` | string | Unique, e.g. `ITEM_GROSS_NET` |
+| `title` | string 1–100 | |
+| `description` | string | optional |
+| `collection` | string | The list it checks, e.g. `mas.item`: one whose records are saved through the list; never changes |
+| `severity` | `error` \| `warning` | `error`: the save is refused. `warning`: the user is asked and saves anyway |
+| `when` | string | optional; the condition under which the rule applies (a filter tree as JSON); none: always |
+| `require` | string | The condition a record must meet where the rule applies |
+| `message` | mltext (§4.2) | What the user is shown: in the content language, else English, else the first text |
+| `fields` | string[] | Fields of the list the message is shown at; `[]`: the record as a whole |
+| `active` | bool | Inactive rules are not checked |
+
+Indexes: `code_unique`, `collection`.
+
+**Conditions** are filter trees of the rule's list (`list/filter.go`), with the semantics of the filter (like, empty, in …), evaluated on the record as it would be saved (`list/rules.go`). They can also:
+
+- use the **fields of related records**: `itemType.assignable` is `assignable` of the item type the item names, up to 3 references away (each a field with `RefersTo`). A step takes the longest name that is a field, so `net.lengthMm` stays one field;
+- **compare a field with another** (`valueField`; `=`, `≠`, `<`, `≤`, `>`, `≥`; formula `grossWeightMg >= [netWeightMg]`). A side without a value makes the comparison false, but `=` of two empty sides and `≠` of one;
+- **count records that refer to the record** (`{"op": "count", "ref": "<list>:<field>", "where": {…}, "cmp": "gt", "value": 0}`; formula `count([Items] where abcClass = A) = 0`): one of the list's relations, filtered by `where` like that list.
+
+The editor is the filter bar with these additions. A rule is checked against its list when it is saved (`unknownField` … at `when`, `require`, `fields`); one that no longer fits, e.g. after a property was removed, is left out until it is corrected.
+
+**When**: on every save through a list (create, change, each record of *Save for all*), after the checks built in, before the write. Not on actions (e.g. *Assign handling unit types*), upgrades or the initial data. Errors come with `422 {"error": "invalid", "fields": {…: "rule"}, "rules": [{code, title, severity, message, fields}]}`; warnings, only where there are no errors, with `422 {"error": "warnings", "rules": […]}`, and the save again with `"confirmed": [codes]` goes through.
+
+**Not as rules** (they stay in Go): the currency of a company while its items have values (needs the value before the change), the item type tree without cycles (any depth), each stacking pair once and the same-layer types each with an entry of their own (records of the same list compared with this one), an item HU type naming an existing item and each type once (keys of two fields), the last administrator, and the checks of single fields (required, pattern, lengths, limits, time zone, references, status transitions, `excludes`).
 
 ### `base.collection`
 What admins add: one document per individual collection, and one per collection of YaWMS that has own properties or status values. Written only by `store.Live.SaveCustom`; see §8.
@@ -703,6 +733,7 @@ All writes are versioned (actor `system:dad`), so each gets a `create` or `updat
 | `mas.hut` | `PB6440` "Plastic box" | missing | inside, a quarter of the EUR pallet: outside 600 × 400 × 400 mm, inside 595 × 395 × 395 mm, tara 2.5 kg, max. load 50 kg, `maxStack: 5`, reusable, selector `PICKSHELF` |
 | `mas.hutstack` | `PB6440` on `EUR1` | missing | 4 per layer, 4 layers (1,600 mm within the load height of 1,800 mm) |
 | `mas.itemtype` | the starting tree (`store/itemtypes.go`) | missing, each by code | 58 types; groups are not assignable, the types without types below them are. Store-In selectors as marked below |
+| `base.rule` | the plausibility rules of YaWMS (`store/rules.go`): `ITEM_NET_MEASURES`, `ITEM_GROSS_MEASURES`, `ITEM_INNER_MEASURES`, `ITEM_GROSS_NET`, `ITEM_INNER_LENGTH`/`_WIDTH`/`_HEIGHT`, `HUT_LOAD_LENGTH`/`_WIDTH`/`_HEIGHT`, `HUSTACK_SAME_TYPE`, `HUSTACK_SAME_LAYER` | missing, each by code; also by the upgrade that creates `base.rule` | severity `error`, English message; a rule keeps being active or not and keeps its severity |
 | `base.user` | `admin` | missing | role `ADMIN`, warehouses and companies `["*"]`, password **`wms`** (or `YAWMS_ADMIN_INITIAL_PASSWORD`), `mustChangePassword: true`; the password and `mustChangePassword` only when created |
 
 The own company and the first warehouse may be renamed and recoded; they are not recreated as long as an own company or any warehouse exists.

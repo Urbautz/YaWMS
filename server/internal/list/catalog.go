@@ -89,6 +89,9 @@ func NewCatalog(defs []store.Collection, custom []store.CustomCollection) *Catal
 	if f, ok := c.lists[store.CollSelector].Field("usableOn"); ok {
 		f.Options = c.useOptions()
 	}
+	if f, ok := c.lists[store.CollRule].Field("collection"); ok {
+		f.Options = c.ruleLists()
+	}
 	return c
 }
 

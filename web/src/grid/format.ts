@@ -148,9 +148,18 @@ export function currencyOf(f: FieldDef, row?: Record<string, unknown>): string {
 }
 
 /** A value of field f (of row, for the currency of its company) as text, for cells, tooltips and the clipboard. */
+/** The text of a rule condition (filterexpr.ts sets it, which needs this module). */
+let conditionTextOf: (json: string) => string = (json) => json;
+
+export function setConditionText(fn: (json: string) => string): void {
+  conditionTextOf = fn;
+}
+
 export function formatValue(f: FieldDef, v: unknown, row?: Record<string, unknown>): string {
   if (v === null || v === undefined) return "";
   switch (f.type) {
+    case "condition":
+      return conditionTextOf(String(v));
     case "bool":
       return v ? strings.yes : strings.no;
     case "number":

@@ -34,8 +34,9 @@ import (
 //	GET  /api/list/{id}/targets/{field}?q=[&limit=] → {"targets": [{"code", "name"}]}: the records the reference
 //	                                          field may name, by code, 50 or limit (at most 500, a picker);
 //	                                          needs only read on this list, whose field names them anyway
-//	POST /api/list/{id}/save                list.SaveRequest {"id", "version", "values"} → {"row", "secret"?} as saved
-//	                                          (secret: shown once, e.g. a new user's temporary password)
+//	POST /api/list/{id}/save                list.SaveRequest {"id", "version", "values", "confirmed"?, "lang"?, "timeZone"?} → {"row", "secret"?} as saved;
+//	                                          (secret: shown once, e.g. a new user's temporary password); plausibility
+//	                                          rules: 422 {"error": "invalid", "fields", "rules"} or {"error": "warnings", "rules"}
 //	POST /api/list/{id}/delete              list.DeleteRequest {"id", "version"} → 204
 //	POST /api/list/{id}/action/{name}       list.ActionRequest {"id", "version", "params"?} → {"row", "secret"?}: e.g. setPassword;
 //	                                          params: what the action's dialog asked for
@@ -329,6 +330,7 @@ func (h *handler) listError(w http.ResponseWriter, st sessionState, l *list.List
 	var (
 		fe *list.FilterError
 		ve *list.ValidationError
+		we *list.WarningError
 		ue *list.InUseError
 	)
 	switch {
@@ -337,7 +339,13 @@ func (h *handler) listError(w http.ResponseWriter, st sessionState, l *list.List
 	case errors.As(err, &fe):
 		writeJSONError(w, http.StatusUnprocessableEntity, "invalidFilter", "path", fe.Path, "field", fe.Field, "reason", fe.Reason)
 	case errors.As(err, &ve):
-		writeJSONError(w, http.StatusUnprocessableEntity, "invalid", "fields", ve.Fields)
+		if len(ve.Rules) > 0 {
+			writeJSONError(w, http.StatusUnprocessableEntity, "invalid", "fields", ve.Fields, "rules", ve.Rules)
+		} else {
+			writeJSONError(w, http.StatusUnprocessableEntity, "invalid", "fields", ve.Fields)
+		}
+	case errors.As(err, &we):
+		writeJSONError(w, http.StatusUnprocessableEntity, "warnings", "rules", we.Rules)
 	case errors.As(err, &ue):
 		writeJSONError(w, http.StatusConflict, "inUse", "uses", ue.Uses)
 	case errors.Is(err, list.ErrLocked):

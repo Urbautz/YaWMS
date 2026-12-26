@@ -31,6 +31,10 @@
     "version": 4,
     "validatorSha256": "57a508546c53bc72499374a35e1e588809c4eab49a2c08386e9f0236921358b5"
   },
+  "base.rule": {
+    "version": 1,
+    "validatorSha256": "2e2e12eaaf8673b0102c348065e332338822aef0d7dca142d274c9cb6707a874"
+  },
   "base.schema": {
     "version": 2,
     "validatorSha256": "0293fa6315faf257ca399de0d3351bbef3245f2f418b603f3bff96bd42ef75d8"

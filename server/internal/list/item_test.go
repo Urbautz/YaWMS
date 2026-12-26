@@ -117,39 +117,6 @@ func TestItemValidate(t *testing.T) {
 	}
 }
 
-func TestVerifyItem(t *testing.T) {
-	base := func(kv ...any) Row {
-		r := Row{"company": "OWN", "sku": "A"}
-		for i := 0; i < len(kv); i += 2 {
-			r[kv[i].(string)] = kv[i+1]
-		}
-		return r
-	}
-	n := func(v int64) int64 { return v }
-	for _, tc := range []struct {
-		name string
-		row  Row
-		want map[string]string
-	}{
-		{"nothing", base(), map[string]string{}},
-		{"net incomplete", base("net.lengthMm", n(10)), map[string]string{"net.widthMm": ReasonIncomplete, "net.heightMm": ReasonIncomplete}},
-		{"gross below net", base("netWeightMg", n(5), "grossWeightMg", n(4)), map[string]string{"grossWeightMg": ReasonBelowNet}},
-		{"gross equal net", base("netWeightMg", n(5), "grossWeightMg", n(5)), map[string]string{}},
-		{"inner within net", base("net.lengthMm", n(10), "net.widthMm", n(10), "net.heightMm", n(10),
-			"gross.lengthMm", n(5), "gross.widthMm", n(5), "gross.heightMm", n(5),
-			"inner.lengthMm", n(10), "inner.widthMm", n(9), "inner.heightMm", n(8)), map[string]string{}},
-		{"inner beyond net", base("net.lengthMm", n(10), "net.widthMm", n(10), "net.heightMm", n(10),
-			"inner.lengthMm", n(11), "inner.widthMm", n(9), "inner.heightMm", n(8)), map[string]string{"inner.lengthMm": ReasonExceedsOutside}},
-		{"inner beyond gross without net", base("gross.lengthMm", n(10), "gross.widthMm", n(10), "gross.heightMm", n(10),
-			"inner.lengthMm", n(9), "inner.widthMm", n(9), "inner.heightMm", n(11)), map[string]string{"inner.heightMm": ReasonExceedsOutside}},
-	} {
-		got, err := verifyItem(t.Context(), nil, bson.ObjectID{}, tc.row)
-		if err != nil || !maps.Equal(got, tc.want) {
-			t.Errorf("%s: %v, %v; want %v", tc.name, got, err, tc.want)
-		}
-	}
-}
-
 // TestShownIf: the fields used only while a bool is true are not set while
 // it is false, and removed from a record that has them; a measure group
 // without values left is removed as a whole.

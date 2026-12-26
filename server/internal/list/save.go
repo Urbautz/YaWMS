@@ -25,13 +25,23 @@ type SaveRequest struct {
 	ID      string                     `json:"id,omitempty"`
 	Version int64                      `json:"version,omitempty"`
 	Values  map[string]json.RawMessage `json:"values"`
+	// Confirmed are the codes of the warning rules (base.rule) the user
+	// saves despite: their warnings do not stop the save (WarningError).
+	Confirmed []string `json:"confirmed,omitempty"`
+	// Lang is the language (base.language code) the messages of rules are
+	// given in, if they have it; TimeZone the one days of datetimes are in
+	// (IANA; default UTC).
+	Lang     string `json:"lang,omitempty"`
+	TimeZone string `json:"timeZone,omitempty"`
 }
 
 // ValidationError lists the fields whose values were refused, with a
 // reason each (the Reason* constants below). The field "" is the document
-// as a whole.
+// as a whole. Rules are the rules (base.rule) of severity error the record
+// breaks: their fields have ReasonRule, unless another reason came first.
 type ValidationError struct {
 	Fields map[string]string `json:"fields"`
+	Rules  []RuleViolation   `json:"rules,omitempty"`
 }
 
 func (e *ValidationError) Error() string {
@@ -73,6 +83,9 @@ const (
 	// ReasonRejected: the database refused the document (its validator),
 	// although the list's own checks passed.
 	ReasonRejected = "rejected"
+	// ReasonRule: a plausibility rule refuses the value (ValidationError.Rules
+	// has its message).
+	ReasonRule = "rule"
 )
 
 // Changes is a validated save: the fields to set and, on a change, the
@@ -171,7 +184,7 @@ func (f *Field) parseInput(raw json.RawMessage) (v any, empty bool, reason strin
 		return nil, true, ""
 	}
 	switch f.Type {
-	case TypeCode, TypeString, TypeText:
+	case TypeCode, TypeString, TypeText, TypeCondition:
 		var s string
 		if err := json.Unmarshal(raw, &s); err != nil {
 			return nil, false, ReasonInvalid

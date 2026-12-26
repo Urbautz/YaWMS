@@ -1,0 +1,40 @@
+{
+  "name": "base.rule",
+  "version": 1,
+  "changelog": [
+    "v1: initial; the plausibility checks of YaWMS are part of the initial data"
+  ],
+  "history": true,
+  "jsonSchema": {
+    "bsonType": "object",
+    "description": "Plausibility rule: a condition that records of a list must meet when they are saved; an error refuses the save, a warning needs a confirmation",
+    "required": ["_id", "code", "title", "collection", "severity", "require", "message", "fields", "active", "createdAt", "updatedAt", "version"],
+    "additionalProperties": false,
+    "properties": {
+      "_id": { "bsonType": "objectId", "description": "Primary key" },
+      "code": { "bsonType": "string", "description": "Unique rule code, e.g. ITEM_GROSS_NET", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
+      "title": { "bsonType": "string", "description": "Display name", "minLength": 1, "maxLength": 100 },
+      "description": { "bsonType": "string", "description": "Optional description", "minLength": 0, "maxLength": 1000 },
+      "collection": { "bsonType": "string", "description": "The list whose records the rule checks, e.g. mas.item", "pattern": "^(ind\\.[a-zA-Z][a-zA-Z0-9_-]{0,39}|(base|mas|sys)\\.[a-z][a-z0-9]*)$" },
+      "severity": { "enum": ["error", "warning"], "description": "error: the save is refused; warning: the user confirms the save" },
+      "when": { "bsonType": "string", "description": "Optional condition (a filter tree as JSON) under which the rule applies; none: always", "minLength": 1, "maxLength": 20000 },
+      "require": { "bsonType": "string", "description": "The condition (a filter tree as JSON) that a record must meet where the rule applies", "minLength": 1, "maxLength": 20000 },
+      "message": { "yawmsType": "mltext" },
+      "fields": {
+        "bsonType": "array",
+        "description": "Fields of the list at which the message is shown; none: the record as a whole",
+        "uniqueItems": true,
+        "maxItems": 20,
+        "items": { "bsonType": "string", "description": "Field name, e.g. grossWeightMg", "pattern": "^[a-zA-Z_][a-zA-Z0-9_]*(\\.[a-zA-Z_][a-zA-Z0-9_]*)*$", "maxLength": 100 }
+      },
+      "active": { "bsonType": "bool", "description": "Inactive rules are not checked" },
+      "createdAt": { "bsonType": "date", "description": "When the document was created" },
+      "updatedAt": { "bsonType": "date", "description": "When the document was last changed" },
+      "version": { "bsonType": ["int", "long"], "description": "Document version: 1 on creation, +1 on every change", "minimum": 1, "maximum": 9223372036854775807 }
+    }
+  },
+  "indexes": [
+    { "name": "code_unique", "keys": { "code": 1 }, "unique": true },
+    { "name": "collection", "keys": { "collection": 1 } }
+  ]
+}

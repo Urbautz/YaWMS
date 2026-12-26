@@ -481,7 +481,7 @@ func TestListsMatchSchema(t *testing.T) {
 			if pat, _ := lookup(ps, "pattern").(string); pat != f.Pattern {
 				t.Errorf("%s.%s: Pattern = %q, schema %q", id, f.Name, f.Pattern, pat)
 			}
-			if enum, _ := lookup(ps, "enum").(bson.A); f.Type == TypeChoice || enum != nil {
+			if enum, _ := lookup(ps, "enum").(bson.A); f.Type == TypeChoice && !f.catalogOptions || enum != nil {
 				keys := bson.A{}
 				for _, o := range f.Options {
 					keys = append(keys, o.Value)

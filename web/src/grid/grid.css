@@ -873,6 +873,12 @@ yawms-filterbar {
   &[aria-expanded="true"] {
     border-color: var(--c-accent);
   }
+
+  &:disabled {
+    opacity: 0.5;
+    cursor: default;
+    background: var(--c-surface-2);
+  }
 }
 
 .fb-badge {
@@ -1091,6 +1097,43 @@ yawms-filterbar {
   & > select:nth-child(2) {
     width: 170px;
   }
+}
+
+/* A count of a plausibility rule: "Number of [list] [where …] [≥] [n]" */
+.fb-count {
+  & .fb-countlabel {
+    color: var(--c-text-muted);
+  }
+
+  & > select:nth-child(2) {
+    width: 200px;
+  }
+
+  & .fb-where {
+    flex: 1;
+    min-width: 160px;
+  }
+
+  & > select:nth-child(4) {
+    width: 70px;
+  }
+
+  & .fb-countvalue {
+    width: 80px;
+  }
+}
+
+/* The condition of a plausibility rule in the record form: the filter bar without its quick search */
+.rec-conditionbox {
+  min-width: 0;
+
+  & .fb-search {
+    display: none;
+  }
+}
+
+.rec-condition {
+  white-space: pre-wrap;
 }
 
 .fb-value {

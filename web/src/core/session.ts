@@ -11,7 +11,7 @@
 //                                {error: "invalidSelection", field, reason, by}
 
 import type { ComboOption } from "../components/combobox.ts";
-import { type FilterGroup, type FilterNode, isGroup } from "../grid/types.ts";
+import { type FilterGroup, type FilterNode, isCount, isGroup } from "../grid/types.ts";
 import { type ApiResult, api } from "./api.ts";
 
 export interface CodeName {
@@ -96,7 +96,7 @@ export function chosenCompany(): string {
  * that is still there. company "": none.
  */
 export function presetCompany(filter: FilterGroup | undefined, field: string, was: string, company: string): FilterGroup | undefined {
-  const isPreset = (n: FilterNode, code: string) => !isGroup(n) && n.field === field && n.op === "eq" && n.value === code;
+  const isPreset = (n: FilterNode, code: string) => !isGroup(n) && !isCount(n) && n.field === field && n.op === "eq" && n.value === code;
   let out: FilterGroup | undefined = filter;
   if (out && was && !out.not && out.op === "and") {
     const items = out.items.filter((n) => !isPreset(n, was));

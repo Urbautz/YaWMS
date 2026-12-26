@@ -64,6 +64,10 @@ const (
 	// the request's language; the filter and the quick search look in all
 	// languages. Not groupable.
 	TypeMLText FieldType = "mltext"
+	// TypeCondition is a condition of a plausibility rule (rules.go): a
+	// filter tree as JSON text, of the list that the field ConditionOf names.
+	// Not filterable, not groupable.
+	TypeCondition FieldType = "condition"
 )
 
 // Names of the sub-fields of a Multi Language Text.
@@ -107,6 +111,7 @@ var opsByType = map[FieldType][]string{
 	TypeCodes:    {OpEq, OpNe, OpIn, OpNotIn, OpLike, OpNotLike, OpEmpty, OpNotEmpty},
 	TypeRows:     {OpLike, OpNotLike, OpEmpty, OpNotEmpty},
 	TypeMLText:   {OpLike, OpNotLike, OpEmpty, OpNotEmpty},
+	TypeCondition: {},
 }
 
 // Field is one field of a listed collection: a column of the grid, a
@@ -200,6 +205,12 @@ type Field struct {
 	// row carries under CurrencyKey(CurrencyOf). Without a sum or average:
 	// the rows may have different currencies.
 	CurrencyOf string `json:"currencyOf,omitempty"`
+	// ConditionOf names the field whose value is the list a TypeCondition
+	// field is a condition of (base.rule collection).
+	ConditionOf string `json:"conditionOf,omitempty"`
+	// catalogOptions: the Options of a choice come from the catalog, not the
+	// schema (e.g. the lists of base.rule collection), so the schema has no enum.
+	catalogOptions bool
 }
 
 // CurrencyKey is the key of a row under which the currency of the company
@@ -253,7 +264,7 @@ func (f *Field) Ops() []string {
 
 // Groupable reports whether the list can be grouped by the field.
 func (f *Field) Groupable() bool {
-	return f.Type != TypeText && f.Type != TypeCodes && !isTable(f.Type)
+	return f.Type != TypeText && f.Type != TypeCodes && f.Type != TypeCondition && !isTable(f.Type)
 }
 
 // summable reports whether the field's aggregates include a sum: numbers,
@@ -327,6 +338,9 @@ type List struct {
 	verify func(ctx context.Context, db *mongo.Database, id bson.ObjectID, state Row) (map[string]string, error)
 	// stages run before the filter; they may add documents.
 	stages bson.A
+	// verifyIn is verify with the catalog, for checks against other lists
+	// (base.rule: its conditions against the list they are for).
+	verifyIn func(c *Catalog, state Row) map[string]string
 }
 
 // Lock keeps the documents whose Field has one of Values from being changed

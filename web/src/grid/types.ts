@@ -9,7 +9,7 @@
  * rows: a small table, rows of the sub-fields (fields); mltext: a Multi
  * Language Text, rows of a language (lang) and the text in it (text).
  */
-export type FieldType = "code" | "string" | "text" | "number" | "int" | "bool" | "datetime" | "date" | "choice" | "codes" | "rows" | "mltext";
+export type FieldType = "code" | "string" | "text" | "number" | "int" | "bool" | "datetime" | "date" | "choice" | "codes" | "rows" | "mltext" | "condition";
 
 export type Op =
   | "eq"
@@ -117,6 +117,8 @@ export interface FieldDef {
   excludes?: string[];
   /** The number is an amount in the currency of the company this reference field names (row[currencyKey(currencyOf)]). */
   currencyOf?: string;
+  /** A condition (type condition, a filter tree as JSON) of the list this field of the record names (a plausibility rule's list). */
+  conditionOf?: string;
   /** The filter operators the field allows. */
   ops: Op[];
   groupable: boolean;
@@ -225,18 +227,44 @@ export interface FilterGroup {
   items: FilterNode[];
 }
 
-/** A condition of the filter. between has two values, in/notIn a list, empty/notEmpty none. */
+/**
+ * A condition of the filter. between has two values, in/notIn a list,
+ * empty/notEmpty none. In the conditions of plausibility rules only:
+ * valueField compares with that field instead of a value (=, ≠, <, ≤, >, ≥).
+ */
 export interface FilterCondition {
   field: string;
   op: Op;
   value?: Scalar;
   values?: Scalar[];
+  valueField?: string;
 }
 
-export type FilterNode = FilterGroup | FilterCondition;
+/** The operators of a comparison with a field, and of a count. */
+export type CompareOp = "eq" | "ne" | "gt" | "ge" | "lt" | "le";
+export const compareOps: readonly CompareOp[] = ["eq", "ne", "gt", "ge", "lt", "le"];
+
+/**
+ * In the conditions of plausibility rules only: the number of the records
+ * of another list that refer to the record (ref, "<list>:<field>", a
+ * Relation of its list), of them those where matches, compared by cmp with value.
+ */
+export interface FilterCount {
+  op: "count";
+  ref: string;
+  where?: FilterGroup;
+  cmp: CompareOp;
+  value: number;
+}
+
+export type FilterNode = FilterGroup | FilterCondition | FilterCount;
 
 export function isGroup(n: FilterNode): n is FilterGroup {
-  return !("field" in n);
+  return "items" in n;
+}
+
+export function isCount(n: FilterNode): n is FilterCount {
+  return n.op === "count";
 }
 
 /** A record. id and version are always there. */
@@ -313,6 +341,18 @@ export interface SaveRequest {
   id?: string;
   version?: number;
   values: Record<string, FieldValue>;
+  /** Codes of the warning rules the user saves despite. */
+  confirmed?: string[];
+}
+
+/** A plausibility rule a record breaks (details.rules of the errors "invalid" and "warnings"). */
+export interface RuleViolation {
+  code: string;
+  title: string;
+  severity: "error" | "warning";
+  message: string;
+  /** The fields to show it at; none: the record as a whole. */
+  fields: string[];
 }
 
 /** A record as saved, or after an action; secret: to show once, e.g. a temporary password. */

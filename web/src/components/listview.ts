@@ -93,6 +93,7 @@ import {
   type Use,
 } from "../grid/types.ts";
 import { actionDialogs } from "./actiondialogs.ts";
+import { conditionFields } from "./conditions.ts";
 import { type MessageAction, messageBar } from "./messagebar.ts";
 import { strings as multiStrings, outcomeMessage, runOnRows } from "./multiaction.ts";
 import { followNotes, noteEvents, noteTabs } from "./notes.ts";
@@ -228,7 +229,8 @@ export function remoteSource(id: string): DataSource {
       need(await call<{ values: [] }>("POST", `${base}/values`, { field, filter, search, prefix, timeZone, ...(asOf ? { asOf } : {}) }, signal)).values,
     row: async (rowId, asOf) =>
       need(await call<{ row: Row }>("GET", `${base}/row/${encodeURIComponent(rowId)}${asOf ? `?asOf=${encodeURIComponent(asOf)}` : ""}`)).row,
-    save: async (req) => need(await call<SaveResult>("POST", `${base}/save`, req)),
+    // Rules give their messages in the content language, and days of datetimes in the time zone.
+    save: async (req) => need(await call<SaveResult>("POST", `${base}/save`, { ...req, timeZone, lang })),
     action: async (name, rowId, version, params) =>
       need(await call<SaveResult>("POST", `${base}/action/${encodeURIComponent(name)}`, { id: rowId, version, ...(params !== undefined ? { params } : {}) })),
     actionData: async (name, rowId) =>
@@ -597,6 +599,7 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
       locks: meta.locks ?? [],
       actions: meta.actions ?? [],
       dialogs: actionDialogs,
+      conditions: conditionFields,
     });
     followNotes(form, meta.id);
     forwardMessages(form);

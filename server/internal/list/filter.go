@@ -55,6 +55,19 @@ type Node struct {
 	Field  string            `json:"field,omitempty"`
 	Value  json.RawMessage   `json:"value,omitempty"`
 	Values []json.RawMessage `json:"values,omitempty"`
+
+	// Only in the conditions of plausibility rules (rules.go); a list
+	// filter refuses them.
+	//
+	// ValueField compares Field with this field instead of a value.
+	ValueField string `json:"valueField,omitempty"`
+	// Ref, Where and Cmp make the condition "count" (Op OpCount): the number
+	// of the records of another list that refer to this one (Ref,
+	// "<list>:<field>", one of the list's References), among them those
+	// Where (a filter of that list) matches, compared by Cmp with Value.
+	Ref   string `json:"ref,omitempty"`
+	Where *Node  `json:"where,omitempty"`
+	Cmp   string `json:"cmp,omitempty"`
 }
 
 // IsGroup reports whether n is a group.
@@ -88,6 +101,9 @@ const (
 	ReasonSearch       = "invalidSearch"
 	ReasonAsOf         = "invalidAsOf"
 	ReasonAggregate    = "invalidAggregate"
+	// ReasonRuleOnly: a part only the conditions of rules may have (a
+	// comparison with a field, a count).
+	ReasonRuleOnly = "ruleOnly"
 )
 
 // compiler turns a filter into a MongoDB query document.
@@ -148,6 +164,9 @@ func (c *compiler) node(n *Node, path []int, depth int) (bson.D, error) {
 	c.conditions++
 	if c.conditions > maxConditions {
 		return nil, fail(ReasonTooMany)
+	}
+	if n.ValueField != "" || n.Ref != "" || n.Where != nil || n.Cmp != "" {
+		return nil, fail(ReasonRuleOnly)
 	}
 	f, ok := c.l.Field(n.Field)
 	if !ok {
