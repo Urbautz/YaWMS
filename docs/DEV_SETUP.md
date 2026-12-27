@@ -85,7 +85,7 @@ The exact sequence is in [DATA_MODEL.md §6](DATA_MODEL.md#6-startup). On an emp
 `go test ./...` runs the unit tests. They need no database.
 
 Every test that needs MongoDB is a step of a `yawmstest` test (next section):
-- `Test1`: item master data end to end, through a test instance.
+- `Test1`: item master data end to end, through a test instance: 5 customers, 3 warehouses with a user each, 3000 items seeded by 6 seeders at once, and 3 master data clerks working through the tasks in parallel.
 - `Proc`: the process records (leases, stop flag, loop signal).
 - `Store`: versioned writes, history, upgrades, the initial data, own collections, and the users' own data.
 - `Lists`: the list engine, the system lists, rules, scope and workflows.
@@ -118,6 +118,8 @@ Flags:
 
 The MongoDB URI is `YAWMS_TEST_MONGO_URI` if set, else `YAWMS_MONGO_URI` from `.env`. The runner refuses to work when `YAWMS_ENV=production`.
 
+A test runs only once at a time. A second run of it, and `-drop`, are refused while it runs (a lock file in the temp folder, with the pid of the run), and so is a run on a database where a yawms instance is still alive.
+
 **A run**:
 1. The test database is dropped if it is there, then created with the schema and the initial data. It is purgeable.
 2. `yawms.exe dad` starts on it.
@@ -135,18 +137,22 @@ The MongoDB URI is `YAWMS_TEST_MONGO_URI` if set, else `YAWMS_MONGO_URI` from `.
 
 ```json
 { "name": "Test1", "description": "…", "dropOnSuccess": true,
+  "records": [{ "list": "base.warehouse", "values": { "code": "WH2", "name": "Warehouse 2", "address.locality": "Hamburg", … } }],
   "roles": [{ "code": "MASTERDATA", "name": "Master data", "permissions": ["mas.*:*"], "allowedDeviceTypes": ["WEB"] }],
   "users": [{ "username": "admin", "password": "Test-admin-1" },
-            { "username": "mdclerk", "password": "Test-md-1", "roles": ["MASTERDATA"] }],
-  "steps": [{ "name": "step3", "title": "Seed items", "action": "seedItems", "user": "mdclerk", "role": "MASTERDATA",
-              "params": { "full": 800, "noMeasures": 100, "noHU": 100, "seed": 1 } }] }
+            { "username": "wh2clerk", "password": "Test-wh2-1", "roles": ["MASTERDATA"], "warehouses": ["WH2"], "companies": ["CUST2", "CUST3"] }],
+  "steps": [{ "name": "step3", "title": "Seed items", "action": "seedItems",
+              "params": { "files": ["Test1-items/WH2-1.json"], "workers": 2 } }] }
 ```
 
 - `instance` (default `true`): `false` runs the steps in-process on the database, without yawms.exe.
 - `freshDatabase: "step"` (only without an instance): every step gets a new database of its own, `yawmstest_<test>_<step>`.
 - `database`: what a new database holds. `initial` (the default) has the schema and the initial data, `schema` only the schema, and `empty` nothing. A step of a test with `schema` or `empty` sets up what it needs.
+- `records` are created by `admin` in the step `setup`, before the roles and users, so users can name the warehouses and companies among them.
 - Users other than `admin` get all warehouses and companies unless `warehouses` or `companies` say otherwise.
-- A step's session selects warehouse `WH1`, the step's role and the company *Any*.
+- A session selects the user's first warehouse (`WH1` for a user of all warehouses), the step's role and the company *Any* (all companies the user may work for).
+
+**Item files** (`tests/Test1-items/*.json`) hold the items to create, one per line: `{"user", "role", "items": [{"case", "nesting", "huts", "values", "measures"}]}`. `case` is `full`, `noMeasures` (the measures are saved later, by the client task) or `noHU` (the HU types are assigned later); `huts` are the HU types the item gets; `values` are saved at creation, `measures` at creation too unless the case is `noMeasures`. `checkItems` compares every item with its file.
 
 **Actions** are Go code in `server/yawmstest` (`register` in `actions_*.go`). The order of the steps, their users, roles and params are in the file and need no rebuild. Actions so far:
 
@@ -157,10 +163,10 @@ The MongoDB URI is `YAWMS_TEST_MONGO_URI` if set, else `YAWMS_MONGO_URI` from `.
 | `configureWorkflow` | Assigns steps of a workflow to roles (`assign`), changes steps (`change`), adds steps (`addSteps`) |
 | `createRecords` | Creates records (`records: [{list, values}]`) and checks each as stored |
 | `seedItemTypes` | The starting tree of the item types, through the list |
-| `seedItems` | Generated items (`full`, `noMeasures`, `noHU`, `seed`, `workers` …), in every nesting situation, and the HU types of the full ones |
+| `seedItems` | Creates the items of the item files (`files`, relative to the test file), and assigns the HU types of the full ones. Each file has a seeder of its own with `workers` sessions, as the file's `user` and `role`; all seeders start at the same moment |
 | `checkItems` | The items and their HU types as generated |
 | `checkWorkflows`, `checkWorkflowsDone` | The run of every item and its steps, as `expect` says per case; no tasks left (`noTasks`) |
-| `completeMeasures`, `assignHUTypes` | Work through the client tasks of My tasks: save the measures, assign the HU types |
+| `completeMeasures`, `assignHUTypes` | Work through the client tasks of My tasks: save the measures, assign the HU types. The `users` (with `workers` sessions each) work at once, down the same list, so they race for the tasks; every task must be completed exactly once |
 | `waitAutomatic` | Waits until no automatic (*Update object*) step of the workflow is open, then checks as `checkWorkflows` |
 | `proc.*`, `store.*`, `list.*` | The former Go integration tests, one step each (`actions_proc.go`, `store_*.go`, `list_*.go`). They use the testing API of Go (`t.Errorf`, `t.Run` …) through `TB`. A failed assertion is a failed check of the step. |
 

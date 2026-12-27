@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"reflect"
 	"sync"
 
@@ -95,6 +96,10 @@ func (t *T) Sessions(ctx context.Context, user, role string, n int) ([]*Session,
 	}
 	return ss, nil
 }
+
+// TestDir is the folder of the test file: files a step reads are named
+// relative to it.
+func (t *T) TestDir() string { return filepath.Dir(t.run.test.file) }
 
 // State is shared by the steps of one test, e.g. what a step generated for
 // a later one to verify.

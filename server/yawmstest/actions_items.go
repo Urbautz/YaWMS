@@ -2,9 +2,11 @@ package yawmstest
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -69,32 +71,76 @@ func seedItemTypes(ctx context.Context, t *T) error {
 	return nil
 }
 
-// seedItems creates the generated items (generateItems) on parallel
-// sessions, and assigns the handling unit types of the full ones.
+// seedParams are the params of seedItems.
+type seedParams struct {
+	Files    []string `json:"files"`    // item files, relative to the test file: one seeder each
+	Workers  int      `json:"workers"`  // sessions of each seeder
+	Property string   `json:"property"` // own property that records case/nesting; "": none
+}
+
+// seedItems creates the items of the item files and assigns the handling
+// unit types of the full ones. Every file has a seeder of its own, with
+// sessions of its own; all seeders start at the same moment.
 func seedItems(ctx context.Context, t *T) error {
-	p := defaultItemParams()
+	p := seedParams{Workers: 2}
 	if err := t.Params(&p); err != nil {
 		return err
 	}
-	types := assignableItemTypes()
-	items := generateItems(p, types)
-	t.State()["items"] = items
-	t.State()["itemParams"] = p
-	cases := countCases(items)
-	t.Logf("%d items: %d %s, %d %s, %d %s; %d item types", len(items), cases[CaseFull], CaseFull,
-		cases[CaseNoMeasures], CaseNoMeasures, cases[CaseNoHU], CaseNoHU, len(types))
-
-	ss, err := t.Sessions(ctx, t.Step().User, t.Step().Role, max(p.Workers, 1))
+	if len(p.Files) == 0 {
+		return fmt.Errorf("params: files: no item files")
+	}
+	files, items, err := loadItemFiles(t.TestDir(), p.Files)
 	if err != nil {
 		return err
 	}
+	t.State()["items"] = items
+	t.State()["seedParams"] = p
+	cases := countCases(items)
+	t.Logf("%d items in %d files: %d %s, %d %s, %d %s", len(items), len(files), cases[CaseFull], CaseFull,
+		cases[CaseNoMeasures], CaseNoMeasures, cases[CaseNoHU], CaseNoHU)
+
+	// The sessions: each seeder gets Workers of its own, also where two
+	// files have the same user.
+	workers := max(p.Workers, 1)
+	perUser := map[string]int{}
+	for _, name := range p.Files {
+		perUser[files[name].User+"\x00"+files[name].Role]++
+	}
+	pool := map[string][]*Session{}
+	for _, k := range sortedKeys(perUser) {
+		user, role, _ := strings.Cut(k, "\x00")
+		ss, err := t.Sessions(ctx, user, role, perUser[k]*workers)
+		if err != nil {
+			return err
+		}
+		pool[k] = ss
+	}
+	type seeder struct {
+		file    string
+		items   []*genItem
+		ss      []*Session
+		elapsed time.Duration
+		err     error
+	}
+	var seeders []*seeder
+	for _, name := range p.Files {
+		f := files[name]
+		k := f.User + "\x00" + f.Role
+		sd := &seeder{file: name, ss: pool[k][:workers]}
+		pool[k] = pool[k][workers:]
+		for _, g := range items {
+			if g.File == name {
+				sd.items = append(sd.items, g)
+			}
+		}
+		seeders = append(seeders, sd)
+	}
+
 	var typeDone, measuresDone, huDone, runsDone atomic.Int64
-	start := time.Now()
-	err = Parallel(ctx, ss, len(items), func(ctx context.Context, i int, s *Session) error {
-		g := items[i]
+	work := func(ctx context.Context, g *genItem, s *Session) error {
 		rep, err := s.Create(ctx, store.CollItem, g.Values)
 		if err != nil {
-			return fmt.Errorf("item %s: %w", g.SKU, err)
+			return fmt.Errorf("item %s: %w", g.key(), err)
 		}
 		g.ID = Str(rep.Row["id"])
 		if completedStep(rep.Completed, "ITEM_TYPE") {
@@ -108,7 +154,7 @@ func seedItems(ctx context.Context, t *T) error {
 		}
 		rep, err = s.Action(ctx, store.CollItem, "assignHUTypes", rep.Row, assignParams(g))
 		if err != nil {
-			return fmt.Errorf("item %s, assign handling unit types %v: %w", g.SKU, g.HUTs, err)
+			return fmt.Errorf("item %s, assign handling unit types %v: %w", g.key(), g.HUTs, err)
 		}
 		if completedStep(rep.Completed, "ITEM_HU_TYPES") {
 			huDone.Add(1)
@@ -117,12 +163,40 @@ func seedItems(ctx context.Context, t *T) error {
 			runsDone.Add(1)
 		}
 		return nil
-	})
-	elapsed := time.Since(start)
+	}
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for _, sd := range seeders {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			t0 := time.Now()
+			sd.err = Parallel(ctx, sd.ss, len(sd.items), func(ctx context.Context, i int, s *Session) error {
+				return work(ctx, sd.items[i], s)
+			})
+			sd.elapsed = time.Since(t0)
+		}()
+	}
+	t0 := time.Now()
+	close(start)
+	wg.Wait()
+	elapsed := time.Since(t0)
+
 	t.Metric("Items created", len(items))
 	t.Metric("Items per second", fmt.Sprintf("%.1f", float64(len(items))/max(elapsed.Seconds(), 0.001)))
-	t.Metric("Sessions", len(ss))
-	if err != nil {
+	t.Metric("Seeders in parallel", len(seeders))
+	t.Metric("Sessions", len(seeders)*workers)
+	var errs []error
+	for _, sd := range seeders {
+		f := files[sd.file]
+		t.Metric("Seeder "+sd.file, fmt.Sprintf("%s as %s: %d items in %s (%.1f/s)", f.User, f.Role, len(sd.items),
+			fmtDuration(sd.elapsed), float64(len(sd.items))/max(sd.elapsed.Seconds(), 0.001)))
+		if sd.err != nil {
+			errs = append(errs, fmt.Errorf("seeder %s: %w", sd.file, sd.err))
+		}
+	}
+	if err := errors.Join(errs...); err != nil {
 		return err
 	}
 	withMeasures := cases[CaseFull] + cases[CaseNoHU]
@@ -133,26 +207,68 @@ func seedItems(ctx context.Context, t *T) error {
 	return nil
 }
 
-// checkItems compares the stored items with the generated ones.
+// checkItems compares the stored items with those of the item files: all
+// of them as the step's user sees them, and those of each seeder's user.
 func checkItems(ctx context.Context, t *T) error {
 	items, err := itemsOf(t)
 	if err != nil {
 		return err
 	}
-	p := t.State()["itemParams"].(itemParams)
+	p := t.State()["seedParams"].(seedParams)
 	s, err := t.Session(ctx)
 	if err != nil {
 		return err
 	}
-	rows, err := s.All(ctx, store.CollItem, Is("company", "eq", p.Company))
+	rows, err := s.All(ctx, store.CollItem, nil)
 	if err != nil {
 		return err
 	}
-	bySKU := map[string]Row{}
+	byKey := map[string]Row{}
 	for _, r := range rows {
-		bySKU[Str(r["sku"])] = r
+		byKey[rowKey(r)] = r
 	}
-	t.Check("items of "+p.Company, len(items), len(rows))
+	t.Check("items", len(items), len(rows))
+	perCompany := map[string]int{}
+	for _, g := range items {
+		perCompany[g.Company]++
+	}
+	for _, c := range sortedKeys(perCompany) {
+		n, err := s.Count(ctx, store.CollItem, Is("company", "eq", c))
+		if err != nil {
+			return err
+		}
+		t.Check("items of "+c, perCompany[c], n)
+	}
+	// Each seeding user sees the items of the companies it may work for.
+	files, _, err := loadItemFiles(t.TestDir(), p.Files)
+	if err != nil {
+		return err
+	}
+	roleOf := map[string]string{}
+	for _, f := range files {
+		roleOf[f.User] = f.Role
+	}
+	for _, u := range sortedKeys(roleOf) {
+		def, ok := t.run.test.user(u)
+		if !ok {
+			return fmt.Errorf("item files: user %s is not among the test's users", u)
+		}
+		want := 0
+		for _, g := range items {
+			if len(def.Companies) == 0 || slices.Contains(def.Companies, "*") || slices.Contains(def.Companies, g.Company) {
+				want++
+			}
+		}
+		us, err := t.SessionAs(ctx, u, roleOf[u])
+		if err != nil {
+			return err
+		}
+		n, err := us.Count(ctx, store.CollItem, nil)
+		if err != nil {
+			return err
+		}
+		t.Check("items "+u+" sees (companies "+strings.Join(def.Companies, ", ")+")", want, n)
+	}
 
 	// Per case, through the own property, as a user would filter.
 	cases := countCases(items)
@@ -182,9 +298,9 @@ func checkItems(ctx context.Context, t *T) error {
 
 	var bad, gone Problems
 	for _, g := range items {
-		r, ok := bySKU[g.SKU]
+		r, ok := byKey[g.key()]
 		if !ok {
-			bad.Add("%s missing", g.SKU)
+			bad.Add("%s missing", g.key())
 			continue
 		}
 		for _, k := range sortedKeys(g.Values) {
@@ -200,18 +316,18 @@ func checkItems(ctx context.Context, t *T) error {
 			}
 		}
 	}
-	bad.Check(t, "items saved as generated", len(items))
+	bad.Check(t, "items saved as in the item files", len(items))
 	gone.Check(t, "items without measures have none", cases[CaseNoMeasures])
 
 	// The handling unit types of the full items, calculated.
-	entries, err := s.All(ctx, store.CollItemHUT, Is("company", "eq", p.Company))
+	entries, err := s.All(ctx, store.CollItemHUT, nil)
 	if err != nil {
 		return err
 	}
 	huts := map[string][]string{}
 	var calc Problems
 	for _, e := range entries {
-		sku := Str(e["sku"])
+		sku := rowKey(e)
 		huts[sku] = append(huts[sku], Str(e["hut"]))
 		if !Bool(e["calculated"]) || Int(e["maxQty"]) < 1 || Str(e["pattern"]) == "" {
 			calc.Add("%s %s: calculated %v, max. quantity %v, pattern %q", sku, e["hut"], e["calculated"], e["maxQty"], Str(e["pattern"]))
@@ -219,7 +335,7 @@ func checkItems(ctx context.Context, t *T) error {
 	}
 	var hu Problems
 	for _, g := range items {
-		got := huts[g.SKU]
+		got := huts[g.key()]
 		slices.Sort(got)
 		want := []string{}
 		if g.Case == CaseFull {
@@ -287,7 +403,6 @@ func checkRuns(ctx context.Context, t *T, p workflowParams) error {
 	if err != nil {
 		return err
 	}
-	ip := t.State()["itemParams"].(itemParams)
 	s, err := t.Session(ctx)
 	if err != nil {
 		return err
@@ -297,13 +412,13 @@ func checkRuns(ctx context.Context, t *T, p workflowParams) error {
 		return err
 	}
 	t.Check("runs of "+p.Workflow, len(items), len(runs))
-	rows, err := s.All(ctx, store.CollItem, Is("company", "eq", ip.Company))
+	rows, err := s.All(ctx, store.CollItem, nil)
 	if err != nil {
 		return err
 	}
-	bySKU := map[string]Row{}
+	byKey := map[string]Row{}
 	for _, r := range rows {
-		bySKU[Str(r["sku"])] = r
+		byKey[rowKey(r)] = r
 	}
 
 	var one, status, steps, data Problems
@@ -313,7 +428,7 @@ func checkRuns(ctx context.Context, t *T, p workflowParams) error {
 		if !ok {
 			return fmt.Errorf("params: expect has no case %s", g.Case)
 		}
-		r := bySKU[g.SKU]
+		r := byKey[g.key()]
 		codes, _ := r[store.WorkflowRunsField].([]any)
 		if len(codes) != 1 {
 			one.Add("%s: workflowRuns %v", g.SKU, r[store.WorkflowRunsField])
@@ -352,11 +467,14 @@ func checkRuns(ctx context.Context, t *T, p workflowParams) error {
 	return nil
 }
 
-// taskParams name the client task to work through and the step it is.
+// taskParams name the client task to work through, the step it is, and
+// who works on it.
 type taskParams struct {
-	Title string `json:"title"` // the task's title in My tasks
-	Step  string `json:"step"`  // its step code
-	Count *int   `json:"count"` // tasks expected; missing: the items of the cases that have it
+	Title   string   `json:"title"`   // the task's title in My tasks
+	Step    string   `json:"step"`    // its step code
+	Count   *int     `json:"count"`   // tasks expected; missing: the items of the cases that have it
+	Users   []string `json:"users"`   // users who work in parallel, in the step's role; missing: the step's user
+	Workers int      `json:"workers"` // sessions of each user
 }
 
 // myTasks reads the tasks titled title of the session's My tasks.
@@ -364,8 +482,12 @@ func myTasks(ctx context.Context, s *Session, title string) ([]Row, error) {
 	return s.All(ctx, "workflow.mytask", Is("title", "eq", title))
 }
 
-// workTasks works through the tasks titled p.Title: do saves each task's
-// item and returns the steps the answer completed.
+// workTasks works through the tasks titled p.Title: do saves a task's item
+// and returns the steps the answer completed. The users all work at once,
+// down the same list from its top, as people who share a task list do, so
+// they race for the tasks: a task another user has done is skipped, and a
+// save that loses the race is no error. Each task must be completed exactly
+// once.
 func workTasks(ctx context.Context, t *T, p taskParams, want int, do func(ctx context.Context, s *Session, g *genItem, item Row) ([]Completed, error)) error {
 	items, err := itemsOf(t)
 	if err != nil {
@@ -375,50 +497,114 @@ func workTasks(ctx context.Context, t *T, p taskParams, want int, do func(ctx co
 	for _, g := range items {
 		byID[g.ID] = g
 	}
-	ss, err := t.Sessions(ctx, t.Step().User, t.Step().Role, 4)
-	if err != nil {
-		return err
+	users := p.Users
+	if len(users) == 0 {
+		users = []string{t.Step().User}
 	}
-	tasks, err := myTasks(ctx, ss[0], p.Title)
+	workers := max(p.Workers, 1)
+	role := t.Step().Role
+	sessions := map[string][]*Session{}
+	for _, u := range users {
+		ss, err := t.Sessions(ctx, u, role, workers)
+		if err != nil {
+			return err
+		}
+		sessions[u] = ss
+	}
+	tasks, err := myTasks(ctx, sessions[users[0]][0], p.Title)
 	if err != nil {
 		return err
 	}
 	if p.Count != nil {
 		want = *p.Count
 	}
-	t.Check("tasks \""+p.Title+"\" in My tasks of "+t.Step().Role, want, len(tasks))
-	var done atomic.Int64
-	var notDone Problems
-	err = Parallel(ctx, ss, len(tasks), func(ctx context.Context, i int, s *Session) error {
-		task := tasks[i]
+	t.Check("tasks \""+p.Title+"\" in My tasks of "+role, want, len(tasks))
+	for _, task := range tasks {
 		if Str(task["list"]) != store.CollItem {
 			return fmt.Errorf("task %v is about %v", task["run"], task["list"])
 		}
-		g, ok := byID[Str(task["record"])]
-		if !ok {
-			return fmt.Errorf("task %v: record %v is no generated item", task["run"], task["record"])
+		if _, ok := byID[Str(task["record"])]; !ok {
+			return fmt.Errorf("task %v: record %v is no item of the test", task["run"], task["record"])
 		}
-		item, err := s.Row(ctx, store.CollItem, g.ID)
-		if err != nil {
-			return fmt.Errorf("item %s: %w", g.SKU, err)
-		}
-		completed, err := do(ctx, s, g, item)
-		if err != nil {
-			return fmt.Errorf("item %s: %w", g.SKU, err)
-		}
-		if completedStep(completed, p.Step) {
-			done.Add(1)
-		} else {
-			notDone.Add("%s: completed %v", g.SKU, completed)
-		}
-		return nil
-	})
-	if err != nil {
+	}
+
+	type tally struct{ done, skipped, conflicts, late atomic.Int64 }
+	tallies := map[string]*tally{}
+	for _, u := range users {
+		tallies[u] = &tally{}
+	}
+	var mu sync.Mutex
+	completions := map[string][]string{} // item id → the users whose save completed the step
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	errs := make([]error, len(users))
+	for k, u := range users {
+		order := tasks
+		tl := tallies[u]
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			errs[k] = Parallel(ctx, sessions[u], len(order), func(ctx context.Context, i int, s *Session) error {
+				g := byID[Str(order[i]["record"])]
+				open, err := s.Count(ctx, "workflow.mytask", And(Is("title", "eq", p.Title), Is("record", "eq", g.ID)))
+				if err != nil {
+					return fmt.Errorf("%s, item %s: %w", u, g.key(), err)
+				}
+				if open == 0 {
+					tl.skipped.Add(1)
+					return nil
+				}
+				item, err := s.Row(ctx, store.CollItem, g.ID)
+				if err != nil {
+					return fmt.Errorf("%s, item %s: %w", u, g.key(), err)
+				}
+				completed, err := do(ctx, s, g, item)
+				if IsAPIError(err, "versionConflict") {
+					tl.conflicts.Add(1)
+					return nil
+				}
+				if err != nil {
+					return fmt.Errorf("%s, item %s: %w", u, g.key(), err)
+				}
+				if !completedStep(completed, p.Step) {
+					tl.late.Add(1) // another user completed it in between
+					return nil
+				}
+				tl.done.Add(1)
+				mu.Lock()
+				completions[g.ID] = append(completions[g.ID], u)
+				mu.Unlock()
+				return nil
+			})
+		}()
+	}
+	t0 := time.Now()
+	close(start)
+	wg.Wait()
+	elapsed := time.Since(t0)
+	if err := errors.Join(errs...); err != nil {
 		return err
 	}
-	notDone.Check(t, "saves that completed "+p.Step, len(tasks))
-	t.Metric("Tasks done", done.Load())
-	left, err := myTasks(ctx, ss[0], p.Title)
+	var total int64
+	for _, u := range users {
+		tl := tallies[u]
+		total += tl.done.Load()
+		t.Metric("Tasks done by "+u, fmt.Sprintf("%d; skipped (done by another) %d, lost race: version conflict %d, completed meanwhile %d",
+			tl.done.Load(), tl.skipped.Load(), tl.conflicts.Load(), tl.late.Load()))
+	}
+	t.Metric("Users in parallel", fmt.Sprintf("%d, %d sessions each", len(users), workers))
+	t.Metric("Tasks per second", fmt.Sprintf("%.1f", float64(len(tasks))/max(elapsed.Seconds(), 0.001)))
+	var once Problems
+	for _, task := range tasks {
+		g := byID[Str(task["record"])]
+		if by := completions[g.ID]; len(by) != 1 {
+			once.Add("%s: completed by %v", g.key(), by)
+		}
+	}
+	once.Check(t, "tasks completed exactly once", len(tasks))
+	t.Check("saves that completed "+p.Step, len(tasks), total)
+	left, err := myTasks(ctx, sessions[users[0]][0], p.Title)
 	if err != nil {
 		return err
 	}

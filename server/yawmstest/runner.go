@@ -165,17 +165,32 @@ func (r *testRun) run(ctx context.Context) *TestResult {
 			res.Status = StatusAborted
 		}
 	}
+	// failEarly: the test cannot start; no step reports it.
+	failEarly := func(err error) {
+		r.out.printf("  %v\n", err)
+		fail(err)
+	}
 	defer func() {
 		if res.Duration == 0 {
 			res.Duration = time.Since(res.Started)
 		}
 	}()
 
+	unlock, err := lockTest(t)
+	if err != nil {
+		failEarly(err)
+		return res
+	}
+	defer unlock()
 	if t.FreshDatabase == "" {
 		res.Database = t.DatabaseName("")
+		if err := checkNoInstance(ctx, r.client.Database(res.Database), r.opts.Config.HeartbeatTimeout); err != nil {
+			failEarly(err)
+			return res
+		}
 		db, err := r.freshDatabase(ctx, res.Database)
 		if err != nil {
-			fail(err)
+			failEarly(err)
 			return res
 		}
 		r.db = db
@@ -187,7 +202,7 @@ func (r *testRun) run(ctx context.Context) *TestResult {
 		r.out.printf("  starting yawms on %s, database %s\n", addr, res.Database)
 		in, err := startInstance(ctx, r.opts.Yawms, r.opts.Config.EnvFile, r.opts.MongoURI, res.Database, addr, filepath.Join(r.dir, res.Log))
 		if err != nil {
-			fail(err)
+			failEarly(err)
 			r.finish(ctx, res)
 			return res
 		}
@@ -393,6 +408,21 @@ func (r *testRun) setup(ctx context.Context, t *T) error {
 	}
 	s.setRecorder(t.rec)
 	r.addSession("admin", store.AdminRole, s)
+	for _, rec := range r.test.Records {
+		name := rec.List + " " + Str(rec.Values["code"])
+		rep, err := s.Create(ctx, rec.List, rec.Values)
+		if err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		row, err := s.Row(ctx, rec.List, Str(rep.Row["id"]))
+		if err != nil {
+			return err
+		}
+		checkValues(t, name, rec.Values, row)
+	}
+	if len(r.test.Records) > 0 {
+		t.Logf("%d records created", len(r.test.Records))
+	}
 	for _, role := range r.test.Roles {
 		devices := role.AllowedDeviceTypes
 		if devices == nil {
@@ -475,7 +505,7 @@ func (r *testRun) sessions(ctx context.Context, user, role string, n int) ([]*Se
 		if must {
 			return nil, fmt.Errorf("login %s: the user must still change the password", user)
 		}
-		if err := s.Select(ctx, store.FirstWarehouseCode, role, store.AnyCompany); err != nil {
+		if err := s.Select(ctx, u.warehouse(), role, store.AnyCompany); err != nil {
 			return nil, fmt.Errorf("login %s as %s: %w", user, role, err)
 		}
 		r.addSession(user, role, s)

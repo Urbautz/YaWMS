@@ -13,6 +13,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/Urbautz/YaWMS/server/internal/store"
 )
 
 // SetupStep is the name of the implicit first step of a test with an
@@ -42,12 +44,21 @@ type Test struct {
 	// Database is what a new database starts with: "initial" (default) the
 	// schema and the initial data, "schema" only the schema, "empty"
 	// nothing. An instance needs the initial data.
-	Database string    `json:"database"`
-	Roles    []RoleDef `json:"roles"`
-	Users    []UserDef `json:"users"`
-	Steps    []Step    `json:"steps"`
+	Database string `json:"database"`
+	// Records are created by admin in the step setup, before the roles and
+	// users, which can then name them (e.g. warehouses and companies).
+	Records []RecordDef `json:"records"`
+	Roles   []RoleDef   `json:"roles"`
+	Users   []UserDef   `json:"users"`
+	Steps   []Step      `json:"steps"`
 
 	file string
+}
+
+// RecordDef is a record the test creates in a list.
+type RecordDef struct {
+	List   string         `json:"list"`
+	Values map[string]any `json:"values"`
 }
 
 // RoleDef is a role the test creates (base.role).
@@ -67,6 +78,15 @@ type UserDef struct {
 	Roles      []string `json:"roles"`
 	Warehouses []string `json:"warehouses"`
 	Companies  []string `json:"companies"`
+}
+
+// warehouse is the warehouse the user's sessions work in: the first of its
+// warehouses, or the first warehouse of the system if it may work in all.
+func (u UserDef) warehouse() string {
+	if len(u.Warehouses) == 0 || u.Warehouses[0] == "*" {
+		return store.FirstWarehouseCode
+	}
+	return u.Warehouses[0]
 }
 
 // Step is one step of a test: an action, run as a user in a role.

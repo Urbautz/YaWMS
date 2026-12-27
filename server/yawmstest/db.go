@@ -28,6 +28,14 @@ func DropDatabases(ctx context.Context, cfg *config.Config, uri string, tests []
 		return nil, err
 	}
 	var dropped []string
+	locked, unlocks := map[*Test]error{}, map[*Test]func(){}
+	defer func() {
+		for t, err := range locked {
+			if err == nil {
+				unlocks[t]()
+			}
+		}
+	}()
 	for _, n := range names {
 		var of *Test
 		for _, t := range tests {
@@ -37,6 +45,16 @@ func DropDatabases(ctx context.Context, cfg *config.Config, uri string, tests []
 		}
 		if of == nil {
 			continue
+		}
+		if _, ok := locked[of]; !ok {
+			unlock, err := lockTest(of)
+			locked[of], unlocks[of] = err, unlock
+		}
+		if err := locked[of]; err != nil {
+			return dropped, err
+		}
+		if err := checkNoInstance(ctx, client.Database(n), cfg.HeartbeatTimeout); err != nil {
+			return dropped, err
 		}
 		if err := dropTestDatabase(ctx, client.Database(n), of.ownsDatabase()); err != nil {
 			return dropped, fmt.Errorf("%s: %w", n, err)

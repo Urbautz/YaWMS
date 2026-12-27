@@ -1,159 +1,113 @@
 package yawmstest
 
 import (
+	"encoding/json"
 	"fmt"
-	"math/rand/v2"
+	"os"
+	"path/filepath"
 	"slices"
-
-	"github.com/Urbautz/YaWMS/server/internal/store"
+	"strings"
 )
 
-// The items of a test, generated from a seed: three cases of master data,
-// spread over the nesting situations.
+// The items of a test, read from item files: three cases of master data,
+// spread over the nesting situations, the companies and the warehouses.
 
-// Cases of the generated items.
+// Cases of the items.
 const (
 	CaseFull       = "full"       // all master data, handling unit types assigned
 	CaseNoMeasures = "noMeasures" // an item type, no measures and weights
 	CaseNoHU       = "noHU"       // measures, but no handling unit types
 )
 
-// Nesting situations of the generated items.
+// Nesting situations of the items.
 var nestings = []string{"plain", "thisSideUp", "nestedOverhead", "nestedNoOverhead", "container", "foldable"}
 
-// genItem is a generated item and what is expected of it.
+// itemFile is a file of items, created by one seeder: its user, in its
+// role, in the warehouse the user works in.
+type itemFile struct {
+	User  string     `json:"user"`
+	Role  string     `json:"role"`
+	Items []fileItem `json:"items"`
+}
+
+// fileItem is an item of an item file and what is expected of it.
+type fileItem struct {
+	Case    string         `json:"case"`
+	Nesting string         `json:"nesting"`
+	HUTs    []string       `json:"huts"`     // handling unit types it gets
+	Values  map[string]any `json:"values"`   // saved at creation
+	Measure map[string]any `json:"measures"` // at creation, or (noMeasures) by the client task
+}
+
+// genItem is an item of the test and what is expected of it.
 type genItem struct {
-	SKU, Case, Nesting string
-	Small              bool           // fits the boxes, not only the pallet
-	Values             map[string]any // saved at creation
-	Measures           map[string]any // measures and weights: at creation, or (noMeasures) by the client task
-	HUTs               []string       // handling unit types it gets
-	ID                 string         // after creation
+	SKU, Company, Case, Nesting string
+	File, User                  string         // the item file and the user who creates it
+	Values                      map[string]any // saved at creation
+	Measures                    map[string]any // measures and weights: at creation, or (noMeasures) by the client task
+	HUTs                        []string       // handling unit types it gets
+	ID                          string         // after creation
 }
 
-// itemParams are the params of seedItems.
-type itemParams struct {
-	Company    string   `json:"company"`
-	SKUPrefix  string   `json:"skuPrefix"`
-	Full       int      `json:"full"`
-	NoMeasures int      `json:"noMeasures"`
-	NoHU       int      `json:"noHU"`
-	Seed       uint64   `json:"seed"`
-	Workers    int      `json:"workers"`
-	Property   string   `json:"property"`   // own property that records case/nesting; "": none
-	Pallet     string   `json:"pallet"`     // HU type every item gets
-	SmallHUTs  []string `json:"smallHUTs"`  // HU types the small items get too
-	SmallShare float64  `json:"smallShare"` // share of small items (0–1)
-}
+// key identifies an item: company and SKU.
+func (g *genItem) key() string { return g.Company + "/" + g.SKU }
 
-func defaultItemParams() itemParams {
-	return itemParams{Company: store.OwnCompanyCode, SKUPrefix: "T1-", Full: 800, NoMeasures: 100, NoHU: 100, Seed: 1,
-		Workers: 4, Pallet: store.EURPalletCode, SmallShare: 0.6}
-}
+func rowKey(r Row) string { return Str(r["company"]) + "/" + Str(r["sku"]) }
 
-// generateItems makes the items of p, the same for the same params.
-func generateItems(p itemParams, itemTypes []string) []*genItem {
-	rng := rand.New(rand.NewPCG(p.Seed, 0x7961776d73))
-	n := p.Full + p.NoMeasures + p.NoHU
-	cases := make([]string, 0, n)
-	for range p.Full {
-		cases = append(cases, CaseFull)
-	}
-	for range p.NoMeasures {
-		cases = append(cases, CaseNoMeasures)
-	}
-	for range p.NoHU {
-		cases = append(cases, CaseNoHU)
-	}
-	rng.Shuffle(len(cases), func(i, j int) { cases[i], cases[j] = cases[j], cases[i] })
-	in := func(lo, hi int64) int64 { return lo + rng.Int64N(hi-lo+1) }
-
-	perCase := map[string]int{}
-	items := make([]*genItem, n)
-	for i, c := range cases {
-		nesting := nestings[perCase[c]%len(nestings)] // every case has every situation
-		perCase[c]++
-		g := &genItem{SKU: fmt.Sprintf("%s%04d", p.SKUPrefix, i+1), Case: c, Nesting: nesting, Small: rng.Float64() < p.SmallShare}
-		g.Values = map[string]any{
-			"company":  p.Company,
-			"sku":      g.SKU,
-			"itemType": itemTypes[rng.IntN(len(itemTypes))],
-			"description": []map[string]any{
-				{"lang": "en", "text": fmt.Sprintf("Test item %04d (%s, %s)", i+1, c, nesting)},
-				{"lang": "de", "text": fmt.Sprintf("Testartikel %04d", i+1)},
-			},
+// loadItemFiles reads the item files, named relative to the folder of the
+// test file.
+func loadItemFiles(dir string, names []string) (map[string]*itemFile, []*genItem, error) {
+	files := map[string]*itemFile{}
+	var items []*genItem
+	seen := map[string]string{}
+	for _, name := range names {
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			return nil, nil, err
 		}
-		if p.Property != "" {
-			g.Values[store.FieldName(store.CollItem, p.Property)] = c + "/" + nesting
+		var f itemFile
+		dec := json.NewDecoder(strings.NewReader(string(b)))
+		dec.DisallowUnknownFields()
+		dec.UseNumber()
+		if err := dec.Decode(&f); err != nil {
+			return nil, nil, fmt.Errorf("%s: %w", name, err)
 		}
-
-		// Net measures: small ones fit the boxes even as gross measures
-		// (≤ 280 mm), large ones the pallet (≤ 1000 × 750 mm).
-		var l, w, h, wt int64
-		if g.Small {
-			l, w, h, wt = in(50, 270), 0, in(20, 260), in(50_000, 4_000_000)
-			w = in(40, l)
-		} else {
-			l, w, h, wt = in(300, 990), 0, in(100, 990), in(2_000_000, 45_000_000)
-			w = in(200, min(l, 740))
+		if f.User == "" || f.Role == "" {
+			return nil, nil, fmt.Errorf("%s: user and role are required", name)
 		}
-		pad := in(2, 10)
-		m := map[string]any{
-			"net.lengthMm": l, "net.widthMm": w, "net.heightMm": h,
-			"gross.lengthMm": l + pad, "gross.widthMm": w + pad, "gross.heightMm": h + pad,
-			"netWeightMg": wt, "grossWeightMg": wt + wt/20 + in(0, 50_000),
-		}
-		switch nesting {
-		case "thisSideUp":
-			g.Values["thisSideUp"] = true
-		case "nestedOverhead":
-			g.Values["nestable"], g.Values["nestOverheadMm"] = true, in(3, 30)
-		case "nestedNoOverhead":
-			g.Values["nestable"] = true
-		case "container":
-			g.Values["container"] = true
-			wall := in(1, 8)
-			m["inner.lengthMm"], m["inner.widthMm"], m["inner.heightMm"] = max(l-2*wall, 1), max(w-2*wall, 1), max(h-wall, 1)
-		case "foldable":
-			g.Values["foldable"] = true
-			folded := []map[string]any{{"lengthMm": l, "widthMm": w, "heightMm": max(h/10, 5)}}
-			if rng.IntN(2) == 0 {
-				folded = append(folded, map[string]any{"lengthMm": max(l/2, 10), "widthMm": w, "heightMm": max(h/5, 5)})
+		files[name] = &f
+		for i, it := range f.Items {
+			g := &genItem{SKU: Str(it.Values["sku"]), Company: Str(it.Values["company"]), Case: it.Case, Nesting: it.Nesting,
+				File: name, User: f.User, Measures: it.Measure, HUTs: it.HUTs, Values: map[string]any{}}
+			if g.SKU == "" || g.Company == "" {
+				return nil, nil, fmt.Errorf("%s: item %d has no company or sku", name, i+1)
 			}
-			m["folded"] = folded
-		}
-		g.Measures = m
-		if c != CaseNoMeasures {
-			for k, v := range m {
+			if !slices.Contains([]string{CaseFull, CaseNoMeasures, CaseNoHU}, g.Case) || !slices.Contains(nestings, g.Nesting) {
+				return nil, nil, fmt.Errorf("%s: %s: case %q, nesting %q", name, g.SKU, g.Case, g.Nesting)
+			}
+			if other, ok := seen[g.key()]; ok {
+				return nil, nil, fmt.Errorf("%s: %s is also in %s", name, g.key(), other)
+			}
+			seen[g.key()] = name
+			for k, v := range it.Values {
 				g.Values[k] = v
 			}
-		}
-		g.HUTs = []string{p.Pallet}
-		if g.Small {
-			g.HUTs = append(g.HUTs, p.SmallHUTs...)
-		}
-		items[i] = g
-	}
-	return items
-}
-
-// assignableItemTypes are the item types items get: those of the starting
-// tree that can be assigned, but not UNKNOWN.
-func assignableItemTypes() []string {
-	var out []string
-	for _, it := range store.SeedItemTypeList() {
-		if it.Assignable && it.Code != "UNKNOWN" {
-			out = append(out, it.Code)
+			if g.Case != CaseNoMeasures {
+				for k, v := range it.Measure {
+					g.Values[k] = v
+				}
+			}
+			items = append(items, g)
 		}
 	}
-	return out
+	return files, items, nil
 }
 
-// itemsOf returns the generated items of the test (seedItems).
+// itemsOf returns the items of the test (seedItems).
 func itemsOf(t *T) ([]*genItem, error) {
 	items, ok := t.State()["items"].([]*genItem)
 	if !ok {
-		return nil, fmt.Errorf("no items generated: this step needs a step with action seedItems before it")
+		return nil, fmt.Errorf("no items: this step needs a step with action seedItems before it")
 	}
 	return items, nil
 }

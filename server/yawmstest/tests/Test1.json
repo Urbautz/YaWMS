@@ -1,13 +1,34 @@
 {
   "name": "Test1",
-  "description": "Item master data: seeding 1000 items and the workflow MAINTAIN_ITEM end to end",
+  "description": "Item master data of 5 customers in 3 warehouses: 3000 items seeded concurrently, and the workflow MAINTAIN_ITEM worked through by parallel users",
   "dropOnSuccess": true,
+  "records": [
+    { "list": "base.warehouse", "values": { "code": "WH2", "name": "Warehouse 2", "timeZone": "Europe/Berlin", "active": true,
+        "address.street": "Lagerweg", "address.houseNumber": "2", "address.postalCode": "20457", "address.locality": "Hamburg", "address.countryCode": "DE" } },
+    { "list": "base.warehouse", "values": { "code": "WH3", "name": "Warehouse 3", "timeZone": "Europe/Berlin", "active": true,
+        "address.street": "Lagerweg", "address.houseNumber": "3", "address.postalCode": "80331", "address.locality": "München", "address.countryCode": "DE" } },
+    { "list": "base.company", "values": { "code": "CUST1", "name": "Test customer 1 (food)", "currency": "EUR", "active": true,
+        "address.street": "Kundenstraße", "address.houseNumber": "1", "address.postalCode": "10115", "address.locality": "Berlin", "address.countryCode": "DE" } },
+    { "list": "base.company", "values": { "code": "CUST2", "name": "Test customer 2 (fashion)", "currency": "EUR", "active": true,
+        "address.street": "Kundenstraße", "address.houseNumber": "2", "address.postalCode": "50667", "address.locality": "Köln", "address.countryCode": "DE" } },
+    { "list": "base.company", "values": { "code": "CUST3", "name": "Test customer 3 (electronics)", "currency": "EUR", "active": true,
+        "address.street": "Kundenstraße", "address.houseNumber": "3", "address.postalCode": "60311", "address.locality": "Frankfurt am Main", "address.countryCode": "DE" } },
+    { "list": "base.company", "values": { "code": "CUST4", "name": "Test customer 4 (home and DIY)", "currency": "EUR", "active": true,
+        "address.street": "Kundenstraße", "address.houseNumber": "4", "address.postalCode": "70173", "address.locality": "Stuttgart", "address.countryCode": "DE" } },
+    { "list": "base.company", "values": { "code": "CUST5", "name": "Test customer 5 (industry and health)", "currency": "EUR", "active": true,
+        "address.street": "Kundenstraße", "address.houseNumber": "5", "address.postalCode": "01067", "address.locality": "Dresden", "address.countryCode": "DE" } }
+  ],
   "roles": [
     { "code": "MASTERDATA", "name": "Master data", "permissions": ["mas.*:*"], "allowedDeviceTypes": ["WEB"] }
   ],
   "users": [
     { "username": "admin", "password": "Test-admin-1" },
-    { "username": "mdclerk", "password": "Test-md-1", "roles": ["MASTERDATA"] }
+    { "username": "wh1clerk", "password": "Test-wh1-1", "roles": ["MASTERDATA"], "warehouses": ["WH1"], "companies": ["CUST1", "CUST2"] },
+    { "username": "wh2clerk", "password": "Test-wh2-1", "roles": ["MASTERDATA"], "warehouses": ["WH2"], "companies": ["CUST2", "CUST3", "CUST4"] },
+    { "username": "wh3clerk", "password": "Test-wh3-1", "roles": ["MASTERDATA"], "warehouses": ["WH3"], "companies": ["CUST4", "CUST5"] },
+    { "username": "mdclerk1", "password": "Test-md-1", "roles": ["MASTERDATA"] },
+    { "username": "mdclerk2", "password": "Test-md-2", "roles": ["MASTERDATA"] },
+    { "username": "mdclerk3", "password": "Test-md-3", "roles": ["MASTERDATA"] }
   ],
   "steps": [
     { "name": "step1", "title": "Purge the database: all objects except the base.* configuration",
@@ -28,10 +49,10 @@
         ] } },
 
     { "name": "step2a", "title": "Seed the item types (the starting tree)",
-      "action": "seedItemTypes", "user": "mdclerk", "role": "MASTERDATA" },
+      "action": "seedItemTypes", "user": "mdclerk1", "role": "MASTERDATA" },
 
     { "name": "step2b", "title": "Seed the HU types: EUR pallet, warehouse cardboard box, plastic bin, both on the pallet",
-      "action": "createRecords", "user": "mdclerk", "role": "MASTERDATA",
+      "action": "createRecords", "user": "mdclerk1", "role": "MASTERDATA",
       "params": { "records": [
         { "list": "mas.hut", "values": { "code": "EUR1", "name": "EUR pallet", "loadType": "onTop",
             "outside.lengthMm": 1200, "outside.widthMm": 800, "outside.heightMm": 144,
@@ -52,10 +73,11 @@
             "sameLayer": ["CARTON"], "active": true } }
       ] } },
 
-    { "name": "step3", "title": "Seed 1000 items: 800 full, 100 without measures, 100 without HU types",
-      "action": "seedItems", "user": "mdclerk", "role": "MASTERDATA",
-      "params": { "company": "OWN", "skuPrefix": "T1-", "full": 800, "noMeasures": 100, "noHU": 100, "seed": 1,
-        "workers": 4, "property": "testCaseSpecialty", "pallet": "EUR1", "smallHUTs": ["CARTON", "PLASTICBIN"], "smallShare": 0.6 } },
+    { "name": "step3", "title": "Seed 3000 items (2400 full, 300 without measures, 300 without HU types): 6 item files, 6 seeders at once, each as the user of its warehouse",
+      "action": "seedItems",
+      "params": { "files": ["Test1-items/WH1-1.json", "Test1-items/WH1-2.json", "Test1-items/WH2-1.json",
+                            "Test1-items/WH2-2.json", "Test1-items/WH3-1.json", "Test1-items/WH3-2.json"],
+        "workers": 2, "property": "testCaseSpecialty" } },
 
     { "name": "step4", "title": "Check the items",
       "action": "checkItems", "user": "admin", "role": "ADMIN" },
@@ -71,18 +93,21 @@
                         "steps": { "ITEM_TYPE": "done", "ITEM_MEASURES": "done",   "ITEM_HU_TYPES": "active",  "ITEM_RELEASE": "waiting" } }
       } } },
 
-    { "name": "step6", "title": "Work through the client tasks: complete the measures",
-      "action": "completeMeasures", "user": "mdclerk", "role": "MASTERDATA",
-      "params": { "title": "Set measures", "step": "ITEM_MEASURES" } },
+    { "name": "step6", "title": "Work through the client tasks, 3 users in parallel: complete the measures",
+      "action": "completeMeasures", "user": "mdclerk1", "role": "MASTERDATA",
+      "params": { "title": "Set measures", "step": "ITEM_MEASURES", "users": ["mdclerk1", "mdclerk2", "mdclerk3"], "workers": 2 } },
 
-    { "name": "step7", "title": "Work through the client tasks: assign the HU types",
-      "action": "assignHUTypes", "user": "mdclerk", "role": "MASTERDATA",
-      "params": { "title": "Assign Handling Unit types", "step": "ITEM_HU_TYPES" } },
+    { "name": "step7", "title": "Work through the client tasks, 3 users in parallel: assign the HU types",
+      "action": "assignHUTypes", "user": "mdclerk1", "role": "MASTERDATA",
+      "params": { "title": "Assign Handling Unit types", "step": "ITEM_HU_TYPES", "users": ["mdclerk1", "mdclerk2", "mdclerk3"], "workers": 2 } },
 
     { "name": "step8", "title": "Check that all workflow steps are completed",
       "action": "checkWorkflowsDone", "user": "admin", "role": "ADMIN",
       "params": { "workflow": "MAINTAIN_ITEM",
-        "noTasks": [{ "user": "mdclerk", "role": "MASTERDATA" }, { "user": "admin", "role": "ADMIN" }],
+        "noTasks": [{ "user": "mdclerk1", "role": "MASTERDATA" }, { "user": "mdclerk2", "role": "MASTERDATA" },
+                    { "user": "mdclerk3", "role": "MASTERDATA" }, { "user": "wh1clerk", "role": "MASTERDATA" },
+                    { "user": "wh2clerk", "role": "MASTERDATA" }, { "user": "wh3clerk", "role": "MASTERDATA" },
+                    { "user": "admin", "role": "ADMIN" }],
         "expect": {
           "full":       { "run": "done", "steps": { "ITEM_TYPE": "done", "ITEM_MEASURES": "done", "ITEM_HU_TYPES": "done", "ITEM_RELEASE": "done" } },
           "noMeasures": { "run": "done", "steps": { "ITEM_TYPE": "done", "ITEM_MEASURES": "done", "ITEM_HU_TYPES": "done", "ITEM_RELEASE": "done" } },
