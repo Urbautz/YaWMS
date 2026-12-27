@@ -27,6 +27,9 @@ type Item struct {
 	Icon  string `json:"icon"` // Material Symbols name
 	// Details are the item's detailed rights, beyond the standard ones.
 	Details []Right `json:"-"`
+	// Everyone: every role may read it, and nothing more; it has no rights to
+	// grant (e.g. My tasks, which shows each role its own).
+	Everyone bool `json:"-"`
 }
 
 // Area is a top-level menu entry.
@@ -89,16 +92,33 @@ var Menu = []Area{
 	{ID: "inventory", Title: "Inventory", Icon: "inventory_2"},
 	{ID: "outbound", Title: "Outbound", Icon: "outbox"},
 	{ID: "workflow", Title: "Workflow", Icon: "schema", Items: []Item{
+		{ID: "workflow.mytask", Title: "My tasks", Icon: "task_alt", Everyone: true},
 		{ID: "workflow.run", Title: "Runs", Icon: "play_circle"},
 		{ID: "workflow.runstep", Title: "Run steps", Icon: "checklist"},
 	}},
 }
 
 // Rights returns all rights of the menu point: the standard ones, then its
-// detailed ones.
+// detailed ones; none for one that everyone may read (Item.Everyone).
 func (it Item) Rights() []Right {
+	if it.Everyone {
+		return nil
+	}
 	return append(append([]Right(nil), StandardRights...), it.Details...)
 }
+
+// everyone are the menu points every role may read (Item.Everyone).
+var everyone = func() map[string]bool {
+	out := map[string]bool{}
+	for _, a := range Menu {
+		for _, it := range a.Items {
+			if it.Everyone {
+				out[it.ID] = true
+			}
+		}
+	}
+	return out
+}()
 
 // ItemByID returns the menu point with the given id, of Menu or of the more areas.
 func ItemByID(id string, more ...Area) (Item, bool) {
@@ -141,6 +161,9 @@ func MenuFor(p Permissions, more ...Area) []UserArea {
 				continue
 			}
 			ui := UserItem{Item: it, Rights: []Right{}}
+			if it.Everyone {
+				ui.Rights = append(ui.Rights, StandardRights[0])
+			}
 			for _, r := range it.Rights() {
 				if p.Allows(it.ID, r.Name) {
 					ui.Rights = append(ui.Rights, r)

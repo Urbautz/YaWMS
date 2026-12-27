@@ -31,17 +31,19 @@ import { findItem } from "../core/menu.ts";
 import { query } from "../core/dom.ts";
 import "../grid/record.ts";
 import { recordName, type SelectionRef, type YawmsRecord } from "../grid/record.ts";
-import { DataError, type Row } from "../grid/types.ts";
+import { type CompletedStep, DataError, type Row } from "../grid/types.ts";
 import { announceChange, forwardMessages, loadListMeta, onRecordChange, remoteSource, reportListError, sessionCodes } from "./listview.ts";
 import { loadMenu } from "./menuload.ts";
 import { type MessageAction, messageBar } from "./messagebar.ts";
 import type { View } from "./newtab.ts";
+import { actionDialogs } from "./actiondialogs.ts";
 import { conditionFields, listFields } from "./conditions.ts";
 import { followNotes, noteEvents, noteTabs } from "./notes.ts";
 import { workflowTabs } from "./workflows.ts";
 import { type OpenRelated, relatedTabs } from "./related.ts";
 import { putOnScratchpad, scratchpadObject } from "./scratchpad.ts";
 import type { OpenRecord } from "./listview.ts";
+import { withCompleted } from "./taskmessage.ts";
 
 /** All user-visible strings of the view, ready for the i18n catalog. */
 const strings = {
@@ -204,6 +206,7 @@ export function renderRecordTab(panel: HTMLElement, template: HTMLTemplateElemen
       listFields,
       locks: meta.locks ?? [],
       actions: meta.actions ?? [],
+      dialogs: actionDialogs,
     });
     followNotes(rec, meta.id);
     const state = (host.state ?? {}) as RecordState;
@@ -226,7 +229,7 @@ export function renderRecordTab(panel: HTMLElement, template: HTMLTemplateElemen
     } else {
       showRow(row);
       if (state.edit) {
-        rec.edit();
+        void rec.edit();
         remember(); // once: a reload shows the record again, not in edit mode
       }
     }
@@ -251,8 +254,8 @@ export function renderRecordTab(panel: HTMLElement, template: HTMLTemplateElemen
     });
     forwardMessages(rec);
     rec.addEventListener("saved", (ev) => {
-      const { row: r, deactivated, message } = (ev as CustomEvent<{ row: Row; deactivated?: boolean; message?: string }>).detail;
-      messageBar.ok(message ?? (deactivated ? strings.deactivated(name(r)) : strings.saved(name(r))));
+      const { row: r, deactivated, message, completed } = (ev as CustomEvent<{ row: Row; deactivated?: boolean; message?: string; completed?: CompletedStep[] }>).detail;
+      messageBar.ok(withCompleted(message ?? (deactivated ? strings.deactivated(name(r)) : strings.saved(name(r))), completed));
       showRow(r);
       remember();
       announceChange(meta.id, panel, { rows: [r] });

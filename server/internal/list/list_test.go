@@ -499,7 +499,8 @@ func TestListsMatchSchema(t *testing.T) {
 			}
 		}
 		for _, f := range l.Fields {
-			if !slices.ContainsFunc(props, func(p schemaProp) bool { return p.name == f.Name }) {
+			// The stages of a derived list add fields (My tasks: the run's object).
+			if !l.Derived && !slices.ContainsFunc(props, func(p schemaProp) bool { return p.name == f.Name }) {
 				t.Errorf("%s: field %s is not in the schema", id, f.Name)
 			}
 		}

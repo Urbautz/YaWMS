@@ -1,14 +1,16 @@
 {
   "name": "base.workflowstep",
-  "version": 1,
+  "version": 3,
   "changelog": [
-    "v1: initial; client tasks and system actions"
+    "v1: initial; client tasks and system actions",
+    "v2: cancel, whether a run may be cancelled or restarted once the step is in progress or done (allowed, warning, forbidden), and cancelWarning; the upgrade gives existing steps allowed",
+    "v3: assignTo, the roles whose My tasks show the step of a run while it is to be done (none: all roles)"
   ],
   "history": true,
   "jsonSchema": {
     "bsonType": "object",
     "description": "Workflow step: a run of the workflow goes through its steps by their sequence; a client task is done when its condition holds, a system action sets properties of records",
-    "required": ["_id", "code", "workflow", "seq", "title", "type", "list", "active", "createdAt", "updatedAt", "version"],
+    "required": ["_id", "code", "workflow", "seq", "title", "type", "list", "cancel", "active", "createdAt", "updatedAt", "version"],
     "additionalProperties": false,
     "properties": {
       "_id": { "bsonType": "objectId", "description": "Primary key" },
@@ -33,6 +35,14 @@
             "value": { "bsonType": "string", "description": "The value: JSON (true, 12, [\"A\"]) or a text; none clears the field", "minLength": 1, "maxLength": 1000 }
           }
         }
+      },
+      "cancel": { "enum": ["allowed", "warning", "forbidden"], "description": "Once the step is in progress or done, cancelling or restarting the run is allowed, allowed after the warning cancelWarning, or forbidden" },
+      "cancelWarning": { "bsonType": "string", "description": "Warning: what the user confirms before cancelling or restarting the run", "minLength": 1, "maxLength": 1000 },
+      "assignTo": {
+        "bsonType": "array",
+        "description": "Codes of the roles (base.role) the step is assigned to: their My tasks show it; empty or missing: all roles",
+        "uniqueItems": true,
+        "items": { "bsonType": "string", "description": "Role code", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" }
       },
       "active": { "bsonType": "bool", "description": "Inactive steps are left out of new runs" },
       "workflowRuns": { "yawmsType": "workflowRuns" },

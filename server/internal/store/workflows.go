@@ -2,8 +2,11 @@ package store
 
 import (
 	"context"
+	"fmt"
+	"slices"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
 // The workflows of the initial data (docs/DATA_MODEL.md, workflows): created
@@ -22,10 +25,16 @@ const (
 	// WorkflowStep type
 	StepClientTask   = "clientTask"
 	StepSystemAction = "systemAction"
+	// WorkflowStep cancel: whether a run may be cancelled or restarted once
+	// the step is in progress or done
+	CancelAllowed   = "allowed"
+	CancelWarning   = "warning"
+	CancelForbidden = "forbidden"
 	// WorkflowRun status
-	RunActive = "active"
-	RunDone   = "done"
-	// WorkflowRunStep status (RunActive, RunDone, and these)
+	RunActive    = "active"
+	RunDone      = "done"
+	RunCancelled = "cancelled"
+	// WorkflowRunStep status (RunActive, RunDone, RunCancelled, and these)
 	RunStepWaiting = "waiting"
 	RunStepWIP     = "wip"
 )
@@ -114,6 +123,8 @@ func workflowSteps() []seedStep {
 				return bson.D{e("code", w.code), e("description", w.description), e("active", true)}, nil
 			}})
 		for _, st := range w.steps {
+			// Whether a run may be cancelled is the admin's choice.
+			keep := append(slices.Clone(keep), "cancel", "cancelWarning")
 			steps = append(steps, seedStep{coll: CollWorkflowStep, filter: bson.D{e("code", st.code)}, label: CollWorkflowStep + " " + st.code, keep: keep,
 				unset: []string{"set"},
 				doc: func() (bson.D, error) {
@@ -125,7 +136,7 @@ func workflowSteps() []seedStep {
 					if cond != "" {
 						d = append(d, e("condition", cond))
 					}
-					return append(d, e("active", true)), nil
+					return append(d, e("cancel", CancelAllowed), e("active", true)), nil
 				}})
 		}
 		for _, t := range w.triggers {
@@ -166,4 +177,84 @@ func upgradeWorkflow(ctx context.Context, s *Store, from int) error {
 		return nil
 	}
 	return seedAll(ctx, s, workflowSteps())
+}
+
+// upgradeWorkflowStep
+//
+//	v2: cancel, allowed: runs could always be cancelled.
+//	v3: assignTo is optional (missing: all roles): nothing to do.
+func upgradeWorkflowStep(ctx context.Context, s *Store, from int) error {
+	if from == 0 || from >= 2 {
+		return nil
+	}
+	var docs []struct {
+		ID      bson.ObjectID `bson:"_id"`
+		Version int64         `bson:"version"`
+	}
+	if err := findAll(ctx, s.db, CollWorkflowStep, bson.D{e("cancel", bson.D{e("$exists", false)})},
+		options.Find().SetProjection(bson.D{e("version", 1)}), &docs); err != nil {
+		return err
+	}
+	for _, d := range docs {
+		if _, err := s.UpdateVersioned(ctx, CollWorkflowStep, d.ID, d.Version, bson.D{e("cancel", CancelAllowed)}, ActorDad); err != nil {
+			return fmt.Errorf("workflow step %v: %w", d.ID, err)
+		}
+	}
+	return nil
+}
+
+// upgradeWorkflowRun
+//
+//	v3: a cancelled run is no longer in its object's workflowRuns: those
+//	cancelled before are taken out.
+func upgradeWorkflowRun(ctx context.Context, s *Store, from int) error {
+	if from == 0 || from >= 3 {
+		return nil
+	}
+	var runs []struct {
+		Code   string        `bson:"code"`
+		List   string        `bson:"list"`
+		Record bson.ObjectID `bson:"record"`
+	}
+	if err := findAll(ctx, s.db, CollWorkflowRun, bson.D{e("status", RunCancelled)},
+		options.Find().SetProjection(bson.D{e("code", 1), e("list", 1), e("record", 1)}), &runs); err != nil {
+		return err
+	}
+	type object struct {
+		list   string
+		record bson.ObjectID
+	}
+	cancelled := map[object][]string{}
+	var order []object
+	for _, r := range runs {
+		o := object{r.List, r.Record}
+		if _, ok := cancelled[o]; !ok {
+			order = append(order, o)
+		}
+		cancelled[o] = append(cancelled[o], r.Code)
+	}
+	for _, o := range order {
+		var docs []struct {
+			ID      bson.ObjectID `bson:"_id"`
+			Runs    []string      `bson:"workflowRuns"`
+			Version int64         `bson:"version"`
+		}
+		// The list of a run is its collection; one that is gone has no documents.
+		if err := findAll(ctx, s.db, o.list, bson.D{e("_id", o.record), e(WorkflowRunsField, bson.D{e("$in", cancelled[o])})},
+			options.Find().SetProjection(bson.D{e(WorkflowRunsField, 1), e("version", 1)}), &docs); err != nil {
+			return err
+		}
+		for _, d := range docs {
+			keep := bson.A{}
+			for _, c := range d.Runs {
+				if !slices.Contains(cancelled[o], c) {
+					keep = append(keep, c)
+				}
+			}
+			if _, err := s.UpdateVersioned(ctx, o.list, d.ID, d.Version, bson.D{e(WorkflowRunsField, keep)}, ActorDad); err != nil {
+				return fmt.Errorf("%s %v: %w", o.list, d.ID, err)
+			}
+		}
+	}
+	return nil
 }

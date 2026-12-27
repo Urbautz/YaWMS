@@ -1,5 +1,87 @@
 /* The workflows of a record in the detail panel (workflows.ts): its runs, each with its steps. */
 
+/* The dialog of Cancel workflow and Restart workflow (workflowcancel.ts) */
+.wfc-dialog {
+  width: min(560px, calc(100vw - 2 * var(--sp-6)));
+  max-height: calc(100vh - 2 * var(--sp-6));
+  padding: 0;
+  background: var(--c-surface);
+  border: 1px solid var(--c-border-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
+  color: var(--c-text);
+
+  &::backdrop {
+    background: rgb(0 0 0 / 0.55);
+  }
+
+  & form {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-3);
+    max-height: calc(100vh - 2 * var(--sp-6));
+    padding: var(--sp-6);
+    overflow: auto;
+  }
+
+  & h2 {
+    margin: 0;
+    font-size: var(--fs-lg);
+    font-weight: 650;
+  }
+}
+
+.wfc-what {
+  margin: 0;
+  color: var(--c-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.wfc-intro {
+  margin: var(--sp-2) 0 0;
+
+  &.wfc-forbidden {
+    color: var(--c-danger);
+  }
+}
+
+.wfc-steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin: 0;
+  padding-left: var(--sp-5);
+}
+
+.wfc-step {
+  font-weight: 600;
+}
+
+.wfc-status {
+  margin-left: var(--sp-2);
+  color: var(--c-text-muted);
+  font-size: var(--fs-sm);
+}
+
+.wfc-warning {
+  margin: var(--sp-1) 0 0;
+  color: var(--c-warning);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.wfc-message {
+  margin: 0;
+  color: var(--c-danger);
+}
+
+.wfc-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--sp-4);
+  margin-top: var(--sp-2);
+}
+
 .wf-runs {
   display: flex;
   flex-direction: column;
@@ -93,8 +175,13 @@
     }
   }
 
-  &.wf-waiting {
+  &.wf-waiting,
+  &.wf-cancelled {
     color: var(--c-text-faint);
+  }
+
+  &.wf-cancelled > span:last-of-type {
+    text-decoration: line-through;
   }
 }
 

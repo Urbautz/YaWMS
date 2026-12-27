@@ -2,6 +2,7 @@ package auth
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"regexp"
 	"slices"
@@ -138,12 +139,28 @@ func TestMenuFor(t *testing.T) {
 			t.Errorf("menu contains %s:\n%s", unwanted, got)
 		}
 	}
-	// Nothing granted: Base, Masterdata and Workflow are left out, the planned areas stay.
-	if m := MenuFor(NewPermissions(nil)); len(m) != len(Menu)-3 || m[0].ID != "topology" {
+	// Nothing granted: Base and Masterdata are left out, the planned areas
+	// stay, and Workflow has only My tasks, with read.
+	if m := MenuFor(NewPermissions(nil)); len(m) != len(Menu)-2 || m[0].ID != "topology" ||
+		m[len(m)-1].ID != "workflow" || len(m[len(m)-1].Items) != 1 || m[len(m)-1].Items[0].ID != "workflow.mytask" ||
+		fmt.Sprint(m[len(m)-1].Items[0].Rights) != "[{read Read}]" {
 		t.Errorf("empty permissions: %+v", m)
 	}
 	if m := MenuFor(NewPermissions([]string{"*"})); len(m[0].Items) != len(Menu[0].Items) {
 		t.Errorf("*: %d items, want %d", len(m[0].Items), len(Menu[0].Items))
+	}
+}
+
+// TestEveryone: every role may read My tasks, and nothing else on it, even
+// with "*".
+func TestEveryone(t *testing.T) {
+	for _, p := range []Permissions{NewPermissions(nil), NewPermissions([]string{"*"})} {
+		if !p.Allows("workflow.mytask", Read) || p.Allows("workflow.mytask", Write) || p.Allows("workflow.mytask", Comment) {
+			t.Errorf("%+v: My tasks rights wrong", p)
+		}
+	}
+	if it, _ := ItemByID("workflow.mytask"); len(it.Rights()) != 0 {
+		t.Errorf("My tasks offers rights to grant: %v", it.Rights())
 	}
 }
 

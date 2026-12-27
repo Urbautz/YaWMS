@@ -42,8 +42,10 @@ var upgrades = map[string]UpgradeFunc{
 	CollItem:      upgradeItem,
 	CollRule:      upgradeRule, // rules.go
 	// numberranges.go, workflows.go
-	CollNumberRange: upgradeNumberRange,
-	CollWorkflow:    upgradeWorkflow,
+	CollNumberRange:  upgradeNumberRange,
+	CollWorkflow:     upgradeWorkflow,
+	CollWorkflowStep: upgradeWorkflowStep,
+	CollWorkflowRun:  upgradeWorkflowRun,
 	// commandhistory.go
 	CollCommandHistory: upgradeCommandHistory,
 }

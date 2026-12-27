@@ -1,8 +1,9 @@
 {
   "name": "workflow.runstep",
-  "version": 1,
+  "version": 2,
   "changelog": [
-    "v1: initial"
+    "v1: initial",
+    "v2: status cancelled (with the run), cancelledAt"
   ],
   "history": true,
   "statuses": {
@@ -11,10 +12,11 @@
         { "value": "waiting", "title": "Waiting" },
         { "value": "active", "title": "Active" },
         { "value": "wip", "title": "Work in progress" },
-        { "value": "done", "title": "Done" }
+        { "value": "done", "title": "Done" },
+        { "value": "cancelled", "title": "Cancelled" }
       ],
       "initial": ["waiting", "active"],
-      "transitions": { "waiting": ["active"], "active": ["wip", "done"], "wip": ["done"] }
+      "transitions": { "waiting": ["active", "cancelled"], "active": ["wip", "done", "cancelled"], "wip": ["done", "cancelled"] }
     }
   },
   "jsonSchema": {
@@ -31,9 +33,10 @@
       "title": { "bsonType": "string", "description": "Title of the step when the run started", "minLength": 1, "maxLength": 100 },
       "type": { "enum": ["clientTask", "systemAction"], "description": "Type of the step when the run started" },
       "list": { "bsonType": "string", "description": "List of the step when the run started", "pattern": "^(ind\\.[a-zA-Z][a-zA-Z0-9_-]{0,39}|(base|mas|sys)\\.[a-z][a-z0-9]*)$" },
-      "status": { "enum": ["waiting", "active", "wip", "done"], "description": "waiting: an earlier step is not done; active: it is checked at every change of the object; wip: work in progress (not used yet); done" },
+      "status": { "enum": ["waiting", "active", "wip", "done", "cancelled"], "description": "waiting: an earlier step is not done; active: it is checked at every change of the object; wip: work in progress (not used yet); done; cancelled: the run was cancelled before it was done" },
       "activatedAt": { "bsonType": "date", "description": "When the step became active" },
       "doneAt": { "bsonType": "date", "description": "When the step was done" },
+      "cancelledAt": { "bsonType": "date", "description": "When the step was cancelled" },
       "message": { "bsonType": "string", "description": "Why the last check or action failed", "minLength": 1, "maxLength": 1000 },
       "workflowRuns": { "yawmsType": "workflowRuns" },
       "createdAt": { "bsonType": "date", "description": "When the document was created" },

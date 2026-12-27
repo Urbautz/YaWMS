@@ -293,36 +293,47 @@ func (en *Engine) newRuns(ctx context.Context, l *List, event string, id bson.Ob
 			return nil, nil, fmt.Errorf("trigger %s: %w", t.code, err)
 		}
 		code := strconv.FormatInt(n, 10)
-		now := time.Now().UTC().Truncate(time.Millisecond)
-		steps := cfg.steps[t.workflow]
-		run := bson.D{
-			{Key: "code", Value: code}, {Key: "workflow", Value: t.workflow}, {Key: "trigger", Value: t.code},
-			{Key: "event", Value: event}, {Key: "list", Value: l.ID}, {Key: "record", Value: id},
-		}
-		if key := fmt.Sprint(state[l.Key]); state[l.Key] != nil {
-			run = append(run, bson.E{Key: "key", Value: truncate(key, 200)})
-		}
-		if len(steps) == 0 {
-			run = append(run, bson.E{Key: "status", Value: store.RunDone}, bson.E{Key: "doneAt", Value: now})
-		} else {
-			run = append(run, bson.E{Key: "status", Value: store.RunActive})
-		}
-		ops = append(ops, store.VersionedOp{Coll: store.CollWorkflowRun, Insert: run})
-		for i, st := range steps {
-			rs := bson.D{
-				{Key: "run", Value: code}, {Key: "workflow", Value: t.workflow}, {Key: "step", Value: st.code}, {Key: "seq", Value: st.seq},
-				{Key: "title", Value: st.title}, {Key: "type", Value: st.typ}, {Key: "list", Value: st.list},
-			}
-			if i == 0 {
-				rs = append(rs, bson.E{Key: "status", Value: store.RunActive}, bson.E{Key: "activatedAt", Value: now})
-			} else {
-				rs = append(rs, bson.E{Key: "status", Value: store.RunStepWaiting})
-			}
-			ops = append(ops, store.VersionedOp{Coll: store.CollWorkflowRunStep, Insert: rs})
-		}
+		ops = append(ops, runOps(code, t.workflow, t.code, event, l, id, state, cfg.steps[t.workflow], "")...)
 		codes = append(codes, code)
 	}
 	return codes, ops, nil
+}
+
+// runOps returns the writes that start the run code of workflow (started by
+// trigger on event, or by a restart of the run restartOf) for the record id
+// of l, state as it is: the run, and a run step per step, the first one
+// active. Without steps the run is done at once.
+func runOps(code, workflow, trigger, event string, l *List, id bson.ObjectID, state Row, steps []wfStep, restartOf string) []store.VersionedOp {
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	run := bson.D{
+		{Key: "code", Value: code}, {Key: "workflow", Value: workflow}, {Key: "trigger", Value: trigger},
+		{Key: "event", Value: event}, {Key: "list", Value: l.ID}, {Key: "record", Value: id},
+	}
+	if key := fmt.Sprint(state[l.Key]); state[l.Key] != nil {
+		run = append(run, bson.E{Key: "key", Value: truncate(key, 200)})
+	}
+	if restartOf != "" {
+		run = append(run, bson.E{Key: "restartOf", Value: restartOf})
+	}
+	if len(steps) == 0 {
+		run = append(run, bson.E{Key: "status", Value: store.RunDone}, bson.E{Key: "doneAt", Value: now})
+	} else {
+		run = append(run, bson.E{Key: "status", Value: store.RunActive})
+	}
+	ops := []store.VersionedOp{{Coll: store.CollWorkflowRun, Insert: run}}
+	for i, st := range steps {
+		rs := bson.D{
+			{Key: "run", Value: code}, {Key: "workflow", Value: workflow}, {Key: "step", Value: st.code}, {Key: "seq", Value: st.seq},
+			{Key: "title", Value: st.title}, {Key: "type", Value: st.typ}, {Key: "list", Value: st.list},
+		}
+		if i == 0 {
+			rs = append(rs, bson.E{Key: "status", Value: store.RunActive}, bson.E{Key: "activatedAt", Value: now})
+		} else {
+			rs = append(rs, bson.E{Key: "status", Value: store.RunStepWaiting})
+		}
+		ops = append(ops, store.VersionedOp{Coll: store.CollWorkflowRunStep, Insert: rs})
+	}
+	return ops
 }
 
 // withRuns returns the value of workflowRuns of a record that had runs and
@@ -367,6 +378,8 @@ type wfRunDoc struct {
 	ID       bson.ObjectID `bson:"_id"`
 	Code     string        `bson:"code"`
 	Workflow string        `bson:"workflow"`
+	Trigger  string        `bson:"trigger"`
+	Event    string        `bson:"event"`
 	List     string        `bson:"list"`
 	Record   bson.ObjectID `bson:"record"`
 	Status   string        `bson:"status"`
@@ -377,6 +390,7 @@ type wfRunStepDoc struct {
 	ID      bson.ObjectID `bson:"_id"`
 	Step    string        `bson:"step"`
 	Seq     int64         `bson:"seq"`
+	Title   string        `bson:"title"`
 	Type    string        `bson:"type"`
 	List    string        `bson:"list"`
 	Status  string        `bson:"status"`
@@ -535,6 +549,7 @@ func (en *Engine) advance(ctx context.Context, r wfRunDoc, call *wfCall) error {
 		if err := en.s.WriteVersioned(ctx, ops, actor); err != nil {
 			return ignoreConflict(err)
 		}
+		noteCompleted(ctx, CompletedStep{Run: r.Code, Workflow: r.Workflow, Step: st.Step, Title: st.Title, RunDone: ops[len(ops)-1].Coll == store.CollWorkflowRun})
 		if ops[len(ops)-1].Coll == store.CollWorkflowRun {
 			return nil
 		}

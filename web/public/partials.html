@@ -75,6 +75,12 @@
       {{- with .Device}} initial-value="{{.Code}}" initial-label="{{.Name}}"{{else}} hidden{{end}}></yawms-combobox>
   </div>
 
+  <!-- the open tasks of the role (tasks.ts) -->
+  <button type="button" class="menu-button menu-tasks" id="menu-tasks" aria-label="My tasks" title="My tasks" hidden>
+    <span class="icon" aria-hidden="true" translate="no">notifications</span>
+    <span class="menu-tasks-count" id="menu-tasks-count" aria-hidden="true" hidden></span>
+  </button>
+
   <button type="button" class="menu-button" id="menu-settings" aria-label="Settings" title="Settings" aria-haspopup="dialog" aria-controls="settings">
     <span class="icon" aria-hidden="true" translate="no">settings</span>
   </button>

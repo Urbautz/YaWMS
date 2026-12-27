@@ -28,6 +28,11 @@ var (
 		{Value: store.StepClientTask, Title: "Client task"},
 		{Value: store.StepSystemAction, Title: "Update object"},
 	}
+	cancelPolicies = []store.StatusValue{
+		{Value: store.CancelAllowed, Title: "Allowed"},
+		{Value: store.CancelWarning, Title: "With a warning"},
+		{Value: store.CancelForbidden, Title: "Forbidden"},
+	}
 )
 
 // workflowField is the reference of a trigger, step or run to its workflow.
@@ -144,6 +149,11 @@ func workflowStepList() *List {
 					{Name: "field", Title: "Property", Type: TypeString, Required: true, Pattern: fieldPattern, MaxLength: 100, FieldOf: "list"},
 					{Name: "value", Title: "Value", Type: TypeString, MinLength: 1, MaxLength: 1000, ValueFor: "field"},
 				}},
+				{Name: "assignTo", Title: "Assign to", Type: TypeCodes, RefersTo: store.CollRole, Pattern: codePattern, MaxLength: 32,
+					ShownIf: "type", ShownFor: []string{store.StepClientTask}},
+				{Name: "cancel", Title: "Cancelling once in progress or done", Type: TypeChoice, Required: true, Default: store.CancelAllowed, Options: cancelPolicies},
+				{Name: "cancelWarning", Title: "Warning", Type: TypeText, MinLength: 1, MaxLength: 1000,
+					ShownIf: "cancel", ShownFor: []string{store.CancelWarning}},
 				activeField,
 			},
 			standardFields,
@@ -181,9 +191,12 @@ func verifyStepSeq(ctx context.Context, db *mongo.Database, id bson.ObjectID, r 
 
 // verifyStep checks a step against its list: a client task has a condition
 // that fits, a system action sets properties of the list that can change,
-// each to a value it takes.
+// each to a value it takes. Cancelling with a warning needs the warning.
 func verifyStep(c *Catalog, r Row) map[string]string {
 	errs := map[string]string{}
+	if w, _ := r["cancelWarning"].(string); r["cancel"] == store.CancelWarning && w == "" {
+		errs["cancelWarning"] = ReasonRequired
+	}
 	l, ok := c.workflowListOf(r)
 	if !ok {
 		errs["list"] = ReasonInvalid
@@ -326,6 +339,8 @@ func workflowRunList() *List {
 				// The values and rules come from the schema file (catalog.go).
 				{Name: "status", Title: "Status", Type: TypeChoice, Required: true},
 				{Name: "doneAt", Title: "Done", Type: TypeDateTime},
+				{Name: "cancelledAt", Title: "Cancelled", Type: TypeDateTime},
+				{Name: "restartOf", Title: "Restart of", Type: TypeCode, Pattern: codePattern, MaxLength: 32, RefersTo: store.CollWorkflowRun},
 			},
 			standardFields,
 		)),
@@ -336,7 +351,9 @@ func workflowRunList() *List {
 		Omitted: []string{"record"},
 		References: []Reference{
 			{Collection: store.CollWorkflowRunStep, Field: "run", Title: "Steps", List: store.CollWorkflowRunStep},
+			{Collection: store.CollWorkflowRun, Field: "restartOf", Title: "Restarted as", List: store.CollWorkflowRun},
 		},
+		Actions: []Action{cancelRunAction, restartRunAction},
 	}
 }
 
@@ -362,6 +379,7 @@ func workflowRunStepList() *List {
 				{Name: "status", Title: "Status", Type: TypeChoice, Required: true},
 				{Name: "activatedAt", Title: "Activated", Type: TypeDateTime},
 				{Name: "doneAt", Title: "Done", Type: TypeDateTime},
+				{Name: "cancelledAt", Title: "Cancelled", Type: TypeDateTime},
 				{Name: "message", Title: "Message", Type: TypeString, MinLength: 1, MaxLength: 1000},
 			},
 			standardFields,

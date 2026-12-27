@@ -64,8 +64,8 @@
     "validatorSha256": "88d5e04a8bcc247922401584267e4b1e5f5fbec72aedb3d176baf4f4022604f1"
   },
   "base.workflowstep": {
-    "version": 1,
-    "validatorSha256": "76ba1a8d0cd8aadc6d343da506e8826df81b2caf7fc3199d722da3bc63cb5123"
+    "version": 3,
+    "validatorSha256": "a566ea8f7a1723a5f13deb6e75dde48acb0ef7f06d9750cac242b1aceaa6bbbb"
   },
   "base.workflowtrigger": {
     "version": 1,
@@ -124,11 +124,11 @@
     "validatorSha256": "c54eb6965989b298f0940f66952d2f9bdc1ed57c9289533354e9840c476e3b48"
   },
   "workflow.run": {
-    "version": 1,
-    "validatorSha256": "368fc9ace15a94f2b05dc4f4fec90d64b22816c9bf49082ffa56d4b655aae7cd"
+    "version": 3,
+    "validatorSha256": "33e959ce974d38509a08d71a0e7518b0cad4d38d9f052d560c5da6d80be7d4ac"
   },
   "workflow.runstep": {
-    "version": 1,
-    "validatorSha256": "4b3ecab1d1a6ccc59b2d687e9521bb724ec396e06f42e533d8273d766437011d"
+    "version": 2,
+    "validatorSha256": "9ae7f72951f9a22f3e8ff305b3c7bd6d9578465838343d0c5c280adb7f1c6abb"
   }
 }

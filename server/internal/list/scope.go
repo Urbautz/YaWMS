@@ -84,6 +84,23 @@ func (l *List) scopeField() string {
 
 // scopeFilter is the filter of the records of l that ctx may see; nil: all.
 func (l *List) scopeFilter(ctx context.Context) bson.D {
+	company := l.companyFilter(ctx)
+	if l.scope == nil {
+		return company
+	}
+	own := l.scope.filter(ctx)
+	switch {
+	case own == nil:
+		return company
+	case company == nil:
+		return own
+	}
+	return bson.D{{Key: "$and", Value: bson.A{company, own}}}
+}
+
+// companyFilter is the filter of the records of l of the companies ctx may
+// see; nil: all.
+func (l *List) companyFilter(ctx context.Context) bson.D {
 	field := l.scopeField()
 	companies, limited := companiesOf(ctx)
 	if field == "" || !limited {
@@ -101,6 +118,9 @@ func (l *List) scopeFilter(ctx context.Context) bson.D {
 
 // inScope reports whether ctx may see the record row of l.
 func (l *List) inScope(ctx context.Context, row Row) bool {
+	if l.scope != nil && row != nil && !l.scope.holds(ctx, row) {
+		return false
+	}
 	field := l.scopeField()
 	companies, limited := companiesOf(ctx)
 	if field == "" || !limited || row == nil {
@@ -115,4 +135,26 @@ func (l *List) inScope(ctx context.Context, row Row) bool {
 func (l *List) mayAll(ctx context.Context) bool {
 	_, limited := companiesOf(ctx)
 	return l.scopeField() == "" || !limited
+}
+
+// rowScope limits the records of a list for ctx beyond the companies, e.g.
+// My tasks to those of the session's role: filter for the database (nil:
+// no limit), holds for a row.
+type rowScope struct {
+	filter func(context.Context) bson.D
+	holds  func(context.Context, Row) bool
+}
+
+type roleKey struct{}
+
+// WithRole returns ctx working as the role (base.role code): My tasks shows
+// the tasks assigned to it. A ctx without one sees the tasks of all roles.
+func WithRole(ctx context.Context, role string) context.Context {
+	return context.WithValue(ctx, roleKey{}, role)
+}
+
+// roleOf returns the role of ctx, and false if it has none.
+func roleOf(ctx context.Context) (string, bool) {
+	r, ok := ctx.Value(roleKey{}).(string)
+	return r, ok
 }

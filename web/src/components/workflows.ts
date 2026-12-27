@@ -28,7 +28,9 @@ const strings = {
     done: "Done",
     waiting: "Waiting",
     wip: "Work in progress",
+    cancelled: "Cancelled",
   } as Record<string, string>,
+  cancelledAt: (at: string) => `Cancelled ${at}`,
 } as const;
 
 export const workflowRunsField = "workflowRuns";
@@ -155,7 +157,7 @@ function note(text: string, error = false): HTMLElement {
   return p;
 }
 
-const stepIcons: Record<string, string> = { done: "check_circle", active: "radio_button_checked", wip: "pending", waiting: "radio_button_unchecked" };
+const stepIcons: Record<string, string> = { done: "check_circle", active: "radio_button_checked", wip: "pending", waiting: "radio_button_unchecked", cancelled: "cancel" };
 
 function statusChip(status: string): HTMLElement {
   const s = document.createElement("span");
@@ -194,7 +196,12 @@ function runsEl(runs: Run[], host: WorkflowsHost): HTMLElement {
     head.append(name, statusChip(status), ref);
     const when = document.createElement("p");
     when.className = "wf-when";
-    const at = typeof run.row.doneAt === "string" ? strings.doneAt(formatTime(run.row.doneAt)) : "";
+    const at =
+      typeof run.row.doneAt === "string"
+        ? strings.doneAt(formatTime(run.row.doneAt))
+        : typeof run.row.cancelledAt === "string"
+          ? strings.cancelledAt(formatTime(run.row.cancelledAt))
+          : "";
     when.textContent = [typeof run.row.createdAt === "string" ? strings.started(formatTime(run.row.createdAt)) : "", at].filter((x) => x).join(" · ");
     li.append(head, when);
     if (run.steps.length > 0) {

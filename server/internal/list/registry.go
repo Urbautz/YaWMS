@@ -90,6 +90,7 @@ var systemLists = map[string]*List{
 	store.CollWorkflowStep:    workflowStepList(),
 	store.CollWorkflowRun:     workflowRunList(),
 	store.CollWorkflowRunStep: workflowRunStepList(),
+	ListMyTasks:               myTaskList(),
 	store.CollNumberRange:     numberRangeList(),
 	"base.devicetype": {
 		ID:         "base.devicetype",
@@ -254,6 +255,7 @@ var systemLists = map[string]*List{
 		Unique:      []string{"code"},
 		References: []Reference{
 			{Collection: "base.user", Field: "roles", Title: "Users", List: "base.user"},
+			{Collection: store.CollWorkflowStep, Field: "assignTo", Title: "Workflow steps", List: store.CollWorkflowStep},
 		},
 		// Changing ADMIN could leave nobody who can change roles.
 		Locks: []Lock{{Field: "code", Values: []any{store.AdminRole}}},

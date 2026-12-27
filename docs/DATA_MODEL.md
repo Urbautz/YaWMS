@@ -1,6 +1,10 @@
 # YaWMS – Data Model
 
-> Status: **Draft v0.16** · Last updated: 2026-12-26
+> Status: **Draft v0.18** · Last updated: 2026-12-27
+>
+> v0.18: **My tasks**. A client task can be assigned to roles (`base.workflowstep` v3 `assignTo`; none: all roles). Menu point Workflow › My tasks, which every role has, shows the open run steps of the session's role with the object of their run, and opening one opens the object; a bell in the main menu counts them. A save or function that completes run steps says so in the message bar. A cancelled or restarted run is taken out of its object's `workflowRuns` (`workflow.run` v3; the upgrade does so for runs cancelled before).
+>
+> v0.17: a workflow run can be **cancelled** and **restarted** (functions *Cancel workflow*, *Restart workflow*): runs and run steps get the status `cancelled` (`workflow.run` v2, `workflow.runstep` v2), a restart starts the workflow again for the same object (`restartOf`). A step says whether that is allowed once it is in progress or done: always, after a warning, or not at all (`base.workflowstep` v2 `cancel`, `cancelWarning`; the upgrade gives existing steps `allowed`).
 >
 > v0.16: **workflows**. A workflow (`base.workflowdefinition`) has triggers (`base.workflowtrigger`: one list, created, changed in one property, or deleted, with an optional condition and *Only one per object*) and steps in order (`base.workflowstep`: **client tasks**, done when their condition holds, and **Update object** steps, which set properties of the object or of its related records). A trigger that fires starts a **run** (`workflow.run`) with its **run steps** (`workflow.runstep`); every versioned collection names the runs its documents started (`workflowRuns`, shared type), and a history entry names the run whose *Update object* step made the change (`history.json` v4 `workflowRun`, actor `workflow:<code>`). Runs are numbered by the **number range** `WORKFLOW_RUN` (`base.numberrange`). The workflow **Maintain item masterdata** is part of the initial data: a new item gets its item type, its measures and its handling unit types. Conditions can count relations with more than one key field (e.g. the handling unit types of an item, by company and SKU).
 >
@@ -193,7 +197,7 @@ History indexes: `docId_version_unique`, `changedAt`, `changedBy_changedAt`, and
 | `base.numberrange` | yes | 1 |
 | `base.workflowdefinition` | yes | 1 |
 | `base.workflowtrigger` | yes | 1 |
-| `base.workflowstep` | yes | 1 |
+| `base.workflowstep` | yes | 3 |
 | `base.selector` | yes | 4 |
 | `base.strategy` | yes | 3 |
 | `base.user` | yes, `passwordHash` excluded | 16 |
@@ -203,8 +207,8 @@ History indexes: `docId_version_unique`, `changedAt`, `changedBy_changedAt`, and
 | `mas.item` | yes | 4 |
 | `mas.itemhut` | yes | 2 |
 | `mas.itemtype` | yes | 2 |
-| `workflow.run` | yes | 1 |
-| `workflow.runstep` | yes | 1 |
+| `workflow.run` | yes | 3 |
+| `workflow.runstep` | yes | 2 |
 | `sys.commandhistory` | no (runtime state) | 4 |
 | `sys.comment` | yes | 3 |
 | `sys.document` | yes | 3 |
@@ -215,7 +219,7 @@ History indexes: `docId_version_unique`, `changedAt`, `changedBy_changedAt`, and
 | `ind.<name>` | yes; history as chosen (§8) | 3 |
 | `<each versioned>.history` | (template `history.json`, no validator) | 4 |
 
-**`workflowRuns`** (shared type `types/workflowRuns.json`): every versioned collection, the individual ones (`ind.<name>`) included, has this optional field: the codes of the workflow runs (`workflow.run`) that the document started, oldest first, at most 1000. Only the workflow engine writes it, in the same version as the change that started the run; lists show it read-only. A test (`TestWorkflowRuns`) fails for a versioned collection without it, so new collections get it too. v8 of `base.collection`, v4 of `base.company` … and v3 of `ind.<name>` added it; existing documents need no upgrade.
+**`workflowRuns`** (shared type `types/workflowRuns.json`): every versioned collection, the individual ones (`ind.<name>`) included, has this optional field: the codes of the workflow runs (`workflow.run`) that the document started and that are not cancelled, oldest first, at most 1000. Only the workflow engine writes it, in the same version as the change that started the run; *Cancel workflow* and *Restart workflow* take the run out (§ `workflow.run`). Lists show it read-only. A test (`TestWorkflowRuns`) fails for a versioned collection without it, so new collections get it too. v8 of `base.collection`, v4 of `base.company` … and v3 of `ind.<name>` added it; existing documents need no upgrade.
 
 ### 4.1 Type `address`
 
@@ -373,6 +377,7 @@ The rights are `read` (see the list and the details), `history` (see the change 
 - A right includes its detailed rights: `write` includes `write.password`.
 - **Any** right on a menu point includes `read`: nobody can work with what they cannot see. So `base.user:write.password` alone shows the user list and allows setting passwords, nothing more.
 - The menu shows only the menu points the role may read, with the rights it holds.
+- **Workflow › My tasks** is every role's, with `read` only, whatever its permissions; it has no rights to grant.
 
 Detailed rights so far: `base.user` has `write.password` (set passwords of other users) and `write.access` (assign roles, warehouses and companies); `base.role` has `write.permissions` (change access rights). A list field can name the detailed right that is enough to change it (`list.Field.Right`): with `base.user:write.access` alone, a role may change `roles`, `warehouses` and `companies` of users and nothing else (the other fields come read-only, and it cannot create users); with `write.password` alone it may only run Set password. Creating a record always needs `write`.
 
@@ -670,6 +675,9 @@ A **step** of a workflow. Menu point Base › Workflow steps. A run does its ste
 | `list` | string | The records the step is about: the run's object if it is the object's list, else its related records of this list |
 | `condition` | string | **Done when** (client task only, required there; the form shows it only then, and a save of another type removes it): a condition of `list` |
 | `set` | `[{field, value}]` | *Update object* only, required there (shown and kept only then, like `condition`), at most 20: the properties of `list` to set. The value is typed as in a filter: a number, `true`, a JSON array, or text; empty clears the property |
+| `assignTo` | string[] | **Assign to**, client task only (shown and kept only then): the roles (`base.role` codes) whose **My tasks** show the step while it is to be done. Empty or missing: all roles. v3. A role named here cannot be deleted |
+| `cancel` | `allowed` \| `warning` \| `forbidden` | **Cancelling once in progress or done**: whether a run whose step is in progress (`wip`) or done may be cancelled or restarted: always, after the user confirmed `cancelWarning`, or not at all. v2; the upgrade gave existing steps `allowed` |
+| `cancelWarning` | string 1–1000 | **Warning**, for `warning` only and required there (shown and kept only then) |
 | `active` | bool | An inactive step is not part of new runs |
 
 Indexes: `code_unique`, `workflow_seq_unique`.
@@ -684,10 +692,18 @@ A **run** of a workflow, started by a trigger. Menu point Workflow › Runs; rea
 | `event` | string | What fired: `create`, `change`, `delete` |
 | `list`, `record` | string, objectId | The object the run is about |
 | `key` | string | optional; the object's key (e.g. the SKU), which stays when it is deleted |
-| `status` | `active` → `done` | Status field (§2.1) |
-| `doneAt` | date | optional |
+| `status` | `active` → `done`; `active` → `cancelled` | Status field (§2.1); `cancelled` (v2) by *Cancel workflow* or *Restart workflow* |
+| `doneAt`, `cancelledAt` | date | optional |
+| `restartOf` | string | optional (v2); the run that the restart which started this one cancelled. That run shows this one as *Restarted as* |
 
-Indexes: `code_unique`, `record_status`, `trigger_record`, `list_status`, `workflow`.
+Indexes: `code_unique`, `record_status`, `trigger_record`, `list_status`, `workflow`, `restartOf` (sparse).
+
+**Functions** (`list/workflow_cancel.go`), for an active run, with the right `write` on Workflow › Runs:
+
+- **Cancel workflow**: the run and its steps that are not done become `cancelled` (`cancelledAt`), and the run is taken out of the object's `workflowRuns` (if the object still exists), in one transaction. The object's history names the run (`workflowRun`); the run itself keeps `list`, `record` and `key`. v3; the upgrade took the runs cancelled before out of their objects.
+- **Restart workflow**: the same, and in the same transaction a new run of the workflow for the same object, with the trigger and event of the old one, its steps as the workflow has them now and `restartOf`; the object has it in its `workflowRuns` instead of the old one. Steps that hold already are done at once. Refused if the object no longer exists (`objectGone`).
+
+Both first ask the steps of the run that are in progress or done (`cancel` of their step; a step that is gone allows it): with one that forbids it, the dialog names those steps and the function is refused (`cancelForbidden`); with warnings, the dialog shows them and the user confirms (`confirmed`, else `required`). A run that is not active is refused (`notActive`).
 
 ### `workflow.runstep`
 A **step of a run**, copied from the active steps of the workflow when the run starts. Menu point Workflow › Run steps; read-only.
@@ -696,8 +712,8 @@ A **step of a run**, copied from the active steps of the workflow when the run s
 |-------|------|-------|
 | `run` | string | The run's code |
 | `workflow`, `step`, `seq`, `title`, `type`, `list` | | As in the step when the run started |
-| `status` | `waiting` → `active` → `wip` → `done`; `active` → `done` | Status field; the first step starts `active`, the others `waiting`. `wip` (*Work in progress*) is not used yet |
-| `activatedAt`, `doneAt` | date | optional |
+| `status` | `waiting` → `active` → `wip` → `done`; `active` → `done`; `waiting`, `active`, `wip` → `cancelled` | Status field; the first step starts `active`, the others `waiting`. `wip` (*Work in progress*) is not used yet; `cancelled` (v2) with its run |
+| `activatedAt`, `doneAt`, `cancelledAt` | date | optional |
 | `message` | string | optional; why the step could not be done, e.g. an update of the object that a check refused |
 
 Indexes: `run_seq`, `status_type`, `step`.
@@ -709,8 +725,11 @@ The engine (`list/workflow_engine.go`) runs in the session Child, in the request
 - **Advance**: after every save, delete and function (e.g. *Assign handling unit types*), the active runs of the record and of the records it is a relation of (saving an item HU type advances its item's runs) are checked. The active step is done when it holds: a **client task** when its condition holds for the object, or for all its related records of the step's list (at least one); an **Update object** step when it has set its properties on each of them. Then the next step is activated; with none left, the run is `done`. A new run is advanced at once, so steps that already hold are done right away.
 - **Update object** steps go through the checks of the target's list (field checks, references, rules, status transitions; warnings count as confirmed) and are written as the actor `workflow:<code>`, with `workflowRun` in the history entry. Their writes start and advance runs in turn, at most 5 levels deep. A step that fails gets a `message` and is tried again at the next change of the object.
 - **Related records** of a step's list: those that refer to the object (its relations) or that it names (a property with a reference). There must be exactly one such relation, else the step stays active with a message.
-- **On the object**: the detail panel of every record has, as its first tab, **Workflows** with the runs it started (its `workflowRuns`, the newest 50), each with its workflow, status and steps (done, active, waiting, and the message of a step that could not be done). It loads again when the record or a record related to it is saved, and a run opens in a sub-tab.
-- **Not yet**: the writes inside functions (e.g. *Assign handling unit types*) start no runs, but they advance them. A run whose object is deleted stays as it is. Errors after the save are logged and never fail it.
+- **On the object**: the detail panel of every record has, as its first tab, **Workflows** with the runs it started and that are not cancelled (its `workflowRuns`, the newest 50), each with its workflow, status and steps (done, active, waiting, and the message of a step that could not be done). It loads again when the record or a record related to it is saved, and a run opens in a sub-tab.
+- **My tasks** (menu point Workflow › My tasks, `list/workflow_tasks.go`): the run steps that are `active` or `wip`, whose step is assigned to the role the session works as, or to no role (`assignTo`, as the step has it now), with the object of their run (its list and key). Every role has the menu point, with read only: there is no right to grant for it (`auth.Item.Everyone`). The list is read-only and computed (`List.Derived`: stages over `workflow.runstep`); opening a task opens its object in a sub-tab (`List.Opens`).
+- **Bell**: the main menu shows the number of the role's open tasks (`99+` above 99). It counts them when the page loads, every 5 minutes, when the role changes, when a save completes a step, and when it is clicked; a click opens My tasks.
+- **Completed steps**: a save or function that completes run steps answers them (`completed`: run, workflow, step, title, `runDone`), and the message bar says so, e.g. *4711 saved, workflow 123 step "Select Item Type" is completed.*
+- **Not yet**: the writes inside functions (e.g. *Assign handling unit types*) start no runs, but they advance them. A run whose object is deleted stays as it is (it can be cancelled). Errors after the save are logged and never fail it.
 
 ### `base.collection`
 What admins add: one document per individual collection, and one per collection of YaWMS that has own properties or status values. Written only by `store.Live.SaveCustom`; see §8.

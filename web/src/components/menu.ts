@@ -9,6 +9,8 @@
 //                   A change is saved at once (POST /api/session/selection).
 //                   Switching to a role that operates devices asks for the
 //                   device first; the device field is shown only for such roles.
+//   bell            the number of open tasks of the role; opens My tasks
+//                   (tasks.ts)
 //   settings        opens the user's settings (settings.ts): number, date and
 //                   time formats, time zone, units
 //   user menu       the user's name; opens "Change password" and "Sign out"

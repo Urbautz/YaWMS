@@ -92,8 +92,13 @@ func NewPermissions(perms []string) Permissions {
 }
 
 // Allows reports whether the permissions grant right on resource (a menu
-// point such as "base.user"). Any right on the resource includes read.
+// point such as "base.user"). Any right on the resource includes read. A
+// menu point that everyone may read (Item.Everyone) grants read, and nothing
+// else, whatever the permissions.
 func (p Permissions) Allows(resource, right string) bool {
+	if everyone[resource] {
+		return right == Read
+	}
 	for _, g := range p.grants {
 		if !g.coversResource(resource) {
 			continue

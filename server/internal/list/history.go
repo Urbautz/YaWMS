@@ -42,7 +42,8 @@ type HistoryEntry struct {
 	// recorded.
 	Redacted []string `json:"redacted,omitempty"`
 	// WorkflowRun is the code of the workflow run whose system action made
-	// the change (store.HistoryWorkflowRun).
+	// the change, or whose cancel or restart changed the object's runs
+	// (store.HistoryWorkflowRun).
 	WorkflowRun string `json:"workflowRun,omitempty"`
 }
 

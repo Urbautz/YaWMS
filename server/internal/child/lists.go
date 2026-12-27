@@ -157,7 +157,7 @@ func (h *handler) serveList(w http.ResponseWriter, r *http.Request, rest string)
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(list.WithCompanies(r.Context(), companies), apiTimeout)
+	ctx, cancel := context.WithTimeout(list.WithRole(list.WithCompanies(r.Context(), companies), st.selection.Role.Code), apiTimeout)
 	defer cancel()
 	switch action {
 	case "meta":
@@ -264,6 +264,7 @@ func (h *handler) serveList(w http.ResponseWriter, r *http.Request, rest string)
 		if !allowed(need) {
 			return
 		}
+		ctx, completed := list.WithCompleted(ctx)
 		row, secret, err := db.ListSave(ctx, l, req, st.actor())
 		if h.listError(w, st, l, err) {
 			return
@@ -273,7 +274,7 @@ func (h *handler) serveList(w http.ResponseWriter, r *http.Request, rest string)
 			verb = "created"
 		}
 		h.log.Info("list row "+verb, "user", st.username, "list", l.ID, "id", row["id"], "version", row["version"])
-		writeJSON(w, http.StatusOK, rowReply(row, secret))
+		writeJSON(w, http.StatusOK, rowReply(row, secret, completed()))
 
 	case "action":
 		name, rowID, data := strings.Cut(arg, "/")
@@ -299,13 +300,14 @@ func (h *handler) serveList(w http.ResponseWriter, r *http.Request, rest string)
 		if !decodeJSONPostMax(w, r, &req, maxListBody) {
 			return
 		}
+		ctx, completed := list.WithCompleted(ctx)
 		row, secret, err := db.ListAction(ctx, l, a.Name, req, st.actor())
 		if h.listError(w, st, l, err) {
 			return
 		}
 		// Never the secret itself.
 		h.log.Info("list action", "user", st.username, "list", l.ID, "action", a.Name, "id", req.ID, "version", row["version"])
-		writeJSON(w, http.StatusOK, rowReply(row, secret))
+		writeJSON(w, http.StatusOK, rowReply(row, secret, completed()))
 	}
 }
 
@@ -316,11 +318,14 @@ func mayChange(perms auth.Permissions, l *list.List, f *list.Field) bool {
 }
 
 // rowReply is the answer of a save or an action: the row, and the secret if
-// there is one.
-func rowReply(row list.Row, secret string) map[string]any {
+// there is one, and the workflow run steps it completed.
+func rowReply(row list.Row, secret string, completed []list.CompletedStep) map[string]any {
 	out := map[string]any{"row": row}
 	if secret != "" {
 		out["secret"] = secret
+	}
+	if len(completed) > 0 {
+		out["completed"] = completed
 	}
 	return out
 }

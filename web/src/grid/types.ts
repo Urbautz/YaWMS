@@ -178,6 +178,15 @@ export interface ListMeta {
   locks?: Lock[];
   /** What can be done with a record besides changing and deleting it (only what the role may do). */
   actions?: RecordAction[];
+  /** Opening a row opens the record it names instead (My tasks: the object of the run). */
+  opens?: RowOpens;
+}
+
+/** The fields of a row that name another record: its list, its id and its key, shown as the title. */
+export interface RowOpens {
+  list: string;
+  record: string;
+  key: string;
 }
 
 /** The records whose field has one of values cannot be changed (unless deleteOnly) or deleted. */
@@ -364,6 +373,17 @@ export interface RuleViolation {
 export interface SaveResult {
   row: Row;
   secret?: string;
+  /** The workflow run steps the save or action completed. */
+  completed?: CompletedStep[];
+}
+
+/** A workflow run step that a save or an action completed; runDone: it was the last one. */
+export interface CompletedStep {
+  run: string;
+  workflow: string;
+  step: string;
+  title: string;
+  runDone?: boolean;
 }
 
 /**

@@ -49,7 +49,8 @@
 //
 // Events: "close", "navigate" {dir: 1 | -1, ref?} (ref: the selected record
 // to go to, when navigating through the selection), "popout" {row},
-// "saved" {row, created, deactivated?}, "savedall" {rows, failed: [{ref,
+// "saved" {row, created, deactivated?, message?, completed?} (completed: the
+// workflow run steps it completed), "savedall" {rows, failed: [{ref,
 // error}]} (Save for all; rows are the saved ones, the shown one first),
 // "reloaded" {row} (loaded again, e.g. after a version conflict), "deleted"
 // {row}, "problem" {message, action?} (a save or delete failed; action: what
@@ -208,6 +209,9 @@ export const strings = {
     valueCount: "Has a condition with the wrong number of values.",
     noMeasures: "The item has no measures to calculate with.",
     doesNotFit: "Not one piece fits, or it is heavier than the max. load.",
+    notActive: "Only an active workflow run can be cancelled or restarted.",
+    cancelForbidden: "A step that is in progress or done does not allow it.",
+    objectGone: "The object of the workflow run no longer exists.",
   } as Record<string, string>,
   tooShortN: (n: number) => `At least ${n} characters.`,
   tooLongN: (n: number) => `At most ${n} characters.`,
@@ -501,13 +505,43 @@ export class YawmsRecord extends HTMLElement {
     if (a && this.row && !this.asOf) void this.runAction(a, this.row);
   }
 
-  /** Starts editing the shown record. */
-  edit(): void {
-    if (!this.row || !this.writable) return;
+  /**
+   * Starts editing the shown record, as it is now: it is loaded again first,
+   * so that the changes start from its latest version. If it changed
+   * meanwhile, the new state is shown ("reloaded").
+   */
+  async edit(): Promise<void> {
+    if (!this.row || !this.writable || this.busy) return;
+    const id = this.row.id;
+    this.busy = true;
+    this.renderBar();
+    let row: Row;
+    try {
+      row = await this.cfg.source.row(id);
+    } catch (err) {
+      this.busy = false;
+      this.renderBar();
+      this.problem(err instanceof DataError && err.code === "notFound" ? strings.notFound : strings.loadFailed);
+      return;
+    }
+    this.busy = false;
+    if (this.row?.id !== id || this.mode === "create") {
+      this.renderBar(); // another record was opened meanwhile
+      return;
+    }
+    if (row.version !== this.row.version) {
+      this.show(row);
+      this.cfg.related?.[this.relatedOpen]?.refresh?.();
+      this.dispatchEvent(new CustomEvent("reloaded", { detail: { row } }));
+    } else this.row = row;
+    if (!this.writable) {
+      this.render(); // locked meanwhile
+      return;
+    }
     this.view = "fields";
     this.mode = "edit";
-    const row = this.row;
-    this.startValues((f) => toValue(f, row[f.name]));
+    const now = this.row;
+    this.startValues((f) => toValue(f, now[f.name]));
     this.errors = {};
     this.render();
     this.focusFirst();
@@ -738,7 +772,7 @@ export class YawmsRecord extends HTMLElement {
       }
       if (this.writable) {
         const edit = iconButton("edit", strings.edit, "g-icon-button rec-boxed rec-edit");
-        edit.addEventListener("click", () => this.edit());
+        edit.addEventListener("click", () => void this.edit());
         tools.append(edit);
       }
       if (this.cfg.canDelete && !this.asOf && !this.lockedBy(true)) {
@@ -1653,13 +1687,13 @@ export class YawmsRecord extends HTMLElement {
     this.busy = true;
     this.renderBar();
     try {
-      const { row, secret } = await this.saveConfirmed(created ? { values } : { id: this.row!.id, version: this.row!.version ?? 0, values }, []);
+      const { row, secret, completed } = await this.saveConfirmed(created ? { values } : { id: this.row!.id, version: this.row!.version ?? 0, values }, []);
       this.busy = false;
       this.history = undefined;
       this.row = row;
       this.mode = "view";
       this.render();
-      this.dispatchEvent(new CustomEvent("saved", { detail: { row, created } }));
+      this.dispatchEvent(new CustomEvent("saved", { detail: { row, created, completed } }));
       this.titleEl.focus();
       if (secret) await showSecret(strings.initialSecret, this.titleText(), secret);
     } catch (err) {
@@ -1860,12 +1894,12 @@ export class YawmsRecord extends HTMLElement {
           }
         }
       } else result = await run(a.name, row.id, row.version ?? 0);
-      const { row: saved, secret } = result;
+      const { row: saved, secret, completed } = result;
       this.busy = false;
       this.history = undefined;
       this.show(saved);
       if (dialog) this.cfg.related?.[this.relatedOpen]?.refresh?.();
-      this.dispatchEvent(new CustomEvent("saved", { detail: { row: saved, created: false, message: strings.actionDone(a.title, name) } }));
+      this.dispatchEvent(new CustomEvent("saved", { detail: { row: saved, created: false, message: strings.actionDone(a.title, name), completed } }));
       if (secret) await showSecret(a.title, name, secret);
     } catch (err) {
       this.busy = false;

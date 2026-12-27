@@ -1,18 +1,21 @@
 {
   "name": "workflow.run",
-  "version": 1,
+  "version": 3,
   "changelog": [
-    "v1: initial"
+    "v1: initial",
+    "v2: status cancelled, cancelledAt; restartOf, the run a restart cancelled",
+    "v3: a cancelled run is taken out of its object's workflowRuns; the upgrade does so for those cancelled before"
   ],
   "history": true,
   "statuses": {
     "status": {
       "values": [
         { "value": "active", "title": "Active" },
-        { "value": "done", "title": "Done" }
+        { "value": "done", "title": "Done" },
+        { "value": "cancelled", "title": "Cancelled" }
       ],
       "initial": ["active", "done"],
-      "transitions": { "active": ["done"] }
+      "transitions": { "active": ["done", "cancelled"] }
     }
   },
   "jsonSchema": {
@@ -29,8 +32,10 @@
       "list": { "bsonType": "string", "description": "The list of the object, e.g. mas.item", "pattern": "^(ind\\.[a-zA-Z][a-zA-Z0-9_-]{0,39}|(base|mas|sys)\\.[a-z][a-z0-9]*)$" },
       "record": { "bsonType": "objectId", "description": "_id of the object" },
       "key": { "bsonType": "string", "description": "The key of the object when the run started, e.g. its SKU", "maxLength": 200 },
-      "status": { "enum": ["active", "done"], "description": "active: steps are left; done: all steps are done" },
+      "status": { "enum": ["active", "done", "cancelled"], "description": "active: steps are left; done: all steps are done; cancelled: by a user, the steps left were not done" },
       "doneAt": { "bsonType": "date", "description": "When the last step was done" },
+      "cancelledAt": { "bsonType": "date", "description": "When the run was cancelled" },
+      "restartOf": { "bsonType": "string", "description": "Code of the run that the restart which started this one cancelled", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
       "workflowRuns": { "yawmsType": "workflowRuns" },
       "createdAt": { "bsonType": "date", "description": "When the run started" },
       "updatedAt": { "bsonType": "date", "description": "When the document was last changed" },
@@ -42,6 +47,7 @@
     { "name": "record_status", "keys": { "record": 1, "status": 1 } },
     { "name": "trigger_record", "keys": { "trigger": 1, "record": 1 } },
     { "name": "list_status", "keys": { "list": 1, "status": 1 } },
-    { "name": "workflow", "keys": { "workflow": 1 } }
+    { "name": "workflow", "keys": { "workflow": 1 } },
+    { "name": "restartOf", "keys": { "restartOf": 1 }, "sparse": true }
   ]
 }

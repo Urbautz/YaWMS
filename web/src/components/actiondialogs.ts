@@ -3,7 +3,9 @@
 
 import type { ActionDialog } from "../grid/types.ts";
 import { assignHUTypesDialog } from "./assignhut.ts";
+import { workflowCancelDialog } from "./workflowcancel.ts";
 
 export const actionDialogs: Record<string, ActionDialog> = {
   assignHUTypes: assignHUTypesDialog,
+  workflowCancel: workflowCancelDialog,
 };

@@ -70,8 +70,8 @@ func NewCatalog(defs []store.Collection, custom []store.CustomCollection) *Catal
 			l.addProperties(doc, byName[doc.Collection])
 		}
 	}
-	for id, l := range c.lists {
-		for name, rules := range byName[id].Statuses {
+	for _, l := range c.lists {
+		for name, rules := range byName[l.Collection].Statuses {
 			if f, ok := l.Field(name); ok {
 				f.setStatus(rules)
 			}
@@ -96,7 +96,7 @@ func NewCatalog(defs []store.Collection, custom []store.CustomCollection) *Catal
 	if f, ok := c.lists[store.CollRule].Field("collection"); ok {
 		f.Options = lists
 	}
-	for _, id := range []string{store.CollWorkflowTrigger, store.CollWorkflowStep, store.CollWorkflowRun, store.CollWorkflowRunStep} {
+	for _, id := range []string{store.CollWorkflowTrigger, store.CollWorkflowStep, store.CollWorkflowRun, store.CollWorkflowRunStep, ListMyTasks} {
 		if f, ok := c.lists[id].Field("list"); ok {
 			f.Options = lists
 		}

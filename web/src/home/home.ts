@@ -5,6 +5,7 @@ import { initCommandBar } from "../components/commandbar.ts";
 import { initMainMenu } from "../components/menu.ts";
 import { initMessageBar } from "../components/messagebar.ts";
 import { goBack, initTabs, openFunction, openObject, reloadTabs } from "../components/tabs.ts";
+import { initTasksBell } from "../components/tasks.ts";
 import { takeRecordLink } from "../core/deeplink.ts";
 import { initFavorites } from "../core/favorites.ts";
 import { initCommandHistory } from "../core/history.ts";
@@ -29,5 +30,7 @@ initCommandBar({
     openFunction(item, { ...(search ? { search } : {}), request: { ...(view ? { view } : {}), ...(filter ? { filter } : {}) } }),
   openObject,
 });
+// The bell of My tasks: opens the list.
+initTasksBell((item) => openFunction(item));
 // Changed settings (settings.ts): show every tab anew in the new format.
 document.addEventListener("yawms:preferences", reloadTabs);

@@ -12,8 +12,8 @@
   position: relative;
   z-index: 25; /* its popups (the command bar's suggestions) over the collapsed tab rail (20) */
   display: grid;
-  grid-template-columns: auto minmax(160px, 1fr) auto auto auto;
-  grid-template-areas: "brand command context settings user";
+  grid-template-columns: auto minmax(160px, 1fr) auto auto auto auto;
+  grid-template-areas: "brand command context tasks settings user";
   align-items: center;
   gap: var(--sp-5);
   padding: var(--sp-3) var(--sp-6);
@@ -110,6 +110,38 @@
   &[aria-disabled="true"]:hover {
     background: none;
     color: var(--c-text-faint);
+  }
+}
+
+/* The bell of My tasks (tasks.ts), with the number of open tasks */
+
+.menu-tasks {
+  grid-area: tasks;
+  position: relative;
+
+  &[hidden] {
+    display: none;
+  }
+}
+
+.menu-tasks-count {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--c-danger);
+  color: var(--c-on-accent);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  line-height: 16px;
+  text-align: center;
+  pointer-events: none;
+
+  &[hidden] {
+    display: none;
   }
 }
 
@@ -259,10 +291,10 @@
 
 @media (max-width: 1100px) {
   .menu {
-    grid-template-columns: auto 1fr auto auto;
+    grid-template-columns: auto 1fr auto auto auto;
     grid-template-areas:
-      "brand context settings user"
-      "command command command command";
+      "brand context tasks settings user"
+      "command command command command command";
   }
 
   .menu-context {
@@ -277,9 +309,9 @@
 @media (max-width: 720px) {
   .menu {
     grid-template-areas:
-      "brand . settings user"
-      "context context context context"
-      "command command command command";
+      "brand . tasks settings user"
+      "context context context context context"
+      "command command command command command";
     gap: var(--sp-4);
     padding: var(--sp-3) var(--sp-4);
   }

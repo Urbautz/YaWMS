@@ -80,6 +80,7 @@ import { copyText } from "../grid/clipboard.ts";
 import { iconButton, type MenuEntry, openMenu, separator } from "../grid/popup.ts";
 import { actionRefusal, recordName, type SelectionRef, type YawmsRecord } from "../grid/record.ts";
 import {
+  type CompletedStep,
   DataError,
   type DataSource,
   type FilterGroup,
@@ -100,6 +101,8 @@ import { followNotes, noteEvents, noteTabs } from "./notes.ts";
 import { workflowTabs } from "./workflows.ts";
 import { type OpenRelated, relatedTabs, type Scope, scopedFields, scopedLimits, scopedSource, scopeTitle } from "./related.ts";
 import { putOnScratchpad, scratchpadObject } from "./scratchpad.ts";
+import { withCompleted } from "./taskmessage.ts";
+import { announceTasks, tasksEvent } from "./tasks.ts";
 import { savedMenus } from "./viewmenu.ts";
 
 const strings = {
@@ -215,6 +218,12 @@ export async function call<T>(method: "GET" | "POST", url: string, body?: unknow
   throw new DataError(code || (res.status === 401 ? "notLoggedIn" : "unavailable"), (res.body ?? {}) as Record<string, unknown>);
 }
 
+/** res, after telling the bell and My tasks about the run steps it completed. */
+function tasksOf(res: SaveResult): SaveResult {
+  announceTasks(res.completed);
+  return res;
+}
+
 /** The DataSource of list id on the server, with the preferred time zone for days and the content language for sorting texts. */
 export function remoteSource(id: string): DataSource {
   const base = `/api/list/${encodeURIComponent(id)}`;
@@ -231,9 +240,9 @@ export function remoteSource(id: string): DataSource {
     row: async (rowId, asOf) =>
       need(await call<{ row: Row }>("GET", `${base}/row/${encodeURIComponent(rowId)}${asOf ? `?asOf=${encodeURIComponent(asOf)}` : ""}`)).row,
     // Rules give their messages in the content language, and days of datetimes in the time zone.
-    save: async (req) => need(await call<SaveResult>("POST", `${base}/save`, { ...req, timeZone, lang })),
+    save: async (req) => tasksOf(need(await call<SaveResult>("POST", `${base}/save`, { ...req, timeZone, lang }))),
     action: async (name, rowId, version, params) =>
-      need(await call<SaveResult>("POST", `${base}/action/${encodeURIComponent(name)}`, { id: rowId, version, ...(params !== undefined ? { params } : {}) })),
+      tasksOf(need(await call<SaveResult>("POST", `${base}/action/${encodeURIComponent(name)}`, { id: rowId, version, ...(params !== undefined ? { params } : {}) }))),
     actionData: async (name, rowId) =>
       need(await call<{ data: unknown }>("GET", `${base}/action/${encodeURIComponent(name)}/${encodeURIComponent(rowId)}`)).data,
     delete: async (id, version) => {
@@ -703,7 +712,7 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
       if (!record.confirmDiscard()) return;
       showRow(row, !editing);
     }
-    if (editing && !record.dirty) record.edit(); // changes being made stay
+    if (editing && !record.dirty) void record.edit(); // changes being made stay
   }
   /** New (from: New as copy, with its values but a new code), in the panel; in a related list with the scope's field set. */
   function newRecord(from?: Row): void {
@@ -764,6 +773,16 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
   });
   grid.addEventListener("rowopen", (ev) => {
     const { row } = (ev as CustomEvent<{ row: Row }>).detail;
+    // My tasks: the object of the task, not the task.
+    const opens = meta.opens;
+    if (opens && host.openRecord) {
+      const list = row[opens.list];
+      const id = row[opens.record];
+      if (typeof list === "string" && typeof id === "string") {
+        host.openRecord({ list, id, title: String(row[opens.key] ?? "") || meta.title, selection: [] });
+        return;
+      }
+    }
     if (state.asOf === undefined && subTabs) {
       openSubTab(row);
       return;
@@ -827,9 +846,12 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
     openSubTab(row);
   });
   record.addEventListener("saved", (ev) => {
-    const { row, created, deactivated, message, open } = (ev as CustomEvent<{ row: Row; created: boolean; deactivated?: boolean; message?: string; open?: boolean }>)
-      .detail;
-    messageBar.ok(message ?? (created ? strings.created(label(row)) : deactivated ? strings.deactivated(label(row)) : strings.saved(label(row))));
+    const { row, created, deactivated, message, open, completed } = (
+      ev as CustomEvent<{ row: Row; created: boolean; deactivated?: boolean; message?: string; open?: boolean; completed?: CompletedStep[] }>
+    ).detail;
+    messageBar.ok(
+      withCompleted(message ?? (created ? strings.created(label(row)) : deactivated ? strings.deactivated(label(row)) : strings.saved(label(row))), completed),
+    );
     if (open) showRow(row, false);
     state.open = row.id;
     save();
@@ -872,6 +894,15 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
       if (r) record.show(r);
     }
   });
+
+  // My tasks: a save elsewhere completed run steps.
+  if (meta.opens) {
+    const reload = () => {
+      if (!root.isConnected) document.removeEventListener(tasksEvent, reload);
+      else grid.reload(true);
+    };
+    document.addEventListener(tasksEvent, reload);
+  }
 
   // Delete the selected rows, one after the other; report what failed.
   async function deleteSelected(): Promise<void> {

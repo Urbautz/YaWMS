@@ -323,6 +323,11 @@ type List struct {
 	// ReadOnly: YaWMS writes the documents (the workflow runs); the list
 	// shows them, but nothing is created, changed or deleted through it.
 	ReadOnly bool
+	// Opens: opening a row opens the record it names instead (My tasks: the
+	// object of the run).
+	Opens *Opens
+	// scope limits the records ctx may see beyond the companies (scope.go).
+	scope *rowScope
 	// Locks keep documents from being changed or deleted through the list.
 	Locks []Lock
 	// Actions are what can be done with one document besides changing and
@@ -517,6 +522,16 @@ type Meta struct {
 	// Unique are the fields no two records may share (List.Unique): a new
 	// record made from another one starts without them.
 	Unique []string `json:"unique"`
+	// Opens is List.Opens.
+	Opens *Opens `json:"opens,omitempty"`
+}
+
+// Opens names the fields of a row that name another record: the list, the
+// _id (hex) and the key value, shown as its title.
+type Opens struct {
+	List   string `json:"list"`
+	Record string `json:"record"`
+	Key    string `json:"key"`
 }
 
 // Limits are the request limits, so the client can respect them.
@@ -537,7 +552,7 @@ var limits = Limits{
 // Meta returns the list's description for the client.
 func (l *List) Meta() Meta {
 	m := Meta{ID: l.ID, Title: l.Title, Key: l.Key, Label: l.Label, DefaultSort: l.DefaultSort, Search: l.Search, History: l.History, Limits: limits,
-		CompanyField: l.CompanyField, Unique: append([]string{}, l.Unique...)}
+		CompanyField: l.CompanyField, Unique: append([]string{}, l.Unique...), Opens: l.Opens}
 	for _, f := range l.Fields {
 		m.Fields = append(m.Fields, metaField(f))
 	}
