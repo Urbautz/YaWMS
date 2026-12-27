@@ -80,14 +80,89 @@ On every start, Dad applies the schema files from `server/schema` to the databas
 
 The exact sequence is in [DATA_MODEL.md §6](DATA_MODEL.md#6-startup). On an empty database, the first start with `-init` sets everything up; nothing has to be prepared by hand.
 
-### Integration tests
+### Tests
 
-The tests for versioned writes and history need a real MongoDB replica set. They run only when `YAWMS_TEST_MONGO_URI` is set. Each test creates its own throwaway database (`yawms_test_<n>`) and drops it afterwards, so the `YaWMS` database is never touched.
+`go test ./...` runs the unit tests. They need no database.
+
+Every test that needs MongoDB is a step of a `yawmstest` test (next section):
+- `Test1`: item master data end to end, through a test instance.
+- `Proc`: the process records (leases, stop flag, loop signal).
+- `Store`: versioned writes, history, upgrades, the initial data, own collections, and the users' own data.
+- `Lists`: the list engine, the system lists, rules, scope and workflows.
+
+`Proc`, `Store` and `Lists` run in-process, and each of their steps gets a new database. Run all of them before a commit:
 
 ```powershell
-$env:YAWMS_TEST_MONGO_URI = "mongodb://127.0.0.1:27017/?replicaSet=rs0"
-go test ./...
+.\server\bin\yawmstest.exe -test all
 ```
+
+### Scenario tests: `yawmstest`
+
+`server\bin\yawmstest.exe` (built by `build.ps1`) runs the scenario tests in `server/yawmstest/tests/*.json`. Each test gets a database of its own, `yawmstest_<test>`. Most tests also get an instance of `server\bin\yawms.exe` on that database, on port 8793. The steps work through that instance's HTTP API, as the users and roles they name, the way the browser does. Your own instance and database are never touched.
+
+```powershell
+.\server\bin\yawmstest.exe -list                    # the tests and their steps
+.\server\bin\yawmstest.exe -test Test1              # run one test (or -test all)
+.\server\bin\yawmstest.exe -test Test1 -b step3     # pause before step3
+.\server\bin\yawmstest.exe -drop -test all          # drop the databases kept by failed runs
+```
+
+Flags:
+- `-b <step>`: a breakpoint. Repeat the flag or give a comma list; `setup` is a step too.
+- `-port`: another port for the test instance.
+- `-keep`: never drop the database.
+- `-noopen`: do not open the report.
+- `-dir`: the folder of the test files.
+- `-out`: the folder of the reports.
+- `-yawms`: another `yawms.exe`.
+
+The MongoDB URI is `YAWMS_TEST_MONGO_URI` if set, else `YAWMS_MONGO_URI` from `.env`. The runner refuses to work when `YAWMS_ENV=production`.
+
+**A run**:
+1. The test database is dropped if it is there, then created with the schema and the initial data. It is purgeable.
+2. `yawms.exe dad` starts on it.
+3. The step `setup` changes `admin`'s password to the test's one, and creates the test's roles and users. Each user logs in with its temporary password and sets its own.
+4. The steps run in order.
+5. The report `server/testresults/<test>-<time>/report.html` opens in the browser. It has the runtime, checks and metrics of every step, and the error with the request and the answer. The instance's log is next to it.
+6. Every user of the test gets the password `yawms`. The instance keeps running, so you can sign in to it (the report links it, with the logins), until you answer *Delete database … and stop the instance? [y/n]*. Then it is stopped, and the database is dropped (`y`) or kept (`n`). With `-keep`, Enter stops it and the database is kept. Without a terminal (input piped), nothing is asked: the instance stops at once, and the database of a passed test is dropped if the test says `dropOnSuccess`; after a failure it is kept.
+
+**Breakpoints**: before a breakpoint step the run pauses and shows the instance's URL and the test logins. At the prompt:
+- Enter runs on to the next breakpoint.
+- A later step's name runs on to that step.
+- `q` aborts; the database is kept.
+
+**A test file**:
+
+```json
+{ "name": "Test1", "description": "…", "dropOnSuccess": true,
+  "roles": [{ "code": "MASTERDATA", "name": "Master data", "permissions": ["mas.*:*"], "allowedDeviceTypes": ["WEB"] }],
+  "users": [{ "username": "admin", "password": "Test-admin-1" },
+            { "username": "mdclerk", "password": "Test-md-1", "roles": ["MASTERDATA"] }],
+  "steps": [{ "name": "step3", "title": "Seed items", "action": "seedItems", "user": "mdclerk", "role": "MASTERDATA",
+              "params": { "full": 800, "noMeasures": 100, "noHU": 100, "seed": 1 } }] }
+```
+
+- `instance` (default `true`): `false` runs the steps in-process on the database, without yawms.exe.
+- `freshDatabase: "step"` (only without an instance): every step gets a new database of its own, `yawmstest_<test>_<step>`.
+- `database`: what a new database holds. `initial` (the default) has the schema and the initial data, `schema` only the schema, and `empty` nothing. A step of a test with `schema` or `empty` sets up what it needs.
+- Users other than `admin` get all warehouses and companies unless `warehouses` or `companies` say otherwise.
+- A step's session selects warehouse `WH1`, the step's role and the company *Any*.
+
+**Actions** are Go code in `server/yawmstest` (`register` in `actions_*.go`). The order of the steps, their users, roles and params are in the file and need no rebuild. Actions so far:
+
+| Action | Does |
+|---|---|
+| `purge` | `store.PurgeObjects`, then checks that `base.*` is unchanged and everything else is empty |
+| `addProperty` | Adds an own property to a collection (`params`: `collection`, `property` as in `base.collection`) |
+| `configureWorkflow` | Assigns steps of a workflow to roles (`assign`), changes steps (`change`), adds steps (`addSteps`) |
+| `createRecords` | Creates records (`records: [{list, values}]`) and checks each as stored |
+| `seedItemTypes` | The starting tree of the item types, through the list |
+| `seedItems` | Generated items (`full`, `noMeasures`, `noHU`, `seed`, `workers` …), in every nesting situation, and the HU types of the full ones |
+| `checkItems` | The items and their HU types as generated |
+| `checkWorkflows`, `checkWorkflowsDone` | The run of every item and its steps, as `expect` says per case; no tasks left (`noTasks`) |
+| `completeMeasures`, `assignHUTypes` | Work through the client tasks of My tasks: save the measures, assign the HU types |
+| `waitAutomatic` | Waits until no automatic (*Update object*) step of the workflow is open, then checks as `checkWorkflows` |
+| `proc.*`, `store.*`, `list.*` | The former Go integration tests, one step each (`actions_proc.go`, `store_*.go`, `list_*.go`). They use the testing API of Go (`t.Errorf`, `t.Run` …) through `TB`. A failed assertion is a failed check of the step. |
 
 ## Convert the local MongoDB to a single-node replica set
 

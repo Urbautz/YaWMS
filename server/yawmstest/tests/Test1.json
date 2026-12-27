@@ -1,0 +1,100 @@
+{
+  "name": "Test1",
+  "description": "Item master data: seeding 1000 items and the workflow MAINTAIN_ITEM end to end",
+  "dropOnSuccess": true,
+  "roles": [
+    { "code": "MASTERDATA", "name": "Master data", "permissions": ["mas.*:*"], "allowedDeviceTypes": ["WEB"] }
+  ],
+  "users": [
+    { "username": "admin", "password": "Test-admin-1" },
+    { "username": "mdclerk", "password": "Test-md-1", "roles": ["MASTERDATA"] }
+  ],
+  "steps": [
+    { "name": "step1", "title": "Purge the database: all objects except the base.* configuration",
+      "action": "purge", "user": "admin", "role": "ADMIN" },
+
+    { "name": "step1b", "title": "Add the item property TestCaseSpecialty (text)",
+      "action": "addProperty", "user": "admin", "role": "ADMIN",
+      "params": { "collection": "mas.item",
+        "property": { "name": "testCaseSpecialty", "title": "TestCaseSpecialty", "type": "text", "active": true, "maxLength": 100, "index": true } } },
+
+    { "name": "step1c", "title": "Assign the client tasks of MAINTAIN_ITEM to MASTERDATA, add the automatic step ITEM_RELEASE",
+      "action": "configureWorkflow", "user": "admin", "role": "ADMIN",
+      "params": { "workflow": "MAINTAIN_ITEM",
+        "assign": { "ITEM_MEASURES": ["MASTERDATA"], "ITEM_HU_TYPES": ["MASTERDATA"] },
+        "addSteps": [
+          { "code": "ITEM_RELEASE", "seq": 40, "title": "Release the item", "type": "systemAction", "list": "mas.item",
+            "set": [{ "field": "dataStatus", "value": "storable" }], "active": true }
+        ] } },
+
+    { "name": "step2a", "title": "Seed the item types (the starting tree)",
+      "action": "seedItemTypes", "user": "mdclerk", "role": "MASTERDATA" },
+
+    { "name": "step2b", "title": "Seed the HU types: EUR pallet, warehouse cardboard box, plastic bin, both on the pallet",
+      "action": "createRecords", "user": "mdclerk", "role": "MASTERDATA",
+      "params": { "records": [
+        { "list": "mas.hut", "values": { "code": "EUR1", "name": "EUR pallet", "loadType": "onTop",
+            "outside.lengthMm": 1200, "outside.widthMm": 800, "outside.heightMm": 144,
+            "loadSpace.lengthMm": 1200, "loadSpace.widthMm": 800, "loadSpace.heightMm": 1800,
+            "flexible.height": true, "taraMg": 25000000, "maxLoadMg": 1500000000, "maxStack": 1,
+            "reusable": true, "storeInSelector": ["PALLETRACK"], "active": true } },
+        { "list": "mas.hut", "values": { "code": "CARTON", "name": "Warehouse cardboard box", "loadType": "inside",
+            "outside.lengthMm": 600, "outside.widthMm": 400, "outside.heightMm": 300,
+            "loadSpace.lengthMm": 590, "loadSpace.widthMm": 390, "loadSpace.heightMm": 290,
+            "taraMg": 600000, "maxLoadMg": 25000000, "maxStack": 4, "deleteWhenEmpty": true, "active": true } },
+        { "list": "mas.hut", "values": { "code": "PLASTICBIN", "name": "Plastic bin", "loadType": "inside",
+            "outside.lengthMm": 600, "outside.widthMm": 400, "outside.heightMm": 320,
+            "loadSpace.lengthMm": 570, "loadSpace.widthMm": 370, "loadSpace.heightMm": 300,
+            "taraMg": 2000000, "maxLoadMg": 40000000, "maxStack": 6, "reusable": true,
+            "storeInSelector": ["PICKSHELF"], "active": true } },
+        { "list": "mas.hutstack", "values": { "upper": "CARTON", "lower": "EUR1", "perLayer": 4, "maxLayers": 5, "active": true } },
+        { "list": "mas.hutstack", "values": { "upper": "PLASTICBIN", "lower": "EUR1", "perLayer": 4, "maxLayers": 5,
+            "sameLayer": ["CARTON"], "active": true } }
+      ] } },
+
+    { "name": "step3", "title": "Seed 1000 items: 800 full, 100 without measures, 100 without HU types",
+      "action": "seedItems", "user": "mdclerk", "role": "MASTERDATA",
+      "params": { "company": "OWN", "skuPrefix": "T1-", "full": 800, "noMeasures": 100, "noHU": 100, "seed": 1,
+        "workers": 4, "property": "testCaseSpecialty", "pallet": "EUR1", "smallHUTs": ["CARTON", "PLASTICBIN"], "smallShare": 0.6 } },
+
+    { "name": "step4", "title": "Check the items",
+      "action": "checkItems", "user": "admin", "role": "ADMIN" },
+
+    { "name": "step5", "title": "Check the workflow runs",
+      "action": "checkWorkflows", "user": "admin", "role": "ADMIN",
+      "params": { "workflow": "MAINTAIN_ITEM", "expect": {
+        "full":       { "run": "done",   "dataStatus": "storable",
+                        "steps": { "ITEM_TYPE": "done", "ITEM_MEASURES": "done",   "ITEM_HU_TYPES": "done",    "ITEM_RELEASE": "done" } },
+        "noMeasures": { "run": "active", "dataStatus": "new",
+                        "steps": { "ITEM_TYPE": "done", "ITEM_MEASURES": "active", "ITEM_HU_TYPES": "waiting", "ITEM_RELEASE": "waiting" } },
+        "noHU":       { "run": "active", "dataStatus": "new",
+                        "steps": { "ITEM_TYPE": "done", "ITEM_MEASURES": "done",   "ITEM_HU_TYPES": "active",  "ITEM_RELEASE": "waiting" } }
+      } } },
+
+    { "name": "step6", "title": "Work through the client tasks: complete the measures",
+      "action": "completeMeasures", "user": "mdclerk", "role": "MASTERDATA",
+      "params": { "title": "Set measures", "step": "ITEM_MEASURES" } },
+
+    { "name": "step7", "title": "Work through the client tasks: assign the HU types",
+      "action": "assignHUTypes", "user": "mdclerk", "role": "MASTERDATA",
+      "params": { "title": "Assign Handling Unit types", "step": "ITEM_HU_TYPES" } },
+
+    { "name": "step8", "title": "Check that all workflow steps are completed",
+      "action": "checkWorkflowsDone", "user": "admin", "role": "ADMIN",
+      "params": { "workflow": "MAINTAIN_ITEM",
+        "noTasks": [{ "user": "mdclerk", "role": "MASTERDATA" }, { "user": "admin", "role": "ADMIN" }],
+        "expect": {
+          "full":       { "run": "done", "steps": { "ITEM_TYPE": "done", "ITEM_MEASURES": "done", "ITEM_HU_TYPES": "done", "ITEM_RELEASE": "done" } },
+          "noMeasures": { "run": "done", "steps": { "ITEM_TYPE": "done", "ITEM_MEASURES": "done", "ITEM_HU_TYPES": "done", "ITEM_RELEASE": "done" } },
+          "noHU":       { "run": "done", "steps": { "ITEM_TYPE": "done", "ITEM_MEASURES": "done", "ITEM_HU_TYPES": "done", "ITEM_RELEASE": "done" } }
+        } } },
+
+    { "name": "step9", "title": "Wait until all automatic workflow steps are completed",
+      "action": "waitAutomatic", "user": "admin", "role": "ADMIN",
+      "params": { "workflow": "MAINTAIN_ITEM", "timeout": "2m", "expect": {
+        "full":       { "run": "done", "dataStatus": "storable", "steps": { "ITEM_TYPE": "done", "ITEM_MEASURES": "done", "ITEM_HU_TYPES": "done", "ITEM_RELEASE": "done" } },
+        "noMeasures": { "run": "done", "dataStatus": "storable", "steps": { "ITEM_TYPE": "done", "ITEM_MEASURES": "done", "ITEM_HU_TYPES": "done", "ITEM_RELEASE": "done" } },
+        "noHU":       { "run": "done", "dataStatus": "storable", "steps": { "ITEM_TYPE": "done", "ITEM_MEASURES": "done", "ITEM_HU_TYPES": "done", "ITEM_RELEASE": "done" } }
+      } } }
+  ]
+}

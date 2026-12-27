@@ -287,6 +287,13 @@ type evaluator struct {
 	fetched map[string]Row // by list and code
 }
 
+// Holds reports whether the filter n holds for the record state of list l,
+// evaluated in memory as the plausibility rules evaluate their conditions.
+func (en *Engine) Holds(ctx context.Context, l *List, n *Node, state Row) (bool, error) {
+	ev := &evaluator{c: en.cat, db: en.s.DB(), loc: time.UTC, fetched: map[string]Row{}}
+	return ev.holds(ctx, l, n, state)
+}
+
 // holds reports whether n holds for the record state of list l.
 func (ev *evaluator) holds(ctx context.Context, l *List, n *Node, state Row) (bool, error) {
 	if n.Op == OpCount {

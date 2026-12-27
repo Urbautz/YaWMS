@@ -1,0 +1,14 @@
+{
+  "name": "Proc",
+  "description": "Leases, heartbeats and stop flags of Dad and Mum (internal/proc), in-process",
+  "instance": false,
+  "freshDatabase": "step",
+  "database": "empty",
+  "steps": [
+    { "name": "leaseExclusive", "title": "One lease at a time; a released one goes to a new instance", "action": "proc.leaseExclusive" },
+    { "name": "leaseTakeover", "title": "A stale lease is taken over", "action": "proc.leaseTakeoverWhenStale" },
+    { "name": "stopFlag", "title": "The stop request: kept on a restart by the peer, cleared by an operator start", "action": "proc.stopFlag" },
+    { "name": "loopSignal", "title": "An interrupted loop requests a stop of every process", "action": "proc.loopSignal" },
+    { "name": "loopStopFlag", "title": "A stop request ends the loop", "action": "proc.loopStopFlag" }
+  ]
+}

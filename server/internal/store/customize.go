@@ -303,6 +303,14 @@ func PrepareImport(c CustomCollection, docs []CustomCollection) (CustomCollectio
 	return c, false
 }
 
+// Document returns the document of base.collection as SaveCustom stores c
+// (normalized), without checking or applying it: e.g. for a test of a
+// definition that was saved but not applied.
+func (c CustomCollection) Document() (bson.D, error) {
+	c.normalize()
+	return c.fields()
+}
+
 // fields returns the document as the store writes it.
 func (c CustomCollection) fields() (bson.D, error) {
 	raw, err := bson.Marshal(c)

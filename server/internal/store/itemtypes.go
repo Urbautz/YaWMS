@@ -124,3 +124,25 @@ type seededItemType struct {
 	assignable                bool
 	storeIn                   bson.A
 }
+
+// SeedItemType is an item type of the starting tree, for test tooling that
+// creates the tree through the lists (cmd/yawmstest).
+type SeedItemType struct {
+	Code, Description, Parent string
+	Assignable                bool
+	StoreInSelector           []string
+}
+
+// SeedItemTypeList returns the item types of the starting tree, each after
+// its parent.
+func SeedItemTypeList() []SeedItemType {
+	var out []SeedItemType
+	for _, t := range seedItemTypes() {
+		st := SeedItemType{Code: t.code, Description: t.description, Parent: t.parent, Assignable: t.assignable}
+		for _, c := range t.storeIn {
+			st.StoreInSelector = append(st.StoreInSelector, c.(string))
+		}
+		out = append(out, st)
+	}
+	return out
+}

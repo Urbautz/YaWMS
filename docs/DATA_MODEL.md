@@ -911,7 +911,7 @@ The starting tree of the item types; the Store-In selector in brackets:
 - While `admin` still has its initial password: a warning, and an **error** in production.
 - While an active company or warehouse still has the placeholder address.
 
-**Purging** (test tooling only): `store.PurgeDatabase` drops a database only if its `base.config` says `purgeAllowed: true`; callers also refuse when `YAWMS_ENV=production`. A database with collections but no readable `base.config` is refused. `cmd/testreset` uses it, then starts Dad (DEV_SETUP.md).
+**Purging** (test tooling only): `store.PurgeDatabase` drops a database only if its `base.config` says `purgeAllowed: true`; callers also refuse when `YAWMS_ENV=production`. A database with collections but no readable `base.config` is refused. `cmd/testreset` uses it, then starts Dad (DEV_SETUP.md). `store.PurgeObjects`, with the same guard, empties the collections outside `base.*` and keeps the configuration, its history, `sys.process` and `sys.session`. It deletes the master data, workflow runs, individual collections, comments, documents, files, views and command history, with their history, so a running instance goes on with the same users and logins. The scenario tests use it (`yawmstest`, action `purge`).
 
 **Deactivate** `admin` instead of deleting it: a deleted `admin` is recreated with the initial password by the next `-init`, so the list refuses to delete it. The same goes for the other seeded documents: a deleted one comes back with the next `-init`, so set `active: false` on a device type or handling unit type that is not used. Without `-init`, nothing comes back.
 

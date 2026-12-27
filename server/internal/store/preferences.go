@@ -54,6 +54,16 @@ var preferenceChoices = map[string][]string{
 	"volumeUnit":         {"ml", "l", "m³", "gal", "ft³"},
 }
 
+// PreferenceChoices returns the values each choice of the preferences
+// allows, by field (a copy), e.g. for a test that saves every one of them.
+func PreferenceChoices() map[string][]string {
+	out := make(map[string][]string, len(preferenceChoices))
+	for k, v := range preferenceChoices {
+		out[k] = slices.Clone(v)
+	}
+	return out
+}
+
 // LanguagePattern is the form of a language code (base.language code, the
 // schema type mltext), kept equal to the schema files (a test checks it).
 var LanguagePattern = regexp.MustCompile(`^[a-z]{2,3}(-[a-z0-9]{2,8})*$`)

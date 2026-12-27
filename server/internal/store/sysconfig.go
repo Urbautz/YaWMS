@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -84,6 +85,51 @@ func PurgeDatabase(ctx context.Context, db *mongo.Database) (purged bool, err er
 		return false, fmt.Errorf("drop database: %w", err)
 	}
 	return true, nil
+}
+
+// PurgeObjects deletes every document of the collections outside the
+// configuration (base.*), with their history: the master data, the workflow
+// runs, the individual collections, comments, documents, files, views and the
+// command history. The configuration, its history and the runtime state of
+// the processes and sessions (sys.process, sys.session) stay, so a running
+// instance goes on with the same users and logins. The collections, their
+// validators and indexes stay too. Like PurgeDatabase it needs purgeAllowed:
+// true, and callers must refuse when YAWMS_ENV=production. It returns the
+// number of documents deleted per collection.
+func PurgeObjects(ctx context.Context, db *mongo.Database) (map[string]int64, error) {
+	c, err := LoadSystemConfig(ctx, db)
+	if err != nil {
+		return nil, fmt.Errorf("%w: cannot read purgeAllowed (%v)", ErrPurgeNotAllowed, err)
+	}
+	if !c.PurgeAllowed {
+		return nil, fmt.Errorf("%w: %s has purgeAllowed: false", ErrPurgeNotAllowed, CollConfig)
+	}
+	names, err := db.ListCollectionNames(ctx, bson.D{})
+	if err != nil {
+		return nil, fmt.Errorf("list collections: %w", err)
+	}
+	deleted := map[string]int64{}
+	for _, name := range names {
+		if !PurgedByObjects(name) {
+			continue
+		}
+		res, err := db.Collection(name).DeleteMany(ctx, bson.D{})
+		if err != nil {
+			return deleted, fmt.Errorf("purge %s: %w", name, err)
+		}
+		deleted[name] = res.DeletedCount
+	}
+	return deleted, nil
+}
+
+// PurgedByObjects reports whether PurgeObjects empties the collection name.
+func PurgedByObjects(name string) bool {
+	switch {
+	case strings.HasPrefix(name, "base."), strings.HasPrefix(name, "system."),
+		name == CollProcess, name == CollSession:
+		return false
+	}
+	return true
 }
 
 // LoadSystemConfig reads base.config.

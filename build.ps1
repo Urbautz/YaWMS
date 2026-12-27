@@ -40,6 +40,10 @@ Push-Location (Join-Path $PSScriptRoot 'server')
 try {
     go build -o $new ./cmd/yawms
     if ($LASTEXITCODE -ne 0) { throw 'The server build failed.' }
+    # The scenario test runner (docs/DEV_SETUP.md, "yawmstest"); it runs
+    # server\bin\yawms.exe, next to it.
+    go build -o (Join-Path $bin 'yawmstest.exe') ./cmd/yawmstest
+    if ($LASTEXITCODE -ne 0) { throw 'The yawmstest build failed.' }
 } finally { Pop-Location }
 
 # Binaries moved aside by earlier builds, as far as nothing runs them any more.

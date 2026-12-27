@@ -1,0 +1,184 @@
+{
+  "name": "Store",
+  "description": "The store (internal/store): versioned writes, history, upgrades, initial data, own collections, users' own data; in-process",
+  "instance": false,
+  "freshDatabase": "step",
+  "database": "empty",
+  "steps": [
+    {
+      "name": "saveCustom",
+      "title": "a definition is applied at once, is seen by others, survives Dad's next start unchanged, and cannot break r…",
+      "action": "store.saveCustom"
+    },
+    {
+      "name": "historyOff",
+      "title": "without history nothing is recorded, but nobody overwrites another's change; switched on again, past states…",
+      "action": "store.historyOff"
+    },
+    {
+      "name": "customNotApplied",
+      "title": "Dad applies a definition that was saved but not applied, and until then the system can run",
+      "action": "store.customNotApplied"
+    },
+    {
+      "name": "collectionRights",
+      "title": "the rights of a collection, per role",
+      "action": "store.collectionRights"
+    },
+    {
+      "name": "saveTableProperty",
+      "title": "the validator checks the rows; a column cannot be removed or narrowed while records are in the way",
+      "action": "store.saveTableProperty"
+    },
+    {
+      "name": "upgradeCustom",
+      "title": "base.collection v2 gives the individual collections from before their name as a property, required as it wa…",
+      "action": "store.upgradeCustom"
+    },
+    {
+      "name": "notes",
+      "title": "store.notes",
+      "action": "store.notes"
+    },
+    {
+      "name": "nextNumber",
+      "title": "each type gives out its numbers; a counting range keeps the counter (and its period) with a history entry p…",
+      "action": "store.nextNumber"
+    },
+    {
+      "name": "upgradeNumberRange",
+      "title": "v2 makes a range of v1 flexible with a numeric counter, so it goes on with the same numbers; v3 removes the…",
+      "action": "store.upgradeNumberRange"
+    },
+    {
+      "name": "sessionSelectionPassword",
+      "title": "session documents, the choices after login, saving the choice, and changing the password",
+      "action": "store.sessionSelectionPassword"
+    },
+    {
+      "name": "configUpgradeV3",
+      "title": "a base.config from before v3 gets passwordMinLength 5, through a versioned update",
+      "action": "store.configUpgradeV3"
+    },
+    {
+      "name": "claimDevice",
+      "title": "choosing a device claims it, and whose session keeps it from whom",
+      "action": "store.claimDevice"
+    },
+    {
+      "name": "deviceUpgradeV3",
+      "title": "active becomes status, versioned",
+      "action": "store.deviceUpgradeV3"
+    },
+    {
+      "name": "upgradeCompany",
+      "title": "a company of v1 (no address, no currency) and one of v2 (no currency) get what they lack, each with a histo…",
+      "action": "store.upgradeCompany"
+    },
+    {
+      "name": "upgradeItem",
+      "title": "items of v1 keep their first GTIN as the text of v2, the others become other IDs of type GTIN, an empty lis…",
+      "action": "store.upgradeItem"
+    },
+    {
+      "name": "upgradeSelector",
+      "title": "a selector as v1 wrote it gets usableOn and loses sorting and strategy; one of v2 gets the selector fields …",
+      "action": "store.upgradeSelector"
+    },
+    {
+      "name": "upgradeHUType",
+      "title": "from v2, a selector code becomes a list and the seeded types without one get theirs; from v3 only the name …",
+      "action": "store.upgradeHUType"
+    },
+    {
+      "name": "upgradeWorkflowRun",
+      "title": "v3 takes the cancelled runs out of their objects' workflowRuns, with a history entry; other runs stay, an o…",
+      "action": "store.upgradeWorkflowRun"
+    },
+    {
+      "name": "roleUpgradeV3",
+      "title": "permissions in another format than <menu point>:<right> are removed, through a versioned update; valid ones…",
+      "action": "store.roleUpgradeV3"
+    },
+    {
+      "name": "setFavorite",
+      "title": "store.setFavorite",
+      "action": "store.setFavorite"
+    },
+    {
+      "name": "savePreferences",
+      "title": "the validator accepts every choice, a save is versioned, saving the same again writes nothing, and a refuse…",
+      "action": "store.savePreferences"
+    },
+    {
+      "name": "scratchpad",
+      "title": "store.scratchpad",
+      "action": "store.scratchpad"
+    },
+    {
+      "name": "versionedLifecycle",
+      "title": "store.versionedLifecycle",
+      "action": "store.versionedLifecycle"
+    },
+    {
+      "name": "historyBaseline",
+      "title": "when history starts on a collection that already holds documents, each gets a \"baseline\" entry, exactly once",
+      "action": "store.historyBaseline"
+    },
+    {
+      "name": "historyWithoutValidator",
+      "title": "history collections have no validator, and an existing one (history template v1) is removed by the upgrade",
+      "action": "store.historyWithoutValidator"
+    },
+    {
+      "name": "companyWarehouseAccess",
+      "title": "initial company and warehouse, the address type, and the users' warehouse/company access lists, as enforced…",
+      "action": "store.companyWarehouseAccess"
+    },
+    {
+      "name": "addressUpgradeV2",
+      "title": "companies and warehouses from v1 (address optional) without an address get the placeholder, through version…",
+      "action": "store.addressUpgradeV2"
+    },
+    {
+      "name": "purgeDatabase",
+      "title": "the purge guard",
+      "action": "store.purgeDatabase"
+    },
+    {
+      "name": "userUpgradeV4",
+      "title": "users from before v4 get warehouses/companies (ADMIN: all, others: none) through versioned updates, after b…",
+      "action": "store.userUpgradeV4"
+    },
+    {
+      "name": "renamedCollections",
+      "title": "Dad renames a collection with a former name, together with its history and its record in base.schema, also …",
+      "action": "store.renamedCollections"
+    },
+    {
+      "name": "bootstrapUpdates",
+      "title": "an empty database has no initial data; Bootstrap (yawms dad -init) creates it, and on a second run gives ch…",
+      "action": "store.bootstrapUpdates"
+    },
+    {
+      "name": "writeVersioned",
+      "title": "several writes in one transaction, all of them or none, each with its history entry at the same time",
+      "action": "store.writeVersioned"
+    },
+    {
+      "name": "savedViews",
+      "title": "store.savedViews",
+      "action": "store.savedViews"
+    },
+    {
+      "name": "commandHistory",
+      "title": "store.commandHistory",
+      "action": "store.commandHistory"
+    },
+    {
+      "name": "upgradeCommandHistory",
+      "title": "v1 texts become commands in parts; invalid and repeated ones are dropped; running it again changes nothing",
+      "action": "store.upgradeCommandHistory"
+    }
+  ]
+}

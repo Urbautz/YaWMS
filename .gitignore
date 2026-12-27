@@ -36,6 +36,7 @@ go.work.sum
 /server/yawms
 /web/dist/
 /web/node_modules/
+/server/testresults/
 
 # Editor/IDE
 # .idea/

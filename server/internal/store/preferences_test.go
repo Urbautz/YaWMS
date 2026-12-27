@@ -54,69 +54,6 @@ func TestPreferencesCheck(t *testing.T) {
 	}
 }
 
-// TestSavePreferences (MongoDB): the validator accepts every choice, a save
-// is versioned, saving the same again writes nothing, and a refused value
-// changes nothing.
-func TestSavePreferences(t *testing.T) {
-	ctx, db := testDB(t)
-	defs := loadDefs(t)
-	ensure(t, ctx, db, defs)
-	s := New(db, defs)
-	if _, err := Bootstrap(ctx, s, BootstrapOptions{AdminPassword: "initial"}); err != nil {
-		t.Fatal(err)
-	}
-	admin, err := FindLoginUser(ctx, db, "admin")
-	if err != nil {
-		t.Fatal(err)
-	}
-	version := func() int64 {
-		t.Helper()
-		u, err := FindUserByID(ctx, db, admin.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return u.Version
-	}
-
-	// Every choice of every field once, so the validator sees them all.
-	p := validPreferences()
-	for i, d := range preferenceChoices["dateFormat"] {
-		p.DateFormat, p.WeightUnit = d, preferenceChoices["weightUnit"][i%4]
-		p.LengthUnit = preferenceChoices["lengthUnit"][i%5]
-		p.VolumeUnit = preferenceChoices["volumeUnit"][i%5]
-		p.CurrencyNegative = preferenceChoices["currencyNegative"][i%3]
-		p.ThousandsSeparator = []string{"", " ", "'", "."}[i%4]
-		p.TimeFormat, p.CurrencyPosition = preferenceChoices["timeFormat"][i%2], preferenceChoices["currencyPosition"][i%2]
-		p.CurrencyDecimals, p.ShowSeconds = preferenceChoices["currencyDecimals"][i%2], i%2 == 0
-		p.TimeZone = []string{"", "UTC", "America/New_York"}[i%3]
-		p.OpenInSubTab = i%2 == 1
-		if err := s.SavePreferences(ctx, admin.ID, p, "user:admin"); err != nil {
-			t.Fatalf("save %+v: %v", p, err)
-		}
-	}
-	p.DecimalSeparator, p.ThousandsSeparator, p.OpenInSubTab = ".", ",", true
-	if err := s.SavePreferences(ctx, admin.ID, p, "user:admin"); err != nil {
-		t.Fatalf("save %+v: %v", p, err)
-	}
-	v := version()
-	if err := s.SavePreferences(ctx, admin.ID, p, "user:admin"); err != nil || version() != v {
-		t.Errorf("unchanged save: %v, version %d → %d", err, v, version())
-	}
-	bad := p
-	bad.ThousandsSeparator = "."
-	var pe *PreferencesError
-	if err := s.SavePreferences(ctx, admin.ID, bad, "user:admin"); !errors.As(err, &pe) || version() != v {
-		t.Errorf("refused save: %v, version %d → %d", err, v, version())
-	}
-	u, err := FindUserByID(ctx, db, admin.ID)
-	if err != nil || u.Preferences == nil || *u.Preferences != p {
-		t.Errorf("stored %+v, want %+v (%v)", u.Preferences, p, err)
-	}
-	if last := historyOf(t, ctx, db, CollUser, admin.ID); len(last) == 0 || last[len(last)-1]["changedBy"] != "user:admin" {
-		t.Errorf("no history entry by the user: %v", last)
-	}
-}
-
 // TestPreferencesSchema: the choices in Go are the enums of the schema, and
 // the struct has exactly the schema's fields.
 func TestPreferencesSchema(t *testing.T) {

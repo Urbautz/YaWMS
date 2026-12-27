@@ -1,0 +1,124 @@
+{
+  "name": "Lists",
+  "description": "The lists (internal/list): engine, access, countries, HU types, items, item HU types, item types, number ranges, rules, scope, selectors, own collections, workflows; in-process",
+  "instance": false,
+  "freshDatabase": "step",
+  "database": "empty",
+  "steps": [
+    {
+      "name": "accessLists",
+      "title": "users, roles, companies and warehouses on MongoDB: embedded addresses, lists of codes, temporary passwords …",
+      "action": "list.accessLists"
+    },
+    {
+      "name": "countries",
+      "title": "the seeded countries, their languages and customs unions, user-assigned codes, and the references of addres…",
+      "action": "list.countries"
+    },
+    {
+      "name": "individualCollections",
+      "title": "the list, form values, references and filters of an individual collection, and what disabling it does",
+      "action": "list.individualCollections"
+    },
+    {
+      "name": "indexedProperties",
+      "title": "the index of a property is built, replaced and dropped with its settings; a unique one refuses a value twic…",
+      "action": "list.indexedProperties"
+    },
+    {
+      "name": "tableProperties",
+      "title": "an own property of type rows is a table field: its columns are checked per row, it is searched in its texts…",
+      "action": "list.tableProperties"
+    },
+    {
+      "name": "engineQuery",
+      "title": "Queries: sorting, totals, filters, quick search, paging, groups and picker values",
+      "action": "list.engineQuery"
+    },
+    {
+      "name": "engineSave",
+      "title": "Save: create, duplicates, change, stale versions, references and the history",
+      "action": "list.engineSave"
+    },
+    {
+      "name": "engineDeleteAndHistory",
+      "title": "delete with the reference check, a document's history, and queries as of a past time",
+      "action": "list.engineDeleteAndHistory"
+    },
+    {
+      "name": "handlingUnitTypes",
+      "title": "the seeded EUR pallet, types stored in mm and mg, and the stacking entries with their checks",
+      "action": "list.handlingUnitTypes"
+    },
+    {
+      "name": "items",
+      "title": "an item of a company by SKU, its tables and texts, the checks against other records (company, item type, la…",
+      "action": "list.items"
+    },
+    {
+      "name": "itemHUTypes",
+      "title": "the item's function \"Assign handling unit types\" with its dialog data, calculated and typed quantities, cha…",
+      "action": "list.itemHUTypes"
+    },
+    {
+      "name": "recalculateItemHUT",
+      "title": "The function \"Recalculate max. quantities\" of the item HU types",
+      "action": "list.recalculateItemHUT"
+    },
+    {
+      "name": "itemTypes",
+      "title": "the seeded tree, the parent (an item type, never the type itself or one below it), the selectors, and delet…",
+      "action": "list.itemTypes"
+    },
+    {
+      "name": "numberRangeList",
+      "title": "a new range is flexible with a numeric counter; its last counter value is in the counter's characters, padd…",
+      "action": "list.numberRangeList"
+    },
+    {
+      "name": "rules",
+      "title": "plausibility rules that admins enter, checked on the save of the records of their list: through a reference…",
+      "action": "list.rules"
+    },
+    {
+      "name": "ruleParity",
+      "title": "a condition without the parts only rules have holds in memory for exactly the records the list filter finds",
+      "action": "list.ruleParity"
+    },
+    {
+      "name": "companyScope",
+      "title": "a user who may work for some companies sees only their records, and those of no company",
+      "action": "list.companyScope"
+    },
+    {
+      "name": "lastAdmin",
+      "title": "someone must still be able to sign in as administrator",
+      "action": "list.lastAdmin"
+    },
+    {
+      "name": "setPasswordEndsSessions",
+      "title": "a new password ends the user's sessions, not those of others",
+      "action": "list.setPasswordEndsSessions"
+    },
+    {
+      "name": "strategiesAndSelectors",
+      "title": "strategies with a condition, and selector fields that name only selectors that can be used on their collect…",
+      "action": "list.strategiesAndSelectors"
+    },
+    {
+      "name": "workflows",
+      "title": "the creation of an item starts Maintain item masterdata (initial data), whose client tasks are done one aft…",
+      "action": "list.workflows"
+    },
+    {
+      "name": "workflowCancel",
+      "title": "Cancel workflow and Restart workflow of a run of Maintain item masterdata, as the steps that are done allow…",
+      "action": "list.workflowCancel"
+    },
+    {
+      "name": "myTasks",
+      "title": "My tasks shows the open run steps assigned to the role of the session, or to no role, with the object of th…",
+      "action": "list.myTasks"
+    }
+  ]
+}

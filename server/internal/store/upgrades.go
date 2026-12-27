@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 
@@ -49,6 +50,10 @@ var upgrades = map[string]UpgradeFunc{
 	// commandhistory.go
 	CollCommandHistory: upgradeCommandHistory,
 }
+
+// FormerNames returns the collections that had another name before, with
+// that name (a copy of formerNames), e.g. for a test of the renames.
+func FormerNames() map[string]string { return maps.Clone(formerNames) }
 
 // formerNames maps collections to the name they had before. Dad renames them
 // (renameCollection), together with their history, before anything else: the

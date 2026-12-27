@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>yawmstest {{if .Passed}}passed{{else}}FAILED{{end}} · {{time .Started}}</title>
+<style>
+  :root { --ok: #1a7f37; --fail: #cf222e; --muted: #59636e; --line: #d1d9e0; --bg: #f6f8fa; }
+  * { box-sizing: border-box; }
+  body { font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; margin: 0; color: #1f2328; background: #fff; }
+  header { padding: 20px 28px; border-bottom: 1px solid var(--line); background: var(--bg); }
+  h1 { margin: 0 0 4px; font-size: 22px; }
+  h2 { font-size: 18px; margin: 0; }
+  main { padding: 8px 28px 40px; max-width: 1200px; }
+  .muted { color: var(--muted); }
+  .badge { display: inline-block; padding: 1px 9px; border-radius: 10px; font-size: 12px; font-weight: 600; color: #fff; vertical-align: middle; }
+  .passed { background: var(--ok); } .failed, .aborted { background: var(--fail); } .notrun { background: #8c959f; }
+  section.test { margin-top: 24px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .test > .head { padding: 14px 18px; background: var(--bg); border-bottom: 1px solid var(--line); }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 16px; margin: 10px 0 0; }
+  dt { color: var(--muted); } dd { margin: 0; font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-weight: 600; color: var(--muted); font-size: 12px; }
+  .steps > tbody > tr.step > td { background: #fff; }
+  .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .bar { height: 6px; background: #ddf4ff; border-radius: 3px; min-width: 2px; }
+  .bar > span { display: block; height: 100%; background: #0969da; border-radius: 3px; }
+  details { margin: 4px 0; } summary { cursor: pointer; color: var(--muted); }
+  .checks td, .checks th { font-size: 13px; padding: 3px 8px; }
+  .checks td.v { font-family: ui-monospace, Consolas, monospace; font-size: 12px; word-break: break-word; }
+  .ok { color: var(--ok); font-weight: 700; } .no { color: var(--fail); font-weight: 700; }
+  tr.bad td { background: #ffebe9; }
+  pre { white-space: pre-wrap; word-break: break-word; background: #ffebe9; border: 1px solid #ffcecb; padding: 8px 10px; border-radius: 6px; margin: 6px 0; font-size: 12px; }
+  pre.log { background: var(--bg); border-color: var(--line); }
+  .metrics { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 4px 0; font-size: 13px; }
+  .metrics b { font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<header>
+  <h1>yawmstest <span class="badge {{if .Passed}}passed{{else}}failed{{end}}">{{if .Passed}}passed{{else}}failed{{end}}</span></h1>
+  <div class="muted">{{time .Started}} · {{dur .Duration}} · {{len .Tests}} test{{if ne (len .Tests) 1}}s{{end}} · {{.Version}}</div>
+  {{with .Command}}<div class="muted"><code>{{.}}</code></div>{{end}}
+</header>
+<main>
+{{range .Tests}}{{$test := .}}
+<section class="test">
+  <div class="head">
+    <h2>{{.Name}} <span class="badge {{if eq .Status "passed"}}passed{{else}}failed{{end}}">{{.Status}}</span></h2>
+    {{with .Description}}<div class="muted">{{.}}</div>{{end}}
+    <dl>
+      <dt>Started</dt><dd>{{time .Started}}</dd>
+      <dt>Runtime</dt><dd>{{dur .Duration}}</dd>
+      {{with .Database}}<dt>Database</dt><dd>{{.}} ({{if $test.Running}}in use{{else}}{{$test.DatabaseState}}{{end}})</dd>{{end}}
+      {{with .URL}}<dt>Instance</dt><dd><a href="{{.}}" target="_blank">{{.}}</a> ({{if $test.Running}}running{{else}}stopped{{end}})</dd>{{end}}
+      {{with .Logins}}<dt>Logins</dt><dd>{{.}}</dd>{{end}}
+      {{with .Log}}<dt>Instance log</dt><dd><a href="{{.}}">{{.}}</a></dd>{{end}}
+    </dl>
+    {{with .Error}}<pre>{{.}}</pre>{{end}}
+  </div>
+  <table class="steps">
+    <thead><tr><th>Step</th><th>User / role</th><th>Status</th><th class="num">Runtime</th><th style="width:22%">Share</th><th class="num">Checks</th></tr></thead>
+    <tbody>
+    {{range .Steps}}
+      <tr class="step{{if eq .Status "failed"}} bad{{end}}">
+        <td><b>{{.Name}}</b> {{.Title}}{{with .Action}} <span class="muted">· {{.}}</span>{{end}}
+          {{with .Error}}<pre>{{.}}</pre>{{end}}
+          {{if .Metrics}}<div class="metrics">{{range .Metrics}}<span>{{.Name}}: <b>{{.Value}}</b></span>{{end}}</div>{{end}}
+          {{if .Checks}}<details{{if eq .Status "failed"}} open{{end}}><summary>{{len .Checks}} checks</summary>
+            <table class="checks"><thead><tr><th></th><th>Check</th><th>Expected</th><th>Found</th></tr></thead><tbody>
+            {{range .Checks}}<tr{{if not .OK}} class="bad"{{end}}><td>{{if .OK}}<span class="ok">✓</span>{{else}}<span class="no">✗</span>{{end}}</td><td>{{.Name}}</td><td class="v">{{.Want}}</td><td class="v">{{.Got}}</td></tr>{{end}}
+            </tbody></table></details>{{end}}
+          {{if .Logs}}<details><summary>{{len .Logs}} log lines</summary><pre class="log">{{range .Logs}}{{.}}
+{{end}}</pre></details>{{end}}
+        </td>
+        <td>{{if .User}}{{.User}} / {{.Role}}{{end}}</td>
+        <td><span class="badge {{if eq .Status "passed"}}passed{{else if eq .Status "not run"}}notrun{{else}}failed{{end}}">{{.Status}}</span></td>
+        <td class="num">{{if ne .Status "not run"}}{{dur .Duration}}{{end}}</td>
+        <td>{{if ne .Status "not run"}}<div class="bar"><span style="width:{{printf "%.1f" (share .Duration $test.Duration)}}%"></span></div>{{end}}</td>
+        <td class="num">{{if .Checks}}{{checksOK .}} / {{len .Checks}}{{end}}</td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+</section>
+{{end}}
+</main>
+</body>
+</html>
