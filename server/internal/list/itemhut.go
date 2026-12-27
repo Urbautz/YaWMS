@@ -122,11 +122,11 @@ func recalculateItemHUT(ctx context.Context, en *Engine, id bson.ObjectID, versi
 
 // notCalculated is the onSave of mas.itemhut: a new entry, or a changed
 // quantity or type, is not calculated.
-func notCalculated(set bson.D, create bool) bson.D {
-	if create || hasKey(set, "maxQty") || hasKey(set, "hut") {
-		set = append(slices.DeleteFunc(set, func(e bson.E) bool { return e.Key == "calculated" }), bson.E{Key: "calculated", Value: false})
+func notCalculated(ch Changes, create bool) Changes {
+	if create || hasKey(ch.Set, "maxQty") || hasKey(ch.Set, "hut") {
+		ch.Set = append(slices.DeleteFunc(ch.Set, func(e bson.E) bool { return e.Key == "calculated" }), bson.E{Key: "calculated", Value: false})
 	}
-	return set
+	return ch
 }
 
 // verifyItemHUT checks an entry: its item exists (company and SKU, which no

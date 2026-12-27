@@ -256,10 +256,10 @@ func TestWorkflows(t *testing.T) {
 
 	// The number range went up by one per run.
 	var nr struct {
-		Number int64 `bson:"number"`
+		Last string `bson:"last"`
 	}
 	if err := db.Collection(store.CollNumberRange).FindOne(ctx, bson.D{{Key: "code", Value: store.WorkflowRunRange}}).Decode(&nr); err != nil ||
-		fmt.Sprint(nr.Number) != fmt.Sprint(first+5) {
-		t.Errorf("number range = %d, want %d (%v)", nr.Number, first+5, err)
+		nr.Last != fmt.Sprint(first+5) {
+		t.Errorf("number range = %s, want %d (%v)", nr.Last, first+5, err)
 	}
 }

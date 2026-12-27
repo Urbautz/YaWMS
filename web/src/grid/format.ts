@@ -42,6 +42,13 @@ export function codeText(code: string): string {
   return code === allCodes ? strings.all : code;
 }
 
+/** A UUID as number ranges keep it (32 hex digits of version 4 or 7, upper case) as it is shown: lower case, with the dashes; any other value as it is. */
+export function rangeText(v: string): string {
+  if (!/^[0-9A-F]{12}[47][0-9A-F]{3}[89AB][0-9A-F]{15}$/.test(v)) return v;
+  const h = v.toLowerCase();
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+
 /** A number as text with the preferred separators, and with unit (converted to the preferred one) if given; at most maxFrac decimals. */
 export function formatNumber(v: unknown, unit = "", maxFrac = 6): string {
   if (v === null || v === undefined || v === "") return "";
@@ -173,8 +180,12 @@ export function formatValue(f: FieldDef, v: unknown, row?: Record<string, unknow
       return tableText(f, v);
     case "choice":
       return choiceOf(f, v)?.title ?? String(v);
-    case "codes":
-      return Array.isArray(v) ? v.map((c) => codeText(String(c))).join(", ") : String(v);
+    case "codes": {
+      const text = (c: string) => (f.numberRange ? rangeText(c) : codeText(c));
+      return Array.isArray(v) ? v.map((c) => text(String(c))).join(", ") : String(v);
+    }
+    case "code":
+      return f.numberRange ? rangeText(String(v)) : String(v);
     case "date":
       return formatDay(String(v));
     case "datetime": {

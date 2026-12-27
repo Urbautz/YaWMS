@@ -28,8 +28,8 @@
     "validatorSha256": "bb8ba4fd4ed3151a03b9cf471af58356433ef56aa95c11003dbaf780752cb132"
   },
   "base.numberrange": {
-    "version": 1,
-    "validatorSha256": "9a25d38a2dd342ac0ce49456df9c6b93f74e0e5145b117655bde27e5d3a7d3ae"
+    "version": 5,
+    "validatorSha256": "2bf859cfa925bf0d23dc1612f268bb021e01c0556a1cb5993e4ee49b1f766a80"
   },
   "base.role": {
     "version": 5,

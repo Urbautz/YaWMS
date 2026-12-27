@@ -11,6 +11,8 @@ import (
 	"unicode/utf8"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
+
+	"github.com/Urbautz/YaWMS/server/internal/store"
 )
 
 // The filter is a tree of groups and conditions, as JSON:
@@ -271,6 +273,9 @@ func (c *compiler) condition(f *Field, n *Node) (bson.D, string) {
 		if reason != "" {
 			return nil, reason
 		}
+		if f.NumberRange != "" {
+			s = store.StoredUUID(s)
+		}
 		re := bson.Regex{Pattern: LikePattern(s), Options: "i"}
 		if isTable(f.Type) {
 			// A row with a text like the value: in one of the text sub-fields.
@@ -369,7 +374,11 @@ func parseValue(f *Field, raw json.RawMessage) (any, string) {
 	}
 	switch f.Type {
 	case TypeCode, TypeString, TypeText, TypeChoice, TypeCodes:
-		return stringValue(raw)
+		s, reason := stringValue(raw)
+		if f.NumberRange != "" {
+			s = store.StoredUUID(s)
+		}
+		return s, reason
 	case TypeDate:
 		s, reason := stringValue(raw)
 		if reason == "" && !validDay(s) {

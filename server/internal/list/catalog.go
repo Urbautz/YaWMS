@@ -136,7 +136,7 @@ func (l *List) addProperties(doc store.CustomCollection, d store.Collection) {
 // changes of the record started (store.WorkflowRunsField); only the engine
 // writes it (workflow_engine.go).
 var workflowRunsField = Field{Name: store.WorkflowRunsField, Title: "Workflow runs", Type: TypeCodes, ReadOnly: true, Hidden: true,
-	Pattern: codePattern, MaxLength: 32}
+	Pattern: codePattern, MaxLength: 32, NumberRange: store.WorkflowRunRange}
 
 // addWorkflowRuns adds workflowRunsField before the fields managed by the
 // store (createdAt …), as every versioned collection has it.

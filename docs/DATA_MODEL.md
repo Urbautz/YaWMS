@@ -1,6 +1,8 @@
 # YaWMS – Data Model
 
-> Status: **Draft v0.18** · Last updated: 2026-12-27
+> Status: **Draft v0.19** · Last updated: 2026-12-27
+>
+> v0.19: **number ranges** have a type (`base.numberrange` v2 to v5): a random UUID (v4), a date sorted UUID (v7), an **SSCC** of the extension digit, the GS1 company prefix, the serial reference and the check digit, or a **flexible** number of an optional prefix, an optional date (`YYYY`, `YYYYMM`, `YYYYMMDD`, in the server's time zone; the counter starts again with each new date) and a counter: numeric, hexadecimal, alphanumeric or safe alphanumeric, padded to a fixed length if one is chosen, with an optional separator between the parts (`WF-202612-A0DF3C`). The last counter value is kept and entered in the counter's characters (`A3F`). The upgrade makes the existing ranges flexible with a numeric counter, so `WORKFLOW_RUN` goes on as before (v3: the time zone of v2 goes; v4: `last` replaces `number`, `fixedLength`).
 >
 > v0.18: **My tasks**. A client task can be assigned to roles (`base.workflowstep` v3 `assignTo`; none: all roles). Menu point Workflow › My tasks, which every role has, shows the open run steps of the session's role with the object of their run, and opening one opens the object; a bell in the main menu counts them. A save or function that completes run steps says so in the message bar. A cancelled or restarted run is taken out of its object's `workflowRuns` (`workflow.run` v3; the upgrade does so for runs cancelled before).
 >
@@ -194,7 +196,7 @@ History indexes: `docId_version_unique`, `changedAt`, `changedBy_changedAt`, and
 | `base.device` | yes | 4 |
 | `base.role` | yes | 5 |
 | `base.rule` | yes | 2 |
-| `base.numberrange` | yes | 1 |
+| `base.numberrange` | yes | 5 |
 | `base.workflowdefinition` | yes | 1 |
 | `base.workflowtrigger` | yes | 1 |
 | `base.workflowstep` | yes | 3 |
@@ -623,15 +625,35 @@ The editor is the filter bar with these additions. A rule is checked against its
 **Not as rules** (they stay in Go): the currency of a company while its items have values (needs the value before the change), the item type tree without cycles (any depth), each stacking pair once and the same-layer types each with an entry of their own (records of the same list compared with this one), an item HU type naming an existing item and each type once (keys of two fields), the last administrator, and the checks of single fields (required, pattern, lengths, limits, time zone, references, status transitions, `excludes`).
 
 ### `base.numberrange`
-A **number range**: a counter that gives out numbers one after the other. Menu point Base › Number ranges. For now just the last number; prefixes, lengths and intervals come later.
+A **number range**: gives out numbers, e.g. the codes of the workflow runs. Menu point Base › Number ranges.
 
 | Field | Type | Notes |
 |-------|------|-------|
 | `code` | string | Unique, e.g. `WORKFLOW_RUN` |
 | `description` | string 1–100 | optional |
-| `number` | long ≥ 0 | The last number given out; 0: none yet |
+| `type` | `uuid` \| `uuid7` \| `sscc` \| `flexible` | UUID (random, v4), UUID (date sorted, v7), SSCC, Flexible. A new range is `flexible` |
+| `ssccExtension` | int 0–9 | SSCC: the extension digit; none: 0 |
+| `ssccCompanyPrefix` | string, 7–10 digits | SSCC: the GS1 company prefix; required |
+| `prefix` | string ≤ 12 | Flexible, optional: in front, `A-Z 0-9 _ . -` |
+| `separator` | `-` \| `_` \| `.` \| `/` | Flexible, optional: between the prefix, the date and the counter (v3) |
+| `datePart` | `YYYY` \| `YYYYMM` \| `YYYYMMDD` | Flexible, optional: the date after the prefix, in the server's time zone |
+| `counter` | `numeric` \| `hex` \| `alphanumeric` \| `safe` | Flexible: `0-9`; `0-9 A-F`; `0-9 A-Z`; safe: `0-9` and `A-Z` without `I`, `L`, `O`, `Q`, the letters easily mistaken for `0` and `1` (32 characters; v5, before also without `0` and `1`). Required; a new range: `numeric` |
+| `fixedLength` | bool | Flexible: the counter has `length` characters (v4) |
+| `length` | int 1–12 | With a fixed length, required: the counter is padded in front to it with `0` and can count no further. With the prefix, the separators and the date at most 32 characters (`tooLarge`) |
+| `last` | string | SSCC, flexible: the counter of the last number given out, in the counter's characters (of an SSCC digits) as in that number, e.g. `000A3F`; none: none yet. Entered with or without the padding; refused with a character the counter does not have (`invalid`) or beyond what the range can count to (`tooLarge`). v4; before, `number` (long) |
+| `period` | string | Flexible with a date, read-only: the date of the last number given out |
 
-Index: `code_unique`. `store.NextNumber(code)` adds one to `number` and returns it, with a new version and its history entry, in a transaction of its own. A number is never given out twice; one taken by a save that then fails stays unused (a gap).
+Index: `code_unique`. The fields of the other types are removed with a save (`shownIf`), `period` with the date, `length` with the fixed length. v3 removed `timeZone` (v2), the upgrade takes it out of the ranges.
+
+`store.NextNumber(code)` gives out the next number:
+
+- **UUID**: a new UUID as 32 hex digits in upper case, without the dashes, so that it is a code: `3D0F1B9E6C1A4F8E9B7D2A5C8E4F1A60`; the range does not change. A v7 UUID starts with the milliseconds since 1970, so later ones sort after earlier ones. The client shows it with the dashes, in lower case (`3d0f1b9e-6c1a-4f8e-9b7d-2a5c8e4f1a60`): in the fields that hold the numbers of a range (`numberRange` of the field: the run codes, `workflowRuns`), in the title of a record and in messages; a filter value typed with the dashes is looked for without (`store.StoredUUID`).
+- **SSCC**: 18 digits: the extension digit, the company prefix, `last + 1` as the serial reference (16 digits minus the company prefix, padded with `0`) and the GS1 check digit (modulo 10), e.g. `106141411234567897`.
+- **Flexible**: the prefix, the date of today in the server's time zone and the counter `last + 1`, with the separator between those that are there, e.g. `WF-202612-A0DF3C` (prefix `WF`, separator `-`, `YYYYMM`, hexadecimal, fixed length 6); with a date that is not the `period` of the last number, the counter starts again at 1. A last counter value that is entered (saved through the list) loses its `period`: it counts for today, so the next number goes on from it.
+
+A counting range (SSCC, flexible) gets the new `last` (and `period`) with a new version and its history entry, in a transaction of its own; two at once never get the same number. A number is never given out twice; one taken by a save that then fails stays unused (a gap). A flexible number has at most 32 characters: without a fixed length, the counter has what the prefix, the separators and the date leave. A range whose counter has reached the most it can be (by the serial reference of an SSCC, the length of a flexible counter or the 32 characters) gives out none (`ErrRangeExhausted`); a save that sets `last` beyond it is refused (`tooLarge`).
+
+The ranges YaWMS draws codes from (`store.CodeRanges`: `WORKFLOW_RUN`) must give codes, of `A-Z 0-9 _ . -` and at most 32 characters: no separator `/` (`notForCodes`). UUIDs are codes, without their dashes. They cannot be deleted (a new one would start again at 1).
 
 ### `base.workflowdefinition`
 A **workflow**. Menu point Base › Workflows.
@@ -861,7 +883,7 @@ All writes are versioned (actor `system:dad`), so each gets a `create` or `updat
 | `mas.hutstack` | `PB6440` on `EUR1` | missing | 4 per layer, 4 layers (1,600 mm within the load height of 1,800 mm) |
 | `mas.itemtype` | the starting tree (`store/itemtypes.go`) | missing, each by code | 58 types; groups are not assignable, the types without types below them are. Store-In selectors as marked below |
 | `base.rule` | the plausibility rules of YaWMS (`store/rules.go`): `ITEM_NET_MEASURES`, `ITEM_GROSS_MEASURES`, `ITEM_INNER_MEASURES`, `ITEM_GROSS_NET`, `ITEM_INNER_LENGTH`/`_WIDTH`/`_HEIGHT`, `HUT_LOAD_LENGTH`/`_WIDTH`/`_HEIGHT`, `HUSTACK_SAME_TYPE`, `HUSTACK_SAME_LAYER` | missing, each by code; also by the upgrade that creates `base.rule` | severity `error`, English message; a rule keeps being active or not and keeps its severity |
-| `base.numberrange` | `WORKFLOW_RUN` "Codes of the workflow runs" | missing; never updated | `number: 0`; also by the upgrade that creates `base.numberrange` |
+| `base.numberrange` | `WORKFLOW_RUN` "Codes of the workflow runs" | missing; never updated | flexible, numeric counter, no fixed length, no `last` (runs `1`, `2`, …); also by the upgrade that creates `base.numberrange` |
 | `base.workflowdefinition` | `MAINTAIN_ITEM` "Maintain item masterdata" (`store/workflows.go`) | missing; also by the upgrade that creates it | its trigger and steps below; each keeps being active or not |
 | `base.workflowtrigger` | `ITEM_CREATED` | missing | `mas.item`, `create`, *Only one per object* |
 | `base.workflowstep` | `ITEM_TYPE` (10) "Select Item Type", `ITEM_MEASURES` (20) "Set measures", `ITEM_HU_TYPES` (30) "Assign Handling Unit types" | missing | client tasks on `mas.item`: `itemType` is not `UNKNOWN`; the gross length, width and height are all above 0; at least one handling unit type of the item (`mas.itemhut`) |

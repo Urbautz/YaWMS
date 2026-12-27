@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
-	"strconv"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -288,11 +287,10 @@ func (en *Engine) newRuns(ctx context.Context, l *List, event string, id bson.Ob
 				continue
 			}
 		}
-		n, err := en.s.NextNumber(ctx, store.WorkflowRunRange, actor)
+		code, err := en.s.NextNumber(ctx, store.WorkflowRunRange, actor)
 		if err != nil {
 			return nil, nil, fmt.Errorf("trigger %s: %w", t.code, err)
 		}
-		code := strconv.FormatInt(n, 10)
 		ops = append(ops, runOps(code, t.workflow, t.code, event, l, id, state, cfg.steps[t.workflow], "")...)
 		codes = append(codes, code)
 	}
@@ -732,7 +730,7 @@ func (en *Engine) applyAction(ctx context.Context, l *List, row Row, def wfStep,
 		return err
 	}
 	if l.onSave != nil {
-		ch.Set = l.onSave(slices.Clone(ch.Set), false)
+		ch = l.onSave(Changes{Set: slices.Clone(ch.Set), Unset: slices.Clone(ch.Unset)}, false)
 	}
 	version, _ := row["version"].(int64)
 	return en.change(ctx, l, oid, row, version, ch, ActorWorkflow(r.Workflow), r.Code, call.deeper())

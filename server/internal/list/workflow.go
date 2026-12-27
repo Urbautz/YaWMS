@@ -330,7 +330,7 @@ func workflowRunList() *List {
 		ReadOnly:   true,
 		Fields: readOnly(fields(
 			[]Field{
-				{Name: "code", Title: "Run", Type: TypeCode, Pattern: codePattern, MaxLength: 32},
+				{Name: "code", Title: "Run", Type: TypeCode, Pattern: codePattern, MaxLength: 32, NumberRange: store.WorkflowRunRange},
 				workflowField,
 				{Name: "trigger", Title: "Trigger", Type: TypeCode, Pattern: codePattern, MaxLength: 32, RefersTo: store.CollWorkflowTrigger},
 				{Name: "event", Title: "Event", Type: TypeChoice, Options: events},
@@ -340,7 +340,7 @@ func workflowRunList() *List {
 				{Name: "status", Title: "Status", Type: TypeChoice, Required: true},
 				{Name: "doneAt", Title: "Done", Type: TypeDateTime},
 				{Name: "cancelledAt", Title: "Cancelled", Type: TypeDateTime},
-				{Name: "restartOf", Title: "Restart of", Type: TypeCode, Pattern: codePattern, MaxLength: 32, RefersTo: store.CollWorkflowRun},
+				{Name: "restartOf", Title: "Restart of", Type: TypeCode, Pattern: codePattern, MaxLength: 32, RefersTo: store.CollWorkflowRun, NumberRange: store.WorkflowRunRange},
 			},
 			standardFields,
 		)),
@@ -368,7 +368,7 @@ func workflowRunStepList() *List {
 		ReadOnly: true,
 		Fields: readOnly(fields(
 			[]Field{
-				{Name: "run", Title: "Run", Type: TypeCode, Pattern: codePattern, MaxLength: 32, RefersTo: store.CollWorkflowRun},
+				{Name: "run", Title: "Run", Type: TypeCode, Pattern: codePattern, MaxLength: 32, RefersTo: store.CollWorkflowRun, NumberRange: store.WorkflowRunRange},
 				workflowField,
 				{Name: "step", Title: "Step", Type: TypeCode, Pattern: codePattern, MaxLength: 32, RefersTo: store.CollWorkflowStep},
 				{Name: "seq", Title: "Sequence", Type: TypeInt},
@@ -386,25 +386,5 @@ func workflowRunStepList() *List {
 		)),
 		DefaultSort: []Sort{{Field: "run", Desc: true}, {Field: "seq"}},
 		Search:      []string{"run", "step", "title", "message"},
-	}
-}
-
-func numberRangeList() *List {
-	return &List{
-		ID:         store.CollNumberRange,
-		Collection: store.CollNumberRange,
-		Title:      "Number ranges",
-		Key:        "code",
-		Label:      "description",
-		Fields: fields(
-			[]Field{codeField,
-				{Name: "description", Title: "Description", Type: TypeString, MinLength: 1, MaxLength: 100},
-				{Name: "number", Title: "Last number", Type: TypeInt, Required: true, Min: "0", Default: int64(0)},
-			},
-			standardFields,
-		),
-		DefaultSort: []Sort{{Field: "code"}},
-		Search:      []string{"code", "description"},
-		Unique:      []string{"code"},
 	}
 }

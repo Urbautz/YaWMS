@@ -220,6 +220,11 @@ type Field struct {
 	// (a FieldOf field): this sub-field is a value of that property, as text
 	// (base.workflowstep set.value).
 	ValueFor string `json:"valueFor,omitempty"`
+	// NumberRange names the number range (base.numberrange) whose numbers
+	// the field holds, e.g. the code of a workflow run: the client shows a
+	// UUID of 32 hex digits with its dashes, and a filter value typed with
+	// them is taken without (store.StoredUUID).
+	NumberRange string `json:"numberRange,omitempty"`
 	// catalogOptions: the Options of a choice come from the catalog, not the
 	// schema (e.g. the lists of base.rule collection), so the schema has no enum.
 	catalogOptions bool
@@ -339,9 +344,9 @@ type List struct {
 	// onCreate adds to a new document what the list does not ask for, e.g.
 	// a temporary password; secret is shown once to who created it.
 	onCreate func() (set bson.D, secret string, err error)
-	// onSave adds to the changes set of a save (create: of a new document)
+	// onSave adds to the changes ch of a save (create: of a new document)
 	// what follows from them, e.g. that a value is no longer calculated.
-	onSave func(set bson.D, create bool) bson.D
+	onSave func(ch Changes, create bool) Changes
 	// CompanyField names the field (a code of base.company) of the company
 	// a record belongs to: the session sees only the records of its
 	// companies, and the chosen company presets the filter (scope.go).

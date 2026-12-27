@@ -34,7 +34,7 @@ func myTaskList() *List {
 				// The list of the run's object, not the step's.
 				listField("List"),
 				{Name: "title", Title: "Task", Type: TypeString, MinLength: 1, MaxLength: 100},
-				{Name: "run", Title: "Run", Type: TypeCode, Pattern: codePattern, MaxLength: 32},
+				{Name: "run", Title: "Run", Type: TypeCode, Pattern: codePattern, MaxLength: 32, NumberRange: store.WorkflowRunRange},
 				{Name: "workflow", Title: "Workflow", Type: TypeCode, Pattern: codePattern, MaxLength: 32},
 				// The values and rules come from the schema file (catalog.go).
 				{Name: "status", Title: "Status", Type: TypeChoice, Required: true},

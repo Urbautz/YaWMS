@@ -114,6 +114,8 @@ export interface FieldDef {
   /** The field is used only while this bool field is true (with shownFor: this choice field has one of those values): hidden otherwise, and its value removed on save. */
   shownIf?: string;
   shownFor?: string[];
+  /** The number range whose numbers the field holds (e.g. WORKFLOW_RUN): a UUID, kept as 32 hex digits, is shown with its dashes. */
+  numberRange?: string;
   /** Bool fields that cannot be true while this bool field is (both ways): the form disables them while it is ticked. */
   excludes?: string[];
   /** The number is an amount in the currency of the company this reference field names (row[currencyKey(currencyOf)]). */

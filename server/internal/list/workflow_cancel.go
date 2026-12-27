@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -267,11 +266,10 @@ func restartRun(ctx context.Context, en *Engine, id bson.ObjectID, version int64
 	if err != nil {
 		return "", err
 	}
-	n, err := en.s.NextNumber(ctx, store.WorkflowRunRange, actor)
+	code, err := en.s.NextNumber(ctx, store.WorkflowRunRange, actor)
 	if err != nil {
 		return "", fmt.Errorf("restart run %s: %w", r.Code, err)
 	}
-	code := strconv.FormatInt(n, 10)
 	ops := cancelOps(r, steps, time.Now().UTC().Truncate(time.Millisecond))
 	ops = append(ops, runOps(code, r.Workflow, r.Trigger, r.Event, ol, r.Record, obj, cfg.steps[r.Workflow], r.Code)...)
 	ops = append(ops, objectRunsOp(ol, r, obj, withRuns(withoutRun(obj[store.WorkflowRunsField], r.Code), []string{code})))

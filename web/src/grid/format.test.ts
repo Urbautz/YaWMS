@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { aggChoices } from "./aggregate.ts";
-import { codesSummary, codeText, currencyOf, formatValue, mltextShown, tableText } from "./format.ts";
+import { codesSummary, codeText, currencyOf, formatValue, mltextShown, rangeText, tableText } from "./format.ts";
 import { browserLanguage, defaultPreferences, setPreferences } from "./prefs.ts";
 import type { FieldDef } from "./types.ts";
 
@@ -13,6 +13,17 @@ test("codes: joined, * is All, no aggregates", () => {
   assert.equal(formatValue(roles, []), "");
   assert.equal(codeText("WH1"), "WH1");
   assert.deepEqual(aggChoices(roles), ["none"]);
+});
+
+test("number ranges: a UUID with its dashes, other numbers as they are", () => {
+  const run: FieldDef = { name: "run", title: "Run", type: "code", ops: ["eq"], groupable: true, numberRange: "WORKFLOW_RUN" };
+  const runs: FieldDef = { ...run, name: "workflowRuns", type: "codes", groupable: false };
+  assert.equal(formatValue(run, "01A2B6837C007ABC8DEF0123456789AB"), "01a2b683-7c00-7abc-8def-0123456789ab");
+  assert.equal(formatValue(runs, ["3D0F1B9E6C1A4F8E9B7D2A5C8E4F1A60", "17"]), "3d0f1b9e-6c1a-4f8e-9b7d-2a5c8e4f1a60, 17");
+  assert.equal(formatValue(run, "WF-202612-A0DF3C"), "WF-202612-A0DF3C");
+  // 32 hex digits that are no UUID of version 4 or 7.
+  assert.equal(rangeText("ABCDEF01234520261227000000000001"), "ABCDEF01234520261227000000000001");
+  assert.equal(formatValue({ name: "code", title: "Code", type: "code", ops: ["eq"], groupable: true }, "01A2B6837C007ABC8DEF0123456789AB"), "01A2B6837C007ABC8DEF0123456789AB");
 });
 
 const description: FieldDef = {

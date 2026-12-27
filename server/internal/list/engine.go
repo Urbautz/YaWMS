@@ -213,7 +213,7 @@ func (en *Engine) Save(ctx context.Context, l *List, req SaveRequest, actor stri
 		}
 		set, secret := ch.Set, ""
 		if l.onSave != nil {
-			set = l.onSave(slices.Clone(set), true)
+			set = l.onSave(Changes{Set: slices.Clone(set)}, true).Set
 		}
 		if l.onCreate != nil {
 			more, s, err := l.onCreate()
@@ -272,7 +272,7 @@ func (en *Engine) Save(ctx context.Context, l *List, req SaveRequest, actor stri
 		return nil, "", err
 	}
 	if l.onSave != nil {
-		ch.Set = l.onSave(slices.Clone(ch.Set), false)
+		ch = l.onSave(Changes{Set: slices.Clone(ch.Set), Unset: slices.Clone(ch.Unset)}, false)
 	}
 	if err := en.change(ctx, l, oid, row, req.Version, ch, actor, "", newCall()); err != nil {
 		return nil, "", err
@@ -285,7 +285,8 @@ func (en *Engine) Save(ctx context.Context, l *List, req SaveRequest, actor stri
 // bool field is true or a choice field has certain values (Field.ShownIf,
 // ShownFor), where that is not so after the changes ch to row (the record
 // as it is; empty for a new one): they are not set, and those the record
-// has are removed.
+// has are removed. A field that depends on one removed so goes too (fields
+// come after the one they depend on).
 func (l *List) applyShownIf(row Row, ch *Changes, create bool) {
 	state := row.with(*ch)
 	for i := range l.Fields {
@@ -293,6 +294,7 @@ func (l *List) applyShownIf(row Row, ch *Changes, create bool) {
 		if f.inUse(state) {
 			continue
 		}
+		delete(state, f.Name)
 		ch.Set = slices.DeleteFunc(ch.Set, func(e bson.E) bool { return e.Key == f.Name })
 		if _, has := row[f.Name]; has && !create && !slices.Contains(ch.Unset, f.Name) {
 			ch.Unset = append(ch.Unset, f.Name)

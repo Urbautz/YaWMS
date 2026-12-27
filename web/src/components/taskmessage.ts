@@ -2,6 +2,7 @@
 // (tasks.ts): "4711 saved, workflow 123 step "Select Item Type" is
 // completed." Apart from the bell, so that it can be tested without the page.
 
+import { rangeText } from "../grid/format.ts";
 import type { CompletedStep } from "../grid/types.ts";
 
 /** All user-visible strings of the message, ready for the i18n catalog. */
@@ -26,6 +27,6 @@ export function withCompleted(message: string, completed: CompletedStep[] | unde
     r.done ||= c.runDone === true;
     runs.set(c.run, r);
   }
-  const parts = [...runs].map(([run, r]) => strings.completed(run, r.titles) + (r.done ? `, ${strings.runDone}` : ""));
+  const parts = [...runs].map(([run, r]) => strings.completed(rangeText(run), r.titles) + (r.done ? `, ${strings.runDone}` : ""));
   return `${message.replace(/[.!]$/, "")}, ${parts.join("; ")}.`;
 }

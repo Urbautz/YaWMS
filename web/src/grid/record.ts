@@ -71,6 +71,7 @@ import {
   isNumeric,
   linkHref,
   mltextShown,
+  rangeText,
   numberInput,
   parseNumberInput,
   tableRows,
@@ -212,6 +213,7 @@ export const strings = {
     notActive: "Only an active workflow run can be cancelled or restarted.",
     cancelForbidden: "A step that is in progress or done does not allow it.",
     objectGone: "The object of the workflow run no longer exists.",
+    notForCodes: "YaWMS uses the numbers of this range as codes: only A-Z, 0-9, _ . - and at most 32 characters.",
   } as Record<string, string>,
   tooShortN: (n: number) => `At least ${n} characters.`,
   tooLongN: (n: number) => `At most ${n} characters.`,
@@ -612,9 +614,11 @@ export class YawmsRecord extends HTMLElement {
     this.initial = Object.fromEntries(Object.entries(this.values).map(([k, x]) => [k, Array.isArray(x) ? structuredClone(x) : x]));
   }
 
-  /** Whether field f is in use: not while the yes/no field it depends on (shownIf) is no, or the choice field has none of the values shownFor. */
+  /** Whether field f is in use: not while the yes/no field it depends on (shownIf) is no, or the choice field has none of the values shownFor, or that field is not in use itself. */
   private inUse(f: FieldDef): boolean {
     if (!f.shownIf) return true;
+    const of = this.cfg.fields.find((x) => x.name === f.shownIf);
+    if (of && of !== f && !this.inUse(of)) return false;
     const v = this.mode !== "view" && f.shownIf in this.values ? this.values[f.shownIf] : this.row?.[f.shownIf];
     if (f.shownFor && f.shownFor.length > 0) return typeof v === "string" && f.shownFor.includes(v);
     return v === true;
@@ -754,7 +758,7 @@ export class YawmsRecord extends HTMLElement {
       }
     }
     const keyValue = this.row?.[this.cfg.keyField];
-    const key = keyValue === undefined || keyValue === null ? "" : String(keyValue);
+    const key = keyValue === undefined || keyValue === null ? "" : rangeText(String(keyValue));
     if (this.mode === "view") this.titleEl.replaceChildren(document.createTextNode(key));
     else this.titleEl.replaceChildren(icon("edit_note", "icon-sm"), document.createTextNode(this.mode === "create" ? title : key));
     this.titleEl.title = name;
@@ -2269,7 +2273,8 @@ export class YawmsRecord extends HTMLElement {
 
 /** "Code · Name" of row; a name in several languages (Multi Language Text) in the content language. */
 export function recordName(row: Row | undefined, keyField: string, labelField: string): string {
-  return [row?.[keyField], mltextShown(row?.[labelField])].filter((x) => x !== undefined && x !== null && x !== "").join(" · ");
+  const key = row?.[keyField];
+  return [typeof key === "string" ? rangeText(key) : key, mltextShown(row?.[labelField])].filter((x) => x !== undefined && x !== null && x !== "").join(" · ");
 }
 
 /** Why the server refused an action ("invalid"), from the reason of its first field; undefined for other errors. */
