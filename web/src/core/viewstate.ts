@@ -61,7 +61,7 @@ export interface ListState extends ViewState {
 /** A saved name: like the server's pattern, no spaces (the command bar names it). */
 export const namePattern = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$/;
 
-const viewKeys = ["columns", "widths", "sort", "group", "aggregates", "frozen", "panel", "autoRefresh"] as const;
+const viewKeys = ["columns", "widths", "sort", "group", "aggregates", "frozen", "colors", "panel", "autoRefresh"] as const;
 const filterKeys = ["filter", "search"] as const;
 
 /** Whether v adds nothing: undefined, "", 0, an empty array or object, an empty filter group. */

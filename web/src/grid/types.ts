@@ -458,6 +458,22 @@ export class DataError extends Error {
   }
 }
 
+/** The colors of the coloring rules: a soft background with text in the color. */
+export const colorNames = ["red", "orange", "yellow", "green", "blue", "purple", "grey"] as const;
+export type ColorName = (typeof colorNames)[number];
+
+/** A coloring rule: rows where filter holds get color (and bold), on the whole row or on columns only. */
+export interface ColorRule {
+  filter: FilterGroup;
+  color: ColorName;
+  bold?: boolean;
+  /** The columns to color; absent or empty: the whole row. */
+  columns?: string[];
+}
+
+/** At most so many coloring rules per view (server/internal/list/saved.go maxColors). */
+export const maxColorRules = 20;
+
 /** What a list view remembers (per tab): filter, layout and the open record. */
 export interface ViewState {
   filter?: FilterGroup;
@@ -472,6 +488,8 @@ export interface ViewState {
   aggregates?: Record<string, AggFn>;
   /** The first so many visible columns stay in place when scrolling sideways. */
   frozen?: number;
+  /** The coloring rules, in order: the first that holds for a row (or a cell) colors it. */
+  colors?: ColorRule[];
   /** Id of the record open in the detail panel. */
   open?: string;
   /** Width of the detail panel in px. */

@@ -226,6 +226,122 @@
   margin: var(--sp-3) var(--sp-6) 0;
 }
 
+/* The coloring rules dialog (colorrules.ts): one card per rule */
+.g-crdialog {
+  width: min(720px, calc(100vw - 2 * var(--sp-6)));
+}
+
+.g-crlist {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--sp-4);
+  min-height: 0;
+  margin: 0;
+  padding: var(--sp-2) var(--sp-6);
+  overflow-y: auto;
+  list-style: none;
+}
+
+.g-crempty {
+  margin: 0;
+  padding: var(--sp-5) var(--sp-6);
+  color: var(--c-text-muted);
+}
+
+.g-critem {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding: var(--sp-4);
+  background: var(--c-surface-2);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius);
+
+  /* the condition only: the filter bar without its quick search */
+  & .fb-search {
+    display: none;
+  }
+}
+
+.g-crtop {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.g-crpreview {
+  flex: 1;
+  min-width: 0;
+  padding: var(--sp-2) var(--sp-4);
+  overflow: hidden;
+  background: color-mix(in srgb, var(--g-mark) 16%, var(--c-surface));
+  border-radius: var(--radius-sm);
+  color: var(--g-mark);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.g-crstyle,
+.g-crtarget,
+.g-crcols {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-3) var(--sp-5);
+}
+
+.g-crcols {
+  gap: var(--sp-2) var(--sp-5);
+  padding-left: var(--sp-6);
+  font-size: var(--fs-sm);
+
+  &[hidden] {
+    display: none;
+  }
+}
+
+.g-crswatches {
+  display: flex;
+  gap: var(--sp-2);
+}
+
+/* a swatch: the colour's dot; the radio inside is hidden but keeps the keyboard and the focus */
+.g-crswatch {
+  position: relative;
+  width: 22px;
+  height: 22px;
+  background: var(--g-mark);
+  border: 2px solid transparent;
+  border-radius: 50%;
+  cursor: pointer;
+
+  & input {
+    position: absolute;
+    inset: 0;
+    margin: 0;
+    opacity: 0;
+    cursor: pointer;
+  }
+
+  &:has(input:checked) {
+    border-color: var(--c-text);
+    box-shadow: inset 0 0 0 2px var(--c-surface-2);
+  }
+
+  &:has(input:focus-visible) {
+    outline: 2px solid var(--c-accent);
+    outline-offset: 2px;
+  }
+}
+
+.g-crcheck {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  cursor: pointer;
+}
+
 .g-collist {
   flex: 1;
   min-height: 120px;
@@ -362,12 +478,18 @@ yawms-record,
 }
 
 .g-columnsbutton,
+.g-colorsbutton,
 .g-groupbutton {
   color: var(--c-text-muted);
 
   &:hover {
     color: var(--c-text);
   }
+}
+
+/* Colors: in the accent colour while there are coloring rules */
+.g-colorsbutton.g-on {
+  color: var(--c-accent);
 }
 
 /* Group by: its label, then the grouping ("Active › Created"; none without one), the caret after it */
@@ -755,6 +877,55 @@ yawms-record,
 .g-selected:hover {
   --g-base: var(--c-surface);
   --g-tint: var(--c-accent-soft);
+}
+
+/*
+ * Coloring rules (colors.ts): a row or a cell in its mark colour, on a
+ * background mixed from the mark and the surface. Opaque, so frozen cells
+ * match; hover lightens it, selection lays its tint on top.
+ */
+.g-c-red {
+  --g-mark: var(--c-mark-red);
+}
+
+.g-c-orange {
+  --g-mark: var(--c-mark-orange);
+}
+
+.g-c-yellow {
+  --g-mark: var(--c-mark-yellow);
+}
+
+.g-c-green {
+  --g-mark: var(--c-mark-green);
+}
+
+.g-c-blue {
+  --g-mark: var(--c-mark-blue);
+}
+
+.g-c-purple {
+  --g-mark: var(--c-mark-purple);
+}
+
+.g-c-grey {
+  --g-mark: var(--c-mark-grey);
+}
+
+.g-data.g-colored,
+.g-data .g-cell.g-colored {
+  --g-base: color-mix(in srgb, var(--g-mark) 16%, var(--c-surface));
+  background: linear-gradient(var(--g-tint, transparent), var(--g-tint, transparent)), var(--g-base);
+  color: var(--g-mark);
+}
+
+.g-data.g-colored:hover,
+.g-data:hover .g-cell.g-colored {
+  --g-base: color-mix(in srgb, var(--g-mark) 22%, var(--c-surface-2));
+}
+
+.g-bold {
+  font-weight: 600;
 }
 
 /* the active row's mark is on the row, under the frozen check cell: repeat it there */
@@ -1177,6 +1348,40 @@ yawms-filterbar {
   & input[type="date"] {
     max-width: 170px;
   }
+}
+
+/* A day: the switch to a relative day, then the date or [today] [−] [7] [days] */
+.fb-day {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+
+  & .fb-input {
+    min-width: 0;
+  }
+}
+
+.fb-dayfields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.fb-reltoggle[aria-pressed="true"] {
+  color: var(--c-accent);
+}
+
+.fb-value .fb-relcount {
+  flex: 0 0 auto;
+  width: 64px;
+  min-width: 0;
+}
+
+.fb-relsign {
+  width: auto;
 }
 
 .fb-and {

@@ -32,6 +32,15 @@
   --c-danger-soft: rgb(242 139 130 / 0.12);
   --c-warning: #f2c46d;
 
+  /* Marks: the colours users give rows by coloring rules (grid/colors.ts), apart from the status colours */
+  --c-mark-red: #f59a91;
+  --c-mark-orange: #f4a970;
+  --c-mark-yellow: #e9d36f;
+  --c-mark-green: #8fdb98;
+  --c-mark-blue: #86bdf2;
+  --c-mark-purple: #c7abf4;
+  --c-mark-grey: #a9b2ba;
+
   /* Syntax highlighting (the filter formula) */
   --c-code-keyword: #c3a6f2;
   --c-code-field: #7fc4f0;

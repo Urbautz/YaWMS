@@ -63,14 +63,13 @@ import {
   formatTime,
   fromLocalInput,
   isNumeric,
-  isoDay,
   numberInput,
   parseNumberInput,
   today,
-  todayDate,
   toLocalInput,
 } from "./format.ts";
 import { preferences } from "./prefs.ts";
+import { type Anchor, anchors, isRelative, maxRelativeCount, parseRelative, type RelUnit, relUnits, relativeValue, resolveRelative, strings as relStrings } from "./reldate.ts";
 import { icon, iconButton, openMenu } from "./popup.ts";
 import {
   type CompareOp,
@@ -127,6 +126,12 @@ export const strings = {
   yes: "Yes",
   no: "No",
   presets: "Date presets",
+  relative: "Relative to today",
+  fixedDate: "A fixed date",
+  anchor: "From",
+  direction: "Before or after",
+  count: "How many",
+  unit: "Unit",
   today: "Today",
   yesterday: "Yesterday",
   last7: "Last 7 days",
@@ -1113,12 +1118,7 @@ export class YawmsFilterBar extends HTMLElement {
     input.dataset.focus = focus;
     input.setAttribute("aria-label", label);
     input.className = "fb-input";
-    if (isDay(f)) {
-      input.type = "date";
-      input.value = typeof v === "string" ? v.slice(0, 10) : "";
-      input.addEventListener("input", () => onChange(input.value || null));
-      return input;
-    }
+    if (isDay(f)) return dayInput(v, onChange, focus, label);
     input.type = "text";
     input.autocomplete = "off";
     input.spellcheck = false;
@@ -1152,26 +1152,16 @@ export class YawmsFilterBar extends HTMLElement {
       const c: FilterCondition = z === undefined ? { field: f.name, op, value: a } : { field: f.name, op, values: [a, z] };
       this.change(path, c, `${key(path)}:v0`);
     };
+    // Relative days (reldate.ts): a saved filter moves with the calendar.
     b.addEventListener("click", () => {
-      const now = todayDate(); // in the preferred time zone
-      const day = (d: Date) => isoDay(d);
-      const add = (n: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + n);
       openMenu(
         b,
         [
-          { label: strings.today, icon: "today", run: () => set("eq", today()) },
-          { label: strings.yesterday, icon: "history", run: () => set("eq", day(add(-1))) },
-          { label: strings.last7, icon: "date_range", run: () => set("between", day(add(-6)), today()) },
-          {
-            label: strings.thisMonth,
-            icon: "calendar_month",
-            run: () => set("between", day(new Date(now.getFullYear(), now.getMonth(), 1)), day(new Date(now.getFullYear(), now.getMonth() + 1, 0))),
-          },
-          {
-            label: strings.lastMonth,
-            icon: "calendar_month",
-            run: () => set("between", day(new Date(now.getFullYear(), now.getMonth() - 1, 1)), day(new Date(now.getFullYear(), now.getMonth(), 0))),
-          },
+          { label: strings.today, icon: "today", run: () => set("eq", "today") },
+          { label: strings.yesterday, icon: "history", run: () => set("eq", "today-1d") },
+          { label: strings.last7, icon: "date_range", run: () => set("between", "today-6d", "today") },
+          { label: strings.thisMonth, icon: "calendar_month", run: () => set("between", "monthStart", "monthEnd") },
+          { label: strings.lastMonth, icon: "calendar_month", run: () => set("between", "monthStart-1m", "monthEnd-1m") },
         ],
         strings.presets,
       );
@@ -1410,6 +1400,93 @@ export class YawmsFilterBar extends HTMLElement {
 /** Whether conditions on f take days. */
 function isDay(f: FieldDef): boolean {
   return f.type === "datetime" || f.type === "date";
+}
+
+/**
+ * The input of a day: a switch between a fixed date (the browser's date
+ * input) and a day relative to today (reldate.ts), entered as it reads:
+ * [today] [−] [7] [days]. Switching keeps the day: a fixed date becomes
+ * "today", a relative day the date it stands for now.
+ */
+function dayInput(v: Scalar, onChange: (v: Scalar) => void, focus: string, label: string): HTMLElement {
+  const box = document.createElement("span");
+  box.className = "fb-day";
+  let value = typeof v === "string" ? v : null;
+  const toggle = iconButton("event_repeat", strings.relative, "g-icon-button fb-reltoggle");
+  toggle.dataset.focus = `${focus}:rel`;
+  const fields = document.createElement("span");
+  fields.className = "fb-dayfields";
+
+  const fixed = () => {
+    const input = document.createElement("input");
+    input.type = "date";
+    input.className = "fb-input";
+    input.dataset.focus = focus;
+    input.setAttribute("aria-label", label);
+    input.value = value?.slice(0, 10) ?? "";
+    input.addEventListener("input", () => {
+      value = input.value || null;
+      onChange(value);
+    });
+    return [input];
+  };
+
+  const relative = () => {
+    const r = parseRelative(value ?? "") ?? { anchor: "today" as const, count: 0, unit: "d" as const };
+    const anchor = select(
+      anchors.map((a) => [a, relStrings.anchors[a]]),
+      r.anchor,
+      `${label}: ${strings.anchor}`,
+    );
+    anchor.dataset.focus = focus;
+    const sign = select(
+      [
+        ["-", "−"],
+        ["+", "+"],
+      ],
+      r.count > 0 ? "+" : "-",
+      `${label}: ${strings.direction}`,
+    );
+    sign.classList.add("fb-relsign");
+    const count = document.createElement("input");
+    count.type = "number";
+    count.className = "fb-input fb-relcount";
+    count.min = "0";
+    count.max = String(maxRelativeCount);
+    count.step = "1";
+    count.inputMode = "numeric";
+    count.value = String(Math.abs(r.count));
+    count.setAttribute("aria-label", `${label}: ${strings.count}`);
+    const unit = select(
+      relUnits.map((u) => [u, relStrings.units[u][1]]),
+      r.unit,
+      `${label}: ${strings.unit}`,
+    );
+    const emit = () => {
+      const n = Math.min(Math.max(Math.trunc(Number(count.value) || 0), 0), maxRelativeCount);
+      value = relativeValue({ anchor: anchor.value as Anchor, count: sign.value === "-" ? -n : n, unit: unit.value as RelUnit });
+      onChange(value);
+    };
+    for (const el of [anchor, sign, unit]) el.addEventListener("change", emit);
+    count.addEventListener("input", emit);
+    return [anchor, sign, count, unit];
+  };
+
+  const render = () => {
+    const rel = value !== null && isRelative(value);
+    toggle.setAttribute("aria-pressed", String(rel));
+    toggle.title = rel ? strings.fixedDate : strings.relative;
+    toggle.setAttribute("aria-label", strings.relative);
+    fields.replaceChildren(...(rel ? relative() : fixed()));
+  };
+  toggle.addEventListener("click", () => {
+    value = value !== null && isRelative(value) ? (resolveRelative(value, today()) ?? null) : "today";
+    onChange(value);
+    render();
+  });
+  render();
+  box.append(toggle, fields);
+  return box;
 }
 
 function key(path: readonly number[]): string {

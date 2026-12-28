@@ -152,8 +152,22 @@ func (c *Catalog) CheckCondition(l *List, condition string) error {
 }
 
 type ruleChecker struct {
-	c          *Catalog
+	c *Catalog
+	// local allows only fields of the list itself and no counts: the
+	// conditions of coloring rules, which the client evaluates on the rows it
+	// has loaded (saved.go).
+	local      bool
 	conditions int
+}
+
+// field resolves the field name of a condition: a path through references,
+// with local only a field of l itself.
+func (rc *ruleChecker) field(l *List, name string) (*Field, bool) {
+	if rc.local {
+		return l.Field(name)
+	}
+	p, ok := rc.c.resolvePath(l, name)
+	return p.field, ok
 }
 
 func (rc *ruleChecker) node(l *List, n *Node, path []int, depth int) error {
@@ -161,6 +175,9 @@ func (rc *ruleChecker) node(l *List, n *Node, path []int, depth int) error {
 		return &FilterError{Path: append([]int{}, path...), Field: field, Reason: reason}
 	}
 	if n.Op == OpCount {
+		if rc.local {
+			return fail(n.Ref, ReasonRuleOnly)
+		}
 		return rc.count(l, n, fail)
 	}
 	if n.Field == "" {
@@ -183,11 +200,10 @@ func (rc *ruleChecker) node(l *List, n *Node, path []int, depth int) error {
 	if n.Ref != "" || n.Where != nil || n.Cmp != "" {
 		return fail(n.Field, ReasonValueCount)
 	}
-	p, ok := rc.c.resolvePath(l, n.Field)
+	f, ok := rc.field(l, n.Field)
 	if !ok {
 		return fail(n.Field, ReasonUnknownField)
 	}
-	f := p.field
 	if _, known := opNames[n.Op]; !known {
 		return fail(n.Field, ReasonUnknownOp)
 	}
@@ -201,11 +217,11 @@ func (rc *ruleChecker) node(l *List, n *Node, path []int, depth int) error {
 		if len(n.Value) > 0 || len(n.Values) > 0 {
 			return fail(n.Field, ReasonValueCount)
 		}
-		q, ok := rc.c.resolvePath(l, n.ValueField)
+		q, ok := rc.field(l, n.ValueField)
 		if !ok {
 			return fail(n.ValueField, ReasonUnknownField)
 		}
-		if !comparable(f, q.field, n.Op) {
+		if !comparable(f, q, n.Op) {
 			return fail(n.ValueField, ReasonValue)
 		}
 		return nil
@@ -533,7 +549,7 @@ func (ev *evaluator) condition(f *Field, v any, n *Node) (bool, error) {
 			}
 			return t.Before(end), nil
 		}
-		b, reason := parseValue(f, n.Value)
+		b, reason := (&compiler{loc: ev.loc}).parseValue(f, n.Value)
 		if reason != "" {
 			return false, errors.New(reason)
 		}
@@ -557,8 +573,8 @@ func (ev *evaluator) condition(f *Field, v any, n *Node) (bool, error) {
 			t, ok := timeOf(v)
 			return ok && !t.Before(from) && t.Before(to), nil
 		}
-		lo, r1 := parseValue(f, n.Values[0])
-		hi, r2 := parseValue(f, n.Values[1])
+		lo, r1 := (&compiler{loc: ev.loc}).parseValue(f, n.Values[0])
+		hi, r2 := (&compiler{loc: ev.loc}).parseValue(f, n.Values[1])
 		if r1 != "" || r2 != "" {
 			return false, errors.New(ReasonValue)
 		}
@@ -577,7 +593,7 @@ func (ev *evaluator) condition(f *Field, v any, n *Node) (bool, error) {
 // equals reports whether the value v of f is (for codes: contains) the
 // filter value raw; null is no value.
 func (ev *evaluator) equals(f *Field, v any, raw json.RawMessage) (bool, error) {
-	b, reason := parseValue(f, raw)
+	b, reason := (&compiler{loc: ev.loc}).parseValue(f, raw)
 	if reason != "" {
 		return false, errors.New(reason)
 	}

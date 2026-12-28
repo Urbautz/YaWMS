@@ -486,7 +486,7 @@ func (c *compiler) groupKeyMatch(f *Field, raw json.RawMessage) (bson.D, string)
 		}
 		return op2(f.Name, "$gte", start, "$lt", end), ""
 	}
-	v, reason := parseValue(f, raw)
+	v, reason := c.parseValue(f, raw)
 	if reason != "" {
 		return nil, reason
 	}

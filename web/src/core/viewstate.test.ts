@@ -24,6 +24,14 @@ test("partOf: the saved part of each kind, without empty parts", () => {
   assert.deepEqual(partOf("filter", { filter: { op: "and", items: [] }, search: "" }), {}, "an empty filter is no filter");
 });
 
+test("partOf: coloring rules belong to the view, not the filter", () => {
+  const colors = [{ filter: { op: "and" as const, items: [{ field: "qty", op: "lt" as const, value: 10 }] }, color: "red" as const }];
+  assert.deepEqual(partOf("view", { colors }), { colors });
+  assert.deepEqual(partOf("filter", { colors }), {});
+  assert.deepEqual(partOf("view", { colors: [] }), {}, "no rules are no part");
+  assert.ok(!samePart("view", { colors }, {}));
+});
+
 test("applyPart: replaces the part, keeps the rest", () => {
   const v = applyPart("view", full, { columns: ["name"], filter: { op: "or", items: [] } });
   assert.deepEqual(v.columns, ["name"]);

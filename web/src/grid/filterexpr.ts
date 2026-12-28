@@ -35,6 +35,7 @@
 
 import { type CountTarget, comparableFields, normalize } from "./filter.ts";
 import { setConditionText } from "./format.ts";
+import { isRelative, parseRelative, relativeValue } from "./reldate.ts";
 import { type CompareOp, compareOps, type FieldDef, type FilterCondition, type FilterCount, type FilterGroup, type FilterNode, isCount, isGroup, type Op, type Scalar } from "./types.ts";
 
 /** What the conditions of plausibility rules add: the lists count(…) can count. */
@@ -55,7 +56,7 @@ export const strings = {
   badInteger: (t: string) => `“${t}” is not a whole number.`,
   badBool: (t: string) => `“${t}” is not true or false.`,
   badChoice: (t: string, field: string) => `“${t}” is not a value of ${field}.`,
-  badDate: (t: string) => `“${t}” is not a date (YYYY-MM-DD).`,
+  badDate: (t: string) => `“${t}” is not a date (YYYY-MM-DD, or relative: today-7d, monthStart-1m …).`,
   unclosedString: "A text in quotes is not closed.",
   unclosedBracket: "A [field] is not closed.",
   unknownCount: (t: string) => `No records of “${t}” refer to this list.`,
@@ -341,12 +342,18 @@ export function parse(src: string, fields: readonly FieldDef[], rule?: RuleSynta
         const o = f.options?.find((x) => x.value.toLowerCase() === w) ?? f.options?.find((x) => x.title.toLowerCase() === w);
         return o ? o.value : fail(strings.badChoice(s, f.title), t);
       }
-      case "date":
+      case "date": {
+        const r = parseRelative(s);
+        if (r) return relativeValue(r);
         if (/^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s))) return s;
         return fail(strings.badDate(s), t);
-      case "datetime":
+      }
+      case "datetime": {
+        const r = parseRelative(s);
+        if (r) return relativeValue(r);
         if (/^\d{4}-\d{2}-\d{2}$/.test(s) || !Number.isNaN(Date.parse(s))) return s;
         return fail(strings.badDate(s), t);
+      }
       default:
         return s;
     }
@@ -502,7 +509,7 @@ export function highlight(src: string, fields: readonly FieldDef[], rule?: RuleS
     if (keywords.has(word) || ruleWords.has(word)) kind = "keyword";
     else if (fieldNext) kind = names.has(word) || titles.has(word) ? "field" : "unknownField";
     else if (literals.has(word)) kind = "literal";
-    else if (/^\d{4}-\d{2}-\d{2}$/.test(word)) kind = "date";
+    else if (/^\d{4}-\d{2}-\d{2}$/.test(word) || isRelative(word)) kind = "date";
     else if (/^-?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/.test(word)) kind = "number";
     else kind = "value";
     push(kind, i + w[0].length);
@@ -541,7 +548,7 @@ function printValue(f: FieldDef | undefined, v: Scalar, pattern: boolean): strin
       return v ? "true" : "false";
     case "date":
     case "datetime":
-      return typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : quote(String(v));
+      return typeof v === "string" && (/^\d{4}-\d{2}-\d{2}$/.test(v) || isRelative(v)) ? v : quote(String(v));
     default:
       return quote(String(v));
   }

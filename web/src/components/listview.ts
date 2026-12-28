@@ -578,6 +578,7 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
     maxGroup: meta.limits.maxGroup,
     label: listTitle,
     rowMenu: true,
+    limits: meta.limits,
   });
   grid.addControl(saved.viewButton);
   if (!host.panel) configureRecord(record as YawmsRecord);

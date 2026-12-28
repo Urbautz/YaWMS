@@ -235,21 +235,6 @@ export function today(): string {
   return todayISO();
 }
 
-/**
- * Today (in the preferred time zone) as a local Date at midnight, for
- * calendar arithmetic: new Date(y, m, d + n) and isoDay give other days.
- */
-export function todayDate(): Date {
-  const [y, m, d] = todayISO().split("-").map(Number) as [number, number, number];
-  return new Date(y, m - 1, d);
-}
-
-/** The calendar day of a local Date, "YYYY-MM-DD". */
-export function isoDay(d: Date): string {
-  const p = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
-}
-
 /** Whether a field's values are right-aligned (numbers). */
 export function isNumeric(f: FieldDef): boolean {
   return f.type === "number" || f.type === "int";

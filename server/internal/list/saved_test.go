@@ -22,6 +22,15 @@ func TestValidateSaved(t *testing.T) {
 		{"view", `{"widths":{"gone":80}}`, `{}`},
 		// "none": the user chose no aggregate for the column; kept, not computed.
 		{"view", `{"aggregates":{"code":"none","maxWeightKg":"none","active":"yes"}}`, `{"aggregates":{"active":"yes","code":"none","maxWeightKg":"none"}}`},
+		// Coloring rules: unknown columns are dropped, a rule left without any of its columns too.
+		{"view", `{"colors":[` +
+			`{"filter":{"op":"and","items":[{"field":"maxWeightKg","op":"gt","value":100}]},"color":"red","bold":true,"columns":["name","gone"]},` +
+			`{"filter":{"op":"or","items":[{"field":"active","op":"eq","value":false},{"field":"name","op":"ne","valueField":"code"}]},"color":"grey"},` +
+			`{"filter":{"op":"and","items":[]},"color":"blue","columns":["gone"]}]}`,
+			`{"colors":[` +
+				`{"filter":{"op":"and","items":[{"op":"gt","field":"maxWeightKg","value":100}]},"color":"red","bold":true,"columns":["name"]},` +
+				`{"filter":{"op":"or","items":[{"op":"eq","field":"active","value":false},{"op":"ne","field":"name","valueField":"code"}]},"color":"grey"}]}`},
+		{"view", `{"colors":[{"filter":{"op":"and","items":[]},"color":"blue","columns":["gone"]}]}`, `{}`},
 	} {
 		got, err := l.ValidateSaved(c.kind, json.RawMessage(c.state))
 		if err != nil || got != c.want {
@@ -62,6 +71,17 @@ func TestValidateSaved(t *testing.T) {
 		{"view", `{"sort":[{"field":"nope"}]}`, filterErr(ReasonSort)},
 		{"view", `{"group":["description"]}`, filterErr(ReasonGroup)}, // texts cannot be grouped
 		{"view", `{"aggregates":{"code":"sum"}}`, filterErr(ReasonAggregate)},
+		{"filter", `{"colors":[]}`, stateErr("colors", ReasonWrongKind)},
+		{"view", `{"colors":[{"filter":{"op":"and","items":[]},"color":"pink"}]}`, stateErr("colors", ReasonMalformed)},
+		{"view", `{"colors":[{"color":"red"}]}`, stateErr("colors", ReasonMalformed)},
+		{"view", `{"colors":[{"filter":{"field":"code","op":"eq","value":"A"},"color":"red"}]}`, stateErr("colors", ReasonMalformed)},
+		{"view", `{"colors":[{"filter":{"op":"and","items":[]},"color":"red","size":3}]}`, stateErr("", ReasonMalformed)},
+		{"view", `{"colors":[` + strings.Repeat(`{"filter":{"op":"and","items":[]},"color":"red"},`, 20) +
+			`{"filter":{"op":"and","items":[]},"color":"red"}]}`, stateErr("colors", ReasonRange)},
+		{"view", `{"colors":[{"filter":{"op":"and","items":[{"field":"nope","op":"eq","value":1}]},"color":"red"}]}`, filterErr(ReasonUnknownField)},
+		{"view", `{"colors":[{"filter":{"op":"and","items":[{"field":"maxWeightKg","op":"gt","value":"heavy"}]},"color":"red"}]}`, filterErr(ReasonValue)},
+		{"view", `{"colors":[{"filter":{"op":"and","items":[{"field":"maxWeightKg","op":"gt","valueField":"code"}]},"color":"red"}]}`, filterErr(ReasonValue)},
+		{"view", `{"colors":[{"filter":{"op":"and","items":[{"op":"count","ref":"base.device:type","cmp":"gt","value":0}]},"color":"red"}]}`, filterErr(ReasonRuleOnly)},
 		{"layout", `{}`, stateErr("kind", ReasonMalformed)},
 	} {
 		if _, err := l.ValidateSaved(c.kind, json.RawMessage(c.state)); !c.ok(err) {

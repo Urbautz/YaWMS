@@ -23,7 +23,7 @@ func TestRangeFilterValue(t *testing.T) {
 		{run, json.RawMessage(`"WF-202612-A0DF3C"`), "WF-202612-A0DF3C"},
 		{code, dashed, "01a2b683-7c00-7abc-8def-0123456789ab"},
 	} {
-		if v, reason := parseValue(c.f, c.raw); v != c.want || reason != "" {
+		if v, reason := (*compiler)(nil).parseValue(c.f, c.raw); v != c.want || reason != "" {
 			t.Errorf("%s %s: %v %q, want %s", c.f.Name, c.raw, v, reason, c.want)
 		}
 	}

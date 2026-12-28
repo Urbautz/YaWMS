@@ -170,6 +170,13 @@ func TestViewsAPI(t *testing.T) {
 	c.expect("POST", base+"/save", `{"kind":"filter","name":"x","state":{"filter":{"op":"and","items":[{"field":"nope","op":"eq","value":1}]}}}`,
 		http.StatusUnprocessableEntity, `"invalidFilter"`, `"reason":"unknownField"`)
 	c.expect("POST", base+"/save", `{"kind":"filter","name":"open","state":{"search":"fork"}}`, http.StatusOK, `"kind":"filter","name":"open"`)
+	// Coloring rules are part of a view.
+	c.expect("POST", base+"/save", `{"kind":"view","name":"heavy","state":{"colors":[{"filter":{"op":"and","items":[{"field":"maxWeightKg","op":"gt","value":1000}]},"color":"orange","bold":true,"columns":["maxWeightKg","gone"]}]}}`,
+		http.StatusOK, `"state":{"colors":[{"filter":{"op":"and","items":[{"op":"gt","field":"maxWeightKg","value":1000}]},"color":"orange","bold":true,"columns":["maxWeightKg"]}]}`)
+	c.expect("POST", base+"/save", `{"kind":"view","name":"x","state":{"colors":[{"filter":{"op":"and","items":[]},"color":"pink"}]}}`,
+		http.StatusUnprocessableEntity, `"invalidState"`, `"field":"colors"`)
+	c.expect("POST", base+"/save", `{"kind":"view","name":"x","state":{"colors":[{"filter":{"op":"and","items":[{"op":"count","ref":"base.device:type","cmp":"gt","value":0}]},"color":"red"}]}}`,
+		http.StatusUnprocessableEntity, `"invalidFilter"`, `"reason":"ruleOnly"`)
 	// No sharing without the views right.
 	c.expect("POST", base+"/save", `{"kind":"view","name":"team","shared":true,"state":{}}`, http.StatusForbidden, `"forbidden"`)
 

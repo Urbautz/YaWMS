@@ -110,9 +110,35 @@ const (
 
 // compiler turns a filter into a MongoDB query document.
 type compiler struct {
-	l          *List
-	loc        *time.Location
+	l   *List
+	loc *time.Location
+	// now is the time relative days (reldate.go) count from; zero: the
+	// current time.
+	now        time.Time
 	conditions int
+}
+
+// day returns the calendar day s, resolving a relative day in the
+// compiler's time zone; false if s is neither.
+func (c *compiler) day(s string) (string, bool) {
+	if d, ok := relativeDay(s, c.clock(), c.location()); ok {
+		return d, true
+	}
+	return s, validDay(s)
+}
+
+func (c *compiler) clock() time.Time {
+	if c == nil || c.now.IsZero() {
+		return time.Now()
+	}
+	return c.now
+}
+
+func (c *compiler) location() *time.Location {
+	if c == nil || c.loc == nil {
+		return time.UTC
+	}
+	return c.loc
 }
 
 // compileFilter returns the match document for n (nil n: match everything).
@@ -226,7 +252,7 @@ func (c *compiler) condition(f *Field, n *Node) (bson.D, string) {
 		}
 		vals := bson.A{}
 		for _, raw := range n.Values {
-			v, reason := parseValue(f, raw)
+			v, reason := c.parseValue(f, raw)
 			if reason != "" {
 				return nil, reason
 			}
@@ -252,11 +278,11 @@ func (c *compiler) condition(f *Field, n *Node) (bson.D, string) {
 			}
 			return op2(f.Name, "$gte", from, "$lt", to), ""
 		}
-		lo, reason := parseValue(f, n.Values[0])
+		lo, reason := c.parseValue(f, n.Values[0])
 		if reason != "" {
 			return nil, reason
 		}
-		hi, reason := parseValue(f, n.Values[1])
+		hi, reason := c.parseValue(f, n.Values[1])
 		if reason != "" {
 			return nil, reason
 		}
@@ -313,7 +339,7 @@ func (c *compiler) condition(f *Field, n *Node) (bson.D, string) {
 		}
 	}
 
-	v, reason := parseValue(f, n.Value)
+	v, reason := c.parseValue(f, n.Value)
 	if reason != "" {
 		return nil, reason
 	}
@@ -367,8 +393,8 @@ func stringValue(raw json.RawMessage) (string, string) {
 }
 
 // parseValue decodes a filter value for a field (not datetime days, see
-// timeValue). null stands for "no value".
-func parseValue(f *Field, raw json.RawMessage) (any, string) {
+// timeValue); a day may be relative (reldate.go). null stands for "no value".
+func (c *compiler) parseValue(f *Field, raw json.RawMessage) (any, string) {
 	if isNull(raw) {
 		return nil, ""
 	}
@@ -381,13 +407,14 @@ func parseValue(f *Field, raw json.RawMessage) (any, string) {
 		return s, reason
 	case TypeDate:
 		s, reason := stringValue(raw)
-		if reason == "" && !validDay(s) {
-			reason = ReasonValue
-		}
 		if reason != "" {
 			return nil, reason
 		}
-		return s, ""
+		day, ok := c.day(s)
+		if !ok {
+			return nil, ReasonValue
+		}
+		return day, ""
 	case TypeBool:
 		var b bool
 		if err := json.Unmarshal(raw, &b); err != nil {
@@ -452,14 +479,17 @@ func parseRat(s string) (*big.Rat, bool) {
 }
 
 // timeValue decodes a datetime value into the range it stands for: a day
-// "YYYY-MM-DD" in the compiler's time zone is [its start, the next day's
-// start); an RFC 3339 instant t is [t, t + 1ms).
+// "YYYY-MM-DD" or a relative day (reldate.go) in the compiler's time zone is
+// [its start, the next day's start); an RFC 3339 instant t is [t, t + 1ms).
 func (c *compiler) timeValue(raw json.RawMessage) (time.Time, time.Time, string) {
 	s, reason := stringValue(raw)
 	if reason != "" {
 		return time.Time{}, time.Time{}, reason
 	}
-	if day, err := time.ParseInLocation(time.DateOnly, s, c.loc); err == nil {
+	if d, ok := relativeDay(s, c.clock(), c.location()); ok {
+		s = d
+	}
+	if day, err := time.ParseInLocation(time.DateOnly, s, c.location()); err == nil {
 		return day.UTC(), day.AddDate(0, 0, 1).UTC(), ""
 	}
 	t, err := time.Parse(time.RFC3339Nano, s)

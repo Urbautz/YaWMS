@@ -43,11 +43,13 @@
 
 import { aggOf, aggRequest, aggText, clampFrozen, maxFrozen } from "./aggregate.ts";
 import { copyText } from "./clipboard.ts";
+import { openColorRulesDialog } from "./colorrules.ts";
+import { cleanRules, rowColors, styleClass } from "./colors.ts";
 import { type ColumnLayout, openColumnDialog } from "./columns.ts";
 import { codesSummary, fieldTitle, formatCount, formatKey, formatValue, isNumeric, linkHref, numberInput, tableText } from "./format.ts";
 import { GridModel, type GroupNode, type Line, visibleRange } from "./model.ts";
 import { closeMenu, icon, iconButton, type MenuEntry, openMenu, separator } from "./popup.ts";
-import type { AggFn, Aggregates, DataSource, FieldDef, FilterGroup, Row, SortKey, ViewState } from "./types.ts";
+import type { AggFn, Aggregates, ColorRule, DataSource, FieldDef, FilterGroup, Limits, Row, SortKey, ViewState } from "./types.ts";
 
 export const strings = {
   groupBy: "Group by",
@@ -72,6 +74,8 @@ export const strings = {
   freezeHere: "Freeze up to this column",
   unfreeze: "Unfreeze columns",
   columns: "Columns",
+  colorRules: "Coloring rules",
+  colors: "Colors",
   columnMenu: (f: string) => `Menu of column ${f}`,
   chooseColumns: "Columns",
   chooseColumnsHint: "Columns: show, hide and order them, choose their totals, freeze the first ones",
@@ -117,6 +121,8 @@ export interface GridConfig {
   fixedOrder?: boolean;
   /** Extra class names for a row's line. */
   rowClass?: (row: Row) => string;
+  /** The limits of filters: given, the user can color rows by rules (their conditions are filters). */
+  limits?: Limits;
 }
 
 let nextGridId = 0;
@@ -144,6 +150,12 @@ export class YawmsGrid extends HTMLElement {
   private aggs: Record<string, AggFn> = {};
   /** Frozen visible columns, from the first one; clamp with frozenCount. */
   private frozen = 0;
+  /** The coloring rules, in order. */
+  private colors: ColorRule[] = [];
+  /** Counts changes of the rules: part of a row's signature, so rows are colored again. */
+  private colorGen = 0;
+  private limits: Limits | undefined;
+  private source!: DataSource;
   private sort: SortKey[] = [];
   private defaultSort: SortKey[] = [];
   private group: string[] = [];
@@ -157,6 +169,7 @@ export class YawmsGrid extends HTMLElement {
   /** The grouping, after "Group by" in its button. */
   private groupValue!: HTMLElement;
   private columnsButton!: HTMLButtonElement;
+  private colorsButton!: HTMLButtonElement;
   private countText!: HTMLElement;
   private scroller!: HTMLElement;
   private head!: HTMLElement;
@@ -187,7 +200,10 @@ export class YawmsGrid extends HTMLElement {
     this.rowMenu = cfg.rowMenu === true;
     this.fixedOrder = cfg.fixedOrder === true;
     if (cfg.rowClass) this.rowClass = cfg.rowClass;
+    this.limits = cfg.limits;
+    this.source = cfg.source;
     const st = cfg.state ?? {};
+    this.colors = this.limits ? cleanRules(st.colors, this.byName) : [];
     this.sort = (st.sort ?? []).filter((s) => this.byName.has(s.field));
     this.group = (st.group ?? []).filter((g) => this.byName.get(g)?.groupable).slice(0, this.maxGroup);
     const cols = (st.columns ?? []).map((c) => this.byName.get(c)).filter((f): f is FieldDef => f !== undefined);
@@ -244,7 +260,7 @@ export class YawmsGrid extends HTMLElement {
   }
 
   /** Sort, grouping and columns, to remember. */
-  get viewState(): Pick<ViewState, "sort" | "group" | "columns" | "widths" | "aggregates" | "frozen"> {
+  get viewState(): Pick<ViewState, "sort" | "group" | "columns" | "widths" | "aggregates" | "frozen" | "colors"> {
     return {
       sort: this.sort,
       group: this.group,
@@ -252,7 +268,29 @@ export class YawmsGrid extends HTMLElement {
       widths: this.widths,
       aggregates: this.aggs,
       frozen: this.frozenCount,
+      colors: this.colors,
     };
+  }
+
+  /** Opens the dialog of the coloring rules (only with limits); the focus goes back to returnFocus. */
+  openColorRules(returnFocus: HTMLElement = this.colorsButton): void {
+    if (!this.limits) return;
+    closeMenu();
+    openColorRulesDialog({
+      fields: this.fields,
+      columns: this.cols,
+      source: this.source,
+      limits: this.limits,
+      rules: this.colors,
+      returnFocus,
+      apply: (rules) => {
+        this.colors = rules;
+        this.colorGen++;
+        this.renderColorsButton();
+        this.schedule();
+        this.emitState();
+      },
+    });
   }
 
   /** The frozen columns, at most all visible ones. */
@@ -408,6 +446,11 @@ export class YawmsGrid extends HTMLElement {
     this.columnsButton = iconButton("view_column", strings.chooseColumnsHint, "g-button g-small g-columnsbutton", strings.chooseColumns);
     this.columnsButton.setAttribute("aria-haspopup", "dialog");
     this.columnsButton.addEventListener("click", () => this.openColumnChooser(this.columnsButton));
+    this.colorsButton = iconButton("format_color_fill", strings.colorRules, "g-button g-small g-colorsbutton", strings.colors);
+    this.colorsButton.setAttribute("aria-haspopup", "dialog");
+    this.colorsButton.hidden = !this.limits;
+    this.colorsButton.addEventListener("click", () => this.openColorRules(this.colorsButton));
+    this.renderColorsButton();
     // "Group by", then the grouping itself ("Active › Created"; none without one), the caret.
     this.groupButton = iconButton("segment", strings.groupBy, "g-button g-small g-groupbutton", strings.groupBy);
     this.groupValue = document.createElement("span");
@@ -418,7 +461,7 @@ export class YawmsGrid extends HTMLElement {
     this.countText = document.createElement("span");
     this.countText.className = "g-count";
     this.countText.setAttribute("aria-live", "polite");
-    this.groupBar.append(this.columnsButton, this.groupButton, this.countText);
+    this.groupBar.append(this.columnsButton, this.colorsButton, this.groupButton, this.countText);
 
     this.scroller = document.createElement("div");
     this.scroller.className = "g-scroll";
@@ -649,6 +692,7 @@ export class YawmsGrid extends HTMLElement {
       { label: strings.unfreeze, icon: "close", disabled: this.frozenCount === 0, run: () => this.setFrozen(0) },
       separator,
       { label: strings.columns, icon: "view_column", run: () => this.openColumnChooser(anchor) },
+      ...(this.limits ? [{ label: strings.colorRules, icon: "format_color_fill", run: () => this.openColorRules(anchor) }] : []),
     ];
     openMenu(anchor, entries, strings.columnMenu(f.title));
   }
@@ -687,6 +731,11 @@ export class YawmsGrid extends HTMLElement {
 
   private emitState(): void {
     this.dispatchEvent(new CustomEvent("statechange"));
+  }
+
+  /** The Colors button stands out while there are rules. */
+  private renderColorsButton(): void {
+    this.colorsButton.classList.toggle("g-on", this.colors.length > 0);
   }
 
   /** The Group by button shows the grouping after its label ("Active › Created"); nothing while there is none. */
@@ -796,7 +845,7 @@ export class YawmsGrid extends HTMLElement {
     if (!line) return `${base}|-`;
     switch (line.kind) {
       case "row":
-        return line.row ? `${base}|r|${line.row.id}|${line.row.version}|${this.selected.has(line.row.id)}|${line.row === this.model.rows.get(line.row.id)}` : `${base}|p`;
+        return line.row ? `${base}|r|${line.row.id}|${line.row.version}|${this.selected.has(line.row.id)}|${line.row === this.model.rows.get(line.row.id)}|${this.colorGen}` : `${base}|p`;
       case "group":
         return `${base}|g|${JSON.stringify(line.node.path)}|${line.node.expanded}|${line.node.count}`;
       case "status":
@@ -828,7 +877,9 @@ export class YawmsGrid extends HTMLElement {
       return;
     }
     const sel = this.selected.has(row.id);
-    el.className = `g-row g-data${sel ? " g-selected" : ""}${i === this.active ? " g-active" : ""} ${this.rowClass(row)}`.trimEnd();
+    const colors = rowColors(this.colors, row, this.byName);
+    const rowStyle = styleClass(colors.row);
+    el.className = `g-row g-data${sel ? " g-selected" : ""}${i === this.active ? " g-active" : ""}${rowStyle ? ` g-colored ${rowStyle}` : ""} ${this.rowClass(row)}`.trimEnd();
     el.setAttribute("aria-selected", String(sel));
     el.dataset.id = row.id;
     const box = icon(sel ? "check_box" : "check_box_outline_blank", "icon-sm g-checkbox");
@@ -836,7 +887,8 @@ export class YawmsGrid extends HTMLElement {
     check.append(box);
     this.cols.forEach((f, ci) => {
       const c = document.createElement("div");
-      c.className = `g-cell g-t-${f.type}${isNumeric(f) ? " g-num" : ""}`;
+      const cellStyle = styleClass(colors.cells.get(f.name));
+      c.className = `g-cell g-t-${f.type}${isNumeric(f) ? " g-num" : ""}${cellStyle ? ` g-colored ${cellStyle}` : ""}`;
       c.setAttribute("role", "gridcell");
       c.setAttribute("aria-colindex", String(ci + 2));
       this.freezeCell(c, ci);

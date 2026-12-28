@@ -3,6 +3,7 @@
 // as is; the server checks it again (server/internal/list/filter.go).
 
 import { formatKey } from "./format.ts";
+import { describeRelative, isRelative } from "./reldate.ts";
 import { type CompareOp, compareOps, type FieldDef, type FilterCondition, type FilterCount, type FilterGroup, type FilterNode, isCount, isGroup, type Op, type Scalar } from "./types.ts";
 
 /** How many values an operator takes. */
@@ -269,6 +270,7 @@ export function fieldMap(fields: readonly FieldDef[]): Map<string, FieldDef> {
 export function valueText(f: FieldDef | undefined, v: Scalar | undefined): string {
   if (v === undefined) return "";
   if (!f) return String(v);
+  if ((f.type === "date" || f.type === "datetime") && isRelative(v)) return describeRelative(v);
   if (f.type === "code" || f.type === "string" || f.type === "text" || f.type === "codes" || f.type === "rows" || f.type === "mltext") return v === null || v === "" ? formatKey(f, v) : `"${v}"`;
   return formatKey(f, v);
 }
