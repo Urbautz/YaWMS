@@ -15,6 +15,7 @@ package list
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -366,6 +367,10 @@ type List struct {
 	// verifyIn is verify with the catalog, for checks against other lists
 	// (base.rule: its conditions against the list they are for).
 	verifyIn func(c *Catalog, state Row) map[string]string
+	// verifyWith is verify with the engine, for checks against other
+	// records and other lists at once (base.workflowstep: the steps of its
+	// workflow).
+	verifyWith func(ctx context.Context, en *Engine, id bson.ObjectID, state Row) (map[string]string, error)
 }
 
 // Lock keeps the documents whose Field has one of Values from being changed
@@ -395,6 +400,9 @@ type Action struct {
 	// the menu point RightOn.
 	Right   string `json:"-"`
 	RightOn string `json:"-"`
+	// leaves: the document may leave the list with the action (an approved
+	// task leaves My tasks); the answer then has no row.
+	leaves bool
 	// prepare gives the data of the dialog for the document row.
 	prepare func(ctx context.Context, en *Engine, row Row) (any, error)
 	// run runs the action on the document id, at version, with the dialog's
@@ -435,13 +443,42 @@ type Reference struct {
 	// field of this list's document (referring field → field here), for
 	// keys that are unique only together, e.g. the company of an SKU.
 	With map[string]string
+	// Siblings: the referring documents are the others of the same list
+	// with the same value of Field (and of the With fields), not those whose
+	// Field is this one's key: e.g. the items of a family. Such documents do
+	// not depend on each other: they do not keep one from being deleted,
+	// and do not advance each other's workflow runs.
+	Siblings bool
 }
 
 // match is the filter of the documents that refer by r to the record state
 // (encoded) with the key key: their Field is key, their With fields those
 // of state.
 func (r Reference) match(key any, state Row) bson.D {
+	if r.Siblings {
+		// Never the record itself.
+		d := r.family(state)
+		if oid, err := bson.ObjectIDFromHex(fmt.Sprint(state["id"])); err == nil && len(d) > 1 {
+			d = slices.Insert(d, 1, bson.E{Key: "_id", Value: bson.D{{Key: "$ne", Value: oid}}})
+		}
+		return d
+	}
 	d := bson.D{{Key: r.Field, Value: key}}
+	for _, there := range slices.Sorted(maps.Keys(r.With)) {
+		d = append(d, bson.E{Key: there, Value: state[r.With[there]]})
+	}
+	return d
+}
+
+// family is the filter of the documents of a siblings reference r of the
+// record state, the record itself among them: Field is not the key, they
+// have the same value of it as the record. A record without one has none.
+func (r Reference) family(state Row) bson.D {
+	v := state[r.Field]
+	if v == nil {
+		return bson.D{{Key: "_id", Value: bson.D{{Key: "$in", Value: bson.A{}}}}}
+	}
+	d := bson.D{{Key: r.Field, Value: v}}
 	for _, there := range slices.Sorted(maps.Keys(r.With)) {
 		d = append(d, bson.E{Key: there, Value: state[r.With[there]]})
 	}
@@ -458,6 +495,9 @@ type Relation struct {
 	// With: also these fields equal to those of the shown document
 	// (Reference.With).
 	With map[string]string `json:"with,omitempty"`
+	// Siblings: Field equal to the shown document's Field, not its Key, and
+	// the shown document itself left out (Reference.Siblings).
+	Siblings bool `json:"siblings,omitempty"`
 }
 
 // Field returns the field with the given name.
@@ -566,7 +606,7 @@ func (l *List) Meta() Meta {
 	m.Actions = append([]Action{}, l.Actions...)
 	for _, r := range l.References {
 		if r.List != "" {
-			m.Related = append(m.Related, Relation{List: r.List, Field: r.Field, Title: r.Title, With: r.With})
+			m.Related = append(m.Related, Relation{List: r.List, Field: r.Field, Title: r.Title, With: r.With, Siblings: r.Siblings})
 		}
 	}
 	return m

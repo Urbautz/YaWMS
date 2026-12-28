@@ -207,6 +207,7 @@ func cancelRun(ctx context.Context, en *Engine, id bson.ObjectID, version int64,
 	if err := en.s.WriteVersioned(ctx, ops, actor); err != nil {
 		return "", fmt.Errorf("cancel run %s: %w", r.Code, err)
 	}
+	en.advanceQueue(allCompanies(ctx), r.Queue, newCall())
 	return "", nil
 }
 
@@ -271,13 +272,34 @@ func restartRun(ctx context.Context, en *Engine, id bson.ObjectID, version int64
 		return "", fmt.Errorf("restart run %s: %w", r.Code, err)
 	}
 	ops := cancelOps(r, steps, time.Now().UTC().Truncate(time.Millisecond))
-	ops = append(ops, runOps(code, r.Workflow, r.Trigger, r.Event, ol, r.Record, obj, cfg.steps[r.Workflow], r.Code)...)
+	// The new run does what the old one was to do, in its place in the queue.
+	var more bson.D
+	if len(r.Changes) > 0 {
+		changes := bson.A{}
+		for _, c := range r.Changes {
+			d := bson.D{{Key: "field", Value: c.Field}}
+			if c.Before != nil {
+				d = append(d, bson.E{Key: "before", Value: c.Before})
+			}
+			if c.After != nil {
+				d = append(d, bson.E{Key: "after", Value: c.After})
+			}
+			changes = append(changes, d)
+		}
+		more = append(more, bson.E{Key: "changes", Value: changes})
+	}
+	if r.Queue != "" {
+		more = append(more, bson.E{Key: "queue", Value: r.Queue}, bson.E{Key: "queuedAt", Value: r.QueuedAt})
+	}
+	ops = append(ops, runOps(code, r.Workflow, r.Trigger, r.Event, ol, r.Record, obj, cfg.steps[r.Workflow], r.Code, more)...)
 	ops = append(ops, objectRunsOp(ol, r, obj, withRuns(withoutRun(obj[store.WorkflowRunsField], r.Code), []string{code})))
 	if err := en.s.WriteVersioned(ctx, ops, actor); err != nil {
 		return "", fmt.Errorf("restart run %s: %w", r.Code, err)
 	}
+	call := newCall()
 	if after, err := en.row(ctx, ol, r.Record.Hex()); err == nil {
-		en.afterWrite(ctx, ol, r.Record, after, newCall())
+		en.afterWrite(ctx, ol, r.Record, after, call)
 	}
+	en.advanceQueue(ctx, r.Queue, call)
 	return "", nil
 }

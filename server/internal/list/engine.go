@@ -196,50 +196,15 @@ func (en *Engine) Save(ctx context.Context, l *List, req SaveRequest, actor stri
 	if l.Derived || l.ReadOnly {
 		return nil, "", store.ErrNotFound
 	}
-	create := req.ID == ""
-	ch, err := l.Validate(req.Values, create)
+	if req.ID == "" {
+		return en.create(ctx, l, req, actor, "", newCall(), false)
+	}
+	ch, err := l.Validate(req.Values, false)
 	if err != nil {
 		return nil, "", err
 	}
-	if create {
-		l.applyShownIf(Row{}, &ch, true)
-	}
 	if err := en.checkReferences(ctx, l, ch.Set); err != nil {
 		return nil, "", err
-	}
-	if create {
-		if err := en.verify(ctx, l, bson.ObjectID{}, Row{}, ch, req); err != nil {
-			return nil, "", err
-		}
-		set, secret := ch.Set, ""
-		if l.onSave != nil {
-			set = l.onSave(Changes{Set: slices.Clone(set)}, true).Set
-		}
-		if l.onCreate != nil {
-			more, s, err := l.onCreate()
-			if err != nil {
-				return nil, "", err
-			}
-			set, secret = append(slices.Clone(set), more...), s
-		}
-		id := bson.NewObjectID()
-		codes, runOps, err := en.newRuns(ctx, l, store.EventCreate, id, nil, Row{"id": id.Hex()}.with(Changes{Set: set}), actor)
-		if err != nil {
-			return nil, "", fmt.Errorf("list %s: %w", l.ID, err)
-		}
-		if len(codes) > 0 {
-			set = append(slices.Clone(set), bson.E{Key: store.WorkflowRunsField, Value: withRuns(nil, codes)})
-		}
-		ops := append([]store.VersionedOp{{Coll: l.Collection, Insert: nest(append(bson.D{{Key: "_id", Value: id}}, set...))}}, runOps...)
-		if err := en.s.WriteVersioned(ctx, ops, actor); err != nil {
-			return nil, "", en.writeError(l, ch.Set, err)
-		}
-		// Not limited to ctx's companies: a new company is not yet one of them.
-		row, err := en.row(ctx, l, id.Hex())
-		if err == nil {
-			en.afterWrite(ctx, l, id, row, newCall())
-		}
-		return row, secret, err
 	}
 
 	oid, err := bson.ObjectIDFromHex(req.ID)
@@ -279,6 +244,54 @@ func (en *Engine) Save(ctx context.Context, l *List, req SaveRequest, actor stri
 	}
 	row, err = en.Row(ctx, l, req.ID)
 	return row, "", err
+}
+
+// create creates a record of l with the values of req: the save of a new
+// record, with the runs it starts, which are advanced afterwards. run is the
+// workflow run whose step creates it, if one does (its history names it),
+// with call; confirmed: warnings count as confirmed.
+func (en *Engine) create(ctx context.Context, l *List, req SaveRequest, actor, run string, call *wfCall, confirmed bool) (Row, string, error) {
+	ch, err := l.Validate(req.Values, true)
+	if err != nil {
+		return nil, "", err
+	}
+	l.applyShownIf(Row{}, &ch, true)
+	if err := en.checkReferences(ctx, l, ch.Set); err != nil {
+		return nil, "", err
+	}
+	var we *WarningError
+	if err := en.verify(ctx, l, bson.ObjectID{}, Row{}, ch, req); err != nil && !(confirmed && errors.As(err, &we)) {
+		return nil, "", err
+	}
+	set, secret := ch.Set, ""
+	if l.onSave != nil {
+		set = l.onSave(Changes{Set: slices.Clone(set)}, true).Set
+	}
+	if l.onCreate != nil {
+		more, s, err := l.onCreate()
+		if err != nil {
+			return nil, "", err
+		}
+		set, secret = append(slices.Clone(set), more...), s
+	}
+	id := bson.NewObjectID()
+	codes, runOps, err := en.newRuns(ctx, l, store.EventCreate, id, nil, Row{"id": id.Hex()}.with(Changes{Set: set}), actor)
+	if err != nil {
+		return nil, "", fmt.Errorf("list %s: %w", l.ID, err)
+	}
+	if len(codes) > 0 {
+		set = append(slices.Clone(set), bson.E{Key: store.WorkflowRunsField, Value: withRuns(nil, codes)})
+	}
+	ops := append([]store.VersionedOp{{Coll: l.Collection, Insert: nest(append(bson.D{{Key: "_id", Value: id}}, set...)), Run: run}}, runOps...)
+	if err := en.s.WriteVersioned(ctx, ops, actor); err != nil {
+		return nil, "", en.writeError(l, ch.Set, err)
+	}
+	// Not limited to ctx's companies: a new company is not yet one of them.
+	row, err := en.row(ctx, l, id.Hex())
+	if err == nil {
+		en.afterWrite(ctx, l, id, row, call)
+	}
+	return row, secret, err
 }
 
 // applyShownIf removes the values of the fields that are used only while a
@@ -370,6 +383,13 @@ func (en *Engine) verify(ctx context.Context, l *List, id bson.ObjectID, row Row
 	}
 	if l.verifyIn != nil {
 		merge(l.verifyIn(en.cat, r))
+	}
+	if l.verifyWith != nil {
+		more, err := l.verifyWith(ctx, en, id, r)
+		if err != nil {
+			return fmt.Errorf("list %s: verify: %w", l.ID, err)
+		}
+		merge(more)
 	}
 	broken, warnings, err := en.checkRules(ctx, l, r, req)
 	if err != nil {
@@ -474,6 +494,9 @@ func (en *Engine) Action(ctx context.Context, l *List, name string, req ActionRe
 		en.afterWrite(ctx, l, oid, after, newCall())
 	}
 	row, err := en.Row(ctx, l, req.ID)
+	if a.leaves && errors.Is(err, store.ErrNotFound) {
+		return nil, secret, nil
+	}
 	return row, secret, err
 }
 

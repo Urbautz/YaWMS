@@ -1,10 +1,11 @@
 {
   "name": "workflow.run",
-  "version": 3,
+  "version": 4,
   "changelog": [
     "v1: initial",
     "v2: status cancelled, cancelledAt; restartOf, the run a restart cancelled",
-    "v3: a cancelled run is taken out of its object's workflowRuns; the upgrade does so for those cancelled before"
+    "v3: a cancelled run is taken out of its object's workflowRuns; the upgrade does so for those cancelled before",
+    "v4: optional changes, the fields of the trigger that the change changed, before and after; optional queue and queuedAt, the queue of the run (base.workflowtrigger queueBy) and its place in it"
   ],
   "history": true,
   "statuses": {
@@ -35,6 +36,23 @@
       "status": { "enum": ["active", "done", "cancelled"], "description": "active: steps are left; done: all steps are done; cancelled: by a user, the steps left were not done" },
       "doneAt": { "bsonType": "date", "description": "When the last step was done" },
       "cancelledAt": { "bsonType": "date", "description": "When the run was cancelled" },
+      "changes": {
+        "bsonType": "array",
+        "description": "Change trigger: the fields of the trigger that the change changed, with their values before and after it",
+        "maxItems": 50,
+        "items": {
+          "bsonType": "object",
+          "required": ["field"],
+          "additionalProperties": false,
+          "properties": {
+            "field": { "bsonType": "string", "description": "Field", "pattern": "^[a-zA-Z_][a-zA-Z0-9_]*(\\.[a-zA-Z_][a-zA-Z0-9_]*)*$", "maxLength": 100 },
+            "before": { "description": "The value before the change; missing: none" },
+            "after": { "description": "The value after the change; missing: none" }
+          }
+        }
+      },
+      "queue": { "bsonType": "string", "description": "The queue of the run: the workflow and the values of the trigger's queueBy fields; the steps other than approvals of the runs of a queue run one run after the other, oldest first", "minLength": 1, "maxLength": 1000 },
+      "queuedAt": { "bsonType": "date", "description": "When the run joined its queue: the order of the queue; a restart keeps it" },
       "restartOf": { "bsonType": "string", "description": "Code of the run that the restart which started this one cancelled", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
       "workflowRuns": { "yawmsType": "workflowRuns" },
       "createdAt": { "bsonType": "date", "description": "When the run started" },
@@ -48,6 +66,7 @@
     { "name": "trigger_record", "keys": { "trigger": 1, "record": 1 } },
     { "name": "list_status", "keys": { "list": 1, "status": 1 } },
     { "name": "workflow", "keys": { "workflow": 1 } },
-    { "name": "restartOf", "keys": { "restartOf": 1 }, "sparse": true }
+    { "name": "restartOf", "keys": { "restartOf": 1 }, "sparse": true },
+    { "name": "queue_status", "keys": { "queue": 1, "status": 1, "queuedAt": 1 }, "sparse": true }
   ]
 }

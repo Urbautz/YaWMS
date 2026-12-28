@@ -119,6 +119,11 @@
       "name": "myTasks",
       "title": "My tasks shows the open run steps assigned to the role of the session, or to no role, with the object of th…",
       "action": "list.myTasks"
+    },
+    {
+      "name": "itemFamilies",
+      "title": "a change of the measures or weights of an item of a family goes to the other items of the family once a us…",
+      "action": "list.itemFamilies"
     }
   ]
 }

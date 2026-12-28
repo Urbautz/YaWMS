@@ -29,7 +29,11 @@ const strings = {
     waiting: "Waiting",
     wip: "Work in progress",
     cancelled: "Cancelled",
+    skipped: "Skipped",
   } as Record<string, string>,
+  decision: { approved: "Approved", rejected: "Rejected" } as Record<string, string>,
+  decided: (decision: string, by: string) => `${decision} by ${by}`,
+  progress: (done: number, total: number) => `${done} of ${total} records`,
   cancelledAt: (at: string) => `Cancelled ${at}`,
 } as const;
 
@@ -157,7 +161,41 @@ function note(text: string, error = false): HTMLElement {
   return p;
 }
 
-const stepIcons: Record<string, string> = { done: "check_circle", active: "radio_button_checked", wip: "pending", waiting: "radio_button_unchecked", cancelled: "cancel" };
+const stepIcons: Record<string, string> = {
+  done: "check_circle",
+  active: "radio_button_checked",
+  wip: "pending",
+  waiting: "radio_button_unchecked",
+  cancelled: "cancel",
+  skipped: "do_not_disturb_on",
+};
+
+/** "user:anna" → "anna"; others as they are. */
+function actorName(actor: string): string {
+  return actor.startsWith("user:") ? actor.slice(5) : actor;
+}
+
+/** How deep the step s is in loops (its parent, the parent's parent …), of the run's steps. */
+function depthOf(s: Row, steps: Row[]): number {
+  let depth = 0;
+  let parent = typeof s.parent === "string" ? s.parent : "";
+  while (parent !== "" && depth < 10) {
+    depth++;
+    const p = steps.find((x) => x.step === parent);
+    parent = p && typeof p.parent === "string" ? p.parent : "";
+  }
+  return depth;
+}
+
+/** What a step says besides its status: who decided an approval, how far a loop got. */
+function stepDetail(s: Row): string {
+  if (typeof s.decision === "string" && s.decision !== "") {
+    const d = strings.decision[s.decision] ?? s.decision;
+    return typeof s.decidedBy === "string" ? strings.decided(d, actorName(s.decidedBy)) : d;
+  }
+  if (typeof s.loopTotal === "number" && typeof s.loopDone === "number" && s.status !== "done") return strings.progress(s.loopDone, s.loopTotal);
+  return "";
+}
 
 function statusChip(status: string): HTMLElement {
   const s = document.createElement("span");
@@ -212,9 +250,21 @@ function runsEl(runs: Run[], host: WorkflowsHost): HTMLElement {
         const item = document.createElement("li");
         item.className = `wf-step wf-${st}`;
         item.title = strings.status[st] ?? st;
+        const depth = depthOf(s, run.steps);
+        if (depth > 0) {
+          item.classList.add("wf-nested");
+          item.style.setProperty("--wf-depth", String(depth));
+        }
         const title = document.createElement("span");
         title.textContent = String(s.title ?? s.step ?? "");
         item.append(icon(stepIcons[st] ?? "radio_button_unchecked", "icon-sm wf-icon"), title);
+        const detail = stepDetail(s);
+        if (detail !== "") {
+          const p = document.createElement("p");
+          p.className = "wf-detail";
+          p.textContent = detail;
+          item.append(p);
+        }
         if (typeof s.message === "string" && s.message !== "") {
           const msg = document.createElement("p");
           msg.className = "wf-message";

@@ -1,6 +1,8 @@
 # YaWMS – Data Model
 
-> Status: **Draft v0.19** · Last updated: 2026-12-27
+> Status: **Draft v0.20** · Last updated: 2026-12-28
+
+> v0.20: **item families**. An item can belong to a **family** (`mas.item` v5 `family`): the items of a company with the same family code. The detail panel of an item has the tab *Family* with the other items of its family. Workflows get **approval** steps (approve or reject, with yes/no questions), **loops** over related records with steps inside (**Copy changed fields**, **Create or update record**, *Update object*), values taken from the object or the record of a loop (`set.from`) and steps done only if an approval answered yes (`onlyIf`) (`base.workflowstep` v4). A change trigger watches several properties (`base.workflowtrigger` v2 `fields`, replacing `field`; the upgrade moves it) and can put its runs in a **queue** (`queueBy`): the runs of a queue run their steps after the approval oldest first. A run keeps the changes that started it (`workflow.run` v4 `changes`, `queue`); run steps can be `skipped` and keep the decision and the progress of a loop (`workflow.runstep` v3). The workflow **Maintain item family** is part of the initial data: a change of the weights or measures of an item of a family, once approved, goes to the other items of the family, and their handling unit types too if the approver says so.
 >
 > v0.19: **number ranges** have a type (`base.numberrange` v2 to v5): a random UUID (v4), a date sorted UUID (v7), an **SSCC** of the extension digit, the GS1 company prefix, the serial reference and the check digit, or a **flexible** number of an optional prefix, an optional date (`YYYY`, `YYYYMM`, `YYYYMMDD`, in the server's time zone; the counter starts again with each new date) and a counter: numeric, hexadecimal, alphanumeric or safe alphanumeric, padded to a fixed length if one is chosen, with an optional separator between the parts (`WF-202612-A0DF3C`). The last counter value is kept and entered in the counter's characters (`A3F`). The upgrade makes the existing ranges flexible with a numeric counter, so `WORKFLOW_RUN` goes on as before (v3: the time zone of v2 goes; v4: `last` replaces `number`, `fixedLength`).
 >
@@ -198,19 +200,19 @@ History indexes: `docId_version_unique`, `changedAt`, `changedBy_changedAt`, and
 | `base.rule` | yes | 2 |
 | `base.numberrange` | yes | 5 |
 | `base.workflowdefinition` | yes | 1 |
-| `base.workflowtrigger` | yes | 1 |
-| `base.workflowstep` | yes | 3 |
+| `base.workflowtrigger` | yes | 2 |
+| `base.workflowstep` | yes | 4 |
 | `base.selector` | yes | 4 |
 | `base.strategy` | yes | 3 |
 | `base.user` | yes, `passwordHash` excluded | 16 |
 | `base.warehouse` | yes | 3 |
 | `mas.hut` | yes | 5 |
 | `mas.hutstack` | yes | 2 |
-| `mas.item` | yes | 4 |
+| `mas.item` | yes | 5 |
 | `mas.itemhut` | yes | 2 |
 | `mas.itemtype` | yes | 2 |
-| `workflow.run` | yes | 3 |
-| `workflow.runstep` | yes | 2 |
+| `workflow.run` | yes | 4 |
+| `workflow.runstep` | yes | 3 |
 | `sys.commandhistory` | no (runtime state) | 4 |
 | `sys.comment` | yes | 3 |
 | `sys.document` | yes | 3 |
@@ -503,6 +505,7 @@ An **item**: the master data of goods of a company, by SKU. Menu point Masterdat
 | `gtin` | string 1–20 | optional; the **EAN/GTIN/UPC**, as text (its digits are not checked). The same GTIN can be on several items; further codes are other IDs. v1 had a list: the upgrade keeps the first, the others become other IDs of type `GTIN` |
 | `otherIds` | object[] | optional; at most 50 further IDs `{ type, value }`: `type` (1–40) is free text that only says what kind of ID it is (e.g. `MPN`), `value` 1–100. Not unique. Shown as `MPN:A-100` |
 | `description`, `description2` | mltext (§4.2) | optional; texts of up to 200 and 1,000 characters. `description` is shown beside the SKU |
+| `family` | string | optional (v5); a code (like the codes of the other lists, at most 32 characters): the **family** of the item, the items of the company with the same code (index `company_family`). There is no list of families. The detail panel has the tab *Family*: the other items of the family (a relation of the item to its own list, `list.Reference.Siblings`; it never prevents a delete). The workflow *Maintain item family* (§5) keeps their weights and measures the same |
 | `dataStatus` | string | **Data check status**: `new` *New*, `receivable` *Can be received*, `storable` *Can be stored in*, `shippable` *Can be shipped*. New items start with `new`, or any of the others; every value can change to every other. What an item needs for each comes later with workflows |
 | `itemType` | string | Code of an item type that can be assigned (`mas.itemtype assignable`, else `filtered`); default `UNKNOWN` |
 | `abcClass` | string | optional; `A`, `B`, `C`, `obsolete` |
@@ -519,7 +522,7 @@ An **item**: the master data of goods of a company, by SKU. Menu point Masterdat
 | `values` | object | optional; `purchase`, `standard`, `customs`, `sales`, `insurance` (int / long / decimal ≥ 0, per piece) in the currency of the company. Lists show them with that currency (the row gets `company@currency`, `list.CurrencyKey`); they have no sum or average |
 | `active` | bool | |
 
-Indexes: `company_sku_unique`, `company_gtin`, `otherIds_value`, `itemType`, `dataStatus`.
+Indexes: `company_sku_unique`, `company_gtin`, `otherIds_value`, `itemType`, `dataStatus`, `company_family`.
 
 - A field that is used **only while** a yes/no field is yes (`folded`, `nestOverheadMm`, `inner`; `list.Field.ShownIf`) is hidden in the form while it is no, and saving removes its value then. With `ShownFor` the field depends on the values of a choice field instead (`base.workflowstep` `condition` and `set` on its `type`).
 - Removing all three values of a set of measures removes the object (`net`, not an empty `{}`).
@@ -667,7 +670,7 @@ A **workflow**. Menu point Base › Workflows.
 Index: `code_unique`. A workflow named by a trigger, a step or a run cannot be deleted.
 
 ### `base.workflowtrigger`
-What **starts a run** of a workflow. Menu point Base › Workflow triggers. A trigger watches one list and, for a change, one property.
+What **starts a run** of a workflow. Menu point Base › Workflow triggers. A trigger watches one list and, for a change, some of its properties.
 
 | Field | Type | Notes |
 |-------|------|-------|
@@ -676,7 +679,8 @@ What **starts a run** of a workflow. Menu point Base › Workflow triggers. A tr
 | `workflow` | string | The workflow (`base.workflowdefinition`) |
 | `list` | string | The list it watches, e.g. `mas.item`: one whose records are saved through the list; never changes |
 | `event` | `create` \| `change` \| `delete` | |
-| `field` | string | For `change` only, and required there: the property whose change fires it; a property of the list that can be changed |
+| `fields` | string[] | For `change` only, and required there (1–50): the properties whose change fires it, any of them; properties of the list that can be changed. v2; v1 had one (`field`), which the upgrade moves here |
+| `queueBy` | string[] | optional (v2), at most 10: properties of the list. The runs it starts for records with the same values of them (all set) form a **queue** (`workflow.run.queue`): after their approval steps, they do their steps in the order they were started (§Workflows) |
 | `onePerObject` | bool | **Only one per object**: it fires at most once per record (no run of this trigger for the record yet) |
 | `when` | string | optional; a condition of the list (§`base.rule`) the record must meet: as saved, or its last state for `delete` |
 | `active` | bool | |
@@ -684,7 +688,7 @@ What **starts a run** of a workflow. Menu point Base › Workflow triggers. A tr
 Indexes: `code_unique`, `workflow`, `list_event`.
 
 ### `base.workflowstep`
-A **step** of a workflow. Menu point Base › Workflow steps. A run does its steps one after the other, by `seq`.
+A **step** of a workflow. Menu point Base › Workflow steps. A run does its steps one after the other, by `seq`; the steps in a loop (`parent`) are done for each record of the loop, by `seq` too.
 
 | Field | Type | Notes |
 |-------|------|-------|
@@ -693,11 +697,17 @@ A **step** of a workflow. Menu point Base › Workflow steps. A run does its ste
 | `seq` | int 1–999999 | The order; unique per workflow |
 | `title` | string 1–100 | |
 | `description` | string | optional |
-| `type` | `clientTask` (*Client task*) \| `systemAction` (*Update object*) | Warehouse tasks, system decisions and system calls come later |
-| `list` | string | The records the step is about: the run's object if it is the object's list, else its related records of this list |
+| `type` | `clientTask` (*Client task*) \| `systemAction` (*Update object*) \| `approval` (*Approval*) \| `loop` (*Loop*) \| `copy` (*Copy changed fields*) \| `upsert` (*Create or update record*) | v4 added the last four. A step with steps in it stays a loop. Warehouse tasks, system decisions and system calls come later |
+| `parent` | string | optional (v4); the loop step of the same workflow the step is in (at most 10 levels; no cycles). Copy and upsert steps are always in a loop, client tasks and approvals never. The form of a loop has the tab *Steps in the loop* |
+| `list` | string | The records the step is about: the run's object if it is the object's list, else its related records of this list. In a loop: for *Update object* and *Copy changed fields*, the list of the loop (they change its record); for a loop, the records it goes through; for *Create or update record*, the list it writes |
+| `of` | `object` \| `parent` | **Records of**, loop only (v4, default `object`): whose records the loop goes through: *The run's object* (`object`), or *The record of the enclosing loop* (`parent`, only in a loop). They are the related records of `list` (exactly one relation); a loop over the list of that record goes through its **family** (siblings, e.g. the items of the family), the record itself included. More than 1,000 records are an error |
+| `onlyIf` | string | optional (v4); `<APPROVAL_STEP>:<param>`: an earlier approval step and one of its questions. Unless it was answered yes, the step (and a loop with all its steps) is `skipped` |
+| `params` | `[{name, title}]` | Approval only (v4), at most 10: the **questions** of the approval, yes or no (no unless the approver ticks them). `name` (letters, digits, `_`; unique) names it in `onlyIf` |
+| `fields` | string[] | *Copy changed fields* only, required there (v4): the properties copied to the record of the loop, of those the run's changes hold (`workflow.run.changes`); changes of others are not copied |
+| `match` | string[] | *Create or update record* only, required there (v4): the properties of `list` that find the record to update (all of them in `set`); without one it is created |
 | `condition` | string | **Done when** (client task only, required there; the form shows it only then, and a save of another type removes it): a condition of `list` |
-| `set` | `[{field, value}]` | *Update object* only, required there (shown and kept only then, like `condition`), at most 20: the properties of `list` to set. The value is typed as in a filter: a number, `true`, a JSON array, or text; empty clears the property |
-| `assignTo` | string[] | **Assign to**, client task only (shown and kept only then): the roles (`base.role` codes) whose **My tasks** show the step while it is to be done. Empty or missing: all roles. v3. A role named here cannot be deleted |
+| `set` | `[{field, value, from}]` | *Update object* and *Create or update record* only, required there (shown and kept only then, like `condition`), at most 20: the properties of `list` to set. The value is typed as in a filter: a number, `true`, a JSON array, or text; empty clears the property. Instead of a value, `from` (v4) takes it from the object or the record of an enclosing loop: `object:<property>` or `<LOOP_STEP>:<property>`. A record that is created can get properties that never change (e.g. the company); an update leaves them and the `match` properties as they are |
+| `assignTo` | string[] | **Assign to**, client task and approval only (shown and kept only then): the roles (`base.role` codes) whose **My tasks** show the step while it is to be done; for an approval, also the roles that may decide. Empty or missing: all roles. v3. A role named here cannot be deleted |
 | `cancel` | `allowed` \| `warning` \| `forbidden` | **Cancelling once in progress or done**: whether a run whose step is in progress (`wip`) or done may be cancelled or restarted: always, after the user confirmed `cancelWarning`, or not at all. v2; the upgrade gave existing steps `allowed` |
 | `cancelWarning` | string 1–1000 | **Warning**, for `warning` only and required there (shown and kept only then) |
 | `active` | bool | An inactive step is not part of new runs |
@@ -717,15 +727,20 @@ A **run** of a workflow, started by a trigger. Menu point Workflow › Runs; rea
 | `status` | `active` → `done`; `active` → `cancelled` | Status field (§2.1); `cancelled` (v2) by *Cancel workflow* or *Restart workflow* |
 | `doneAt`, `cancelledAt` | date | optional |
 | `restartOf` | string | optional (v2); the run that the restart which started this one cancelled. That run shows this one as *Restarted as* |
+| `changes` | `[{field, before, after}]` | optional (v4), at most 50; for a change trigger: the properties of `fields` that changed, as stored before and after the save; a property of a group whose properties go together (e.g. `gross.lengthMm`) brings the others of `fields` in its group. What the approval shows and *Copy changed fields* copies |
+| `queue` | string | optional (v4); the trigger's queue: the workflow and the values of `queueBy` (`MAINTAIN_FAMILY/OWN/F1`) |
+| `queuedAt` | date | optional (v4); when the run joined the queue; a restart keeps it, and the place in the queue |
 
-Indexes: `code_unique`, `record_status`, `trigger_record`, `list_status`, `workflow`, `restartOf` (sparse).
+Indexes: `code_unique`, `record_status`, `trigger_record`, `list_status`, `workflow`, `restartOf` (sparse), `queue_status` (sparse).
 
 **Functions** (`list/workflow_cancel.go`), for an active run, with the right `write` on Workflow › Runs:
 
 - **Cancel workflow**: the run and its steps that are not done become `cancelled` (`cancelledAt`), and the run is taken out of the object's `workflowRuns` (if the object still exists), in one transaction. The object's history names the run (`workflowRun`); the run itself keeps `list`, `record` and `key`. v3; the upgrade took the runs cancelled before out of their objects.
 - **Restart workflow**: the same, and in the same transaction a new run of the workflow for the same object, with the trigger and event of the old one, its steps as the workflow has them now and `restartOf`; the object has it in its `workflowRuns` instead of the old one. Steps that hold already are done at once. Refused if the object no longer exists (`objectGone`).
 
-Both first ask the steps of the run that are in progress or done (`cancel` of their step; a step that is gone allows it): with one that forbids it, the dialog names those steps and the function is refused (`cancelForbidden`); with warnings, the dialog shows them and the user confirms (`confirmed`, else `required`). A run that is not active is refused (`notActive`).
+- **Retry workflow** (`list/workflow_approval.go`): checks the active step again now, e.g. a loop that stopped at a record that has been fixed since.
+
+Cancel and restart first ask the steps of the run that are in progress or done (`cancel` of their step; a step that is gone allows it): with one that forbids it, the dialog names those steps and the function is refused (`cancelForbidden`); with warnings, the dialog shows them and the user confirms (`confirmed`, else `required`). A run that is not active is refused (`notActive`).
 
 ### `workflow.runstep`
 A **step of a run**, copied from the active steps of the workflow when the run starts. Menu point Workflow › Run steps; read-only.
@@ -733,8 +748,10 @@ A **step of a run**, copied from the active steps of the workflow when the run s
 | Field | Type | Notes |
 |-------|------|-------|
 | `run` | string | The run's code |
-| `workflow`, `step`, `seq`, `title`, `type`, `list` | | As in the step when the run started |
-| `status` | `waiting` → `active` → `wip` → `done`; `active` → `done`; `waiting`, `active`, `wip` → `cancelled` | Status field; the first step starts `active`, the others `waiting`. `wip` (*Work in progress*) is not used yet; `cancelled` (v2) with its run |
+| `workflow`, `step`, `seq`, `title`, `type`, `list`, `parent` | | As in the step when the run started (`parent` v3) |
+| `status` | `waiting` → `active` → `wip` → `done`; `active` → `done`; `waiting`, `active`, `wip` → `cancelled`; `waiting`, `active` → `skipped` | Status field; the first step not in a loop starts `active`, the others `waiting`. `wip` (*Work in progress*) is not used yet; `cancelled` (v2) with its run; `skipped` (v3): not done, its `onlyIf` was answered no. The steps in a loop keep their status while the loop runs, and get the loop's at its end |
+| `decision`, `decidedBy`, `decidedAt`, `params` | | Approval only (v3): `approved` or `rejected`, by whom (`user:<name>`), when, and the answers to the questions (`{name: bool}`) |
+| `loopDone`, `loopTotal` | int | Loop only (v3): how many of its records are done |
 | `activatedAt`, `doneAt`, `cancelledAt` | date | optional |
 | `message` | string | optional; why the step could not be done, e.g. an update of the object that a check refused |
 
@@ -743,11 +760,15 @@ Indexes: `run_seq`, `status_type`, `step`.
 ### Workflows
 The engine (`list/workflow_engine.go`) runs in the session Child, in the request that saves the record.
 
-- **Start**: on a save through a list (create, change) the triggers of the list and event are checked against the record as it will be saved; a change trigger only fires when its property changes. Each trigger that fires takes a run code and adds the run, its run steps and the run code in the record's `workflowRuns` to the record's write, **in one transaction**: the record never exists without its runs. A delete trigger starts its run after the delete. Triggers whose workflow is inactive, or that no longer fit their list, are left out.
+- **Start**: on a save through a list (create, change) the triggers of the list and event are checked against the record as it will be saved; a change trigger only fires when one of its properties changes, and keeps their changes in the run (`changes`). Each trigger that fires takes a run code and adds the run, its run steps and the run code in the record's `workflowRuns` to the record's write, **in one transaction**: the record never exists without its runs. A delete trigger starts its run after the delete. Triggers whose workflow is inactive, or that no longer fit their list, are left out.
 - **Advance**: after every save, delete and function (e.g. *Assign handling unit types*), the active runs of the record and of the records it is a relation of (saving an item HU type advances its item's runs) are checked. The active step is done when it holds: a **client task** when its condition holds for the object, or for all its related records of the step's list (at least one); an **Update object** step when it has set its properties on each of them. Then the next step is activated; with none left, the run is `done`. A new run is advanced at once, so steps that already hold are done right away.
 - **Update object** steps go through the checks of the target's list (field checks, references, rules, status transitions; warnings count as confirmed) and are written as the actor `workflow:<code>`, with `workflowRun` in the history entry. Their writes start and advance runs in turn, at most 5 levels deep. A step that fails gets a `message` and is tried again at the next change of the object.
 - **Related records** of a step's list: those that refer to the object (its relations) or that it names (a property with a reference). There must be exactly one such relation, else the step stays active with a message.
-- **On the object**: the detail panel of every record has, as its first tab, **Workflows** with the runs it started and that are not cancelled (its `workflowRuns`, the newest 50), each with its workflow, status and steps (done, active, waiting, and the message of a step that could not be done). It loads again when the record or a record related to it is saved, and a run opens in a sub-tab.
+- **Approval** (`list/workflow_approval.go`): an approval step is done when it is approved. My tasks has the function **Approve** for it (with read on My tasks; only for a role of `assignTo`, or any role if it has none): its dialog shows the run's changes (each property, before and after, in the user's units), the records of each later loop over the object's records (e.g. 2 items of the family, 3 handling unit types of the item) and the questions. *Approve* stores the decision and the answers and advances the run; *Reject* cancels the run (its steps, and its place in the object's `workflowRuns`) at once, whatever the steps' `cancel` say. Either takes the task out of My tasks. A step that is not an active approval is refused (`notApproval`).
+- **Loops** (`list/workflow_loop.go`): a loop step goes through its records (by `_id`) and for each does its steps by `seq`: **Copy changed fields** writes the run's `after` of its `fields` to the record (unchanged values are left out), *Update object* sets its `set`, **Create or update record** finds the record of its list by `match` and updates it, or creates it, and an inner loop goes through its records. Values with `from` come from the object as it is now, or from the record of the loop. Writes go through the checks of their list, as *Update object* does, and are written as `workflow:<code>`. At the **first error** the loop stops: the step stays active with the message `<list> <key>: <error>` and `loopDone`; the next change of the object, or *Retry workflow*, starts it again from its first record (the records done already do not change again). A loop over the object's own list goes through its family, the object included, so an older run never undoes what the object holds now.
+- **Queue**: runs of the same `queue` do their steps after the approval in the order they joined the queue: a run whose step is not an approval waits while an older run of its queue is active (*Waits for run 12.*). Approvals can be made in any order. When a run is done, cancelled, rejected or restarted, the next run of its queue is advanced in the same request.
+- **No cascades into themselves**: the writes of a workflow (actor `workflow:<code>`) start no runs of the triggers of that workflow: copying a change to the other items of the family starts no family runs for them.
+- **On the object**: the detail panel of every record has, as its first tab, **Workflows** with the runs it started and that are not cancelled (its `workflowRuns`, the newest 50), each with its workflow, status and steps (done, active, waiting, skipped, the message of a step that could not be done, the decision of an approval and the progress of a loop, with the steps in a loop under it). It loads again when the record or a record related to it is saved, and a run opens in a sub-tab.
 - **My tasks** (menu point Workflow › My tasks, `list/workflow_tasks.go`): the run steps that are `active` or `wip`, whose step is assigned to the role the session works as, or to no role (`assignTo`, as the step has it now), with the object of their run (its list and key). Every role has the menu point, with read only: there is no right to grant for it (`auth.Item.Everyone`). The list is read-only and computed (`List.Derived`: stages over `workflow.runstep`); opening a task opens its object in a sub-tab (`List.Opens`).
 - **Bell**: the main menu shows the number of the role's open tasks (`99+` above 99). It counts them when the page loads, every 5 minutes, when the role changes, when a save completes a step, and when it is clicked; a click opens My tasks.
 - **Completed steps**: a save or function that completes run steps answers them (`completed`: run, workflow, step, title, `runDone`), and the message bar says so, e.g. *4711 saved, workflow 123 step "Select Item Type" is completed.*
@@ -887,6 +908,9 @@ All writes are versioned (actor `system:dad`), so each gets a `create` or `updat
 | `base.workflowdefinition` | `MAINTAIN_ITEM` "Maintain item masterdata" (`store/workflows.go`) | missing; also by the upgrade that creates it | its trigger and steps below; each keeps being active or not |
 | `base.workflowtrigger` | `ITEM_CREATED` | missing | `mas.item`, `create`, *Only one per object* |
 | `base.workflowstep` | `ITEM_TYPE` (10) "Select Item Type", `ITEM_MEASURES` (20) "Set measures", `ITEM_HU_TYPES` (30) "Assign Handling Unit types" | missing | client tasks on `mas.item`: `itemType` is not `UNKNOWN`; the gross length, width and height are all above 0; at least one handling unit type of the item (`mas.itemhut`) |
+| `base.workflowdefinition` | `MAINTAIN_FAMILY` "Maintain item family" (`store/workflows.go`) | missing; also by the upgrade to `base.workflowstep` v4 | its trigger and steps below |
+| `base.workflowtrigger` | `FAMILY_CHANGED` | missing | `mas.item`, `change` of `netWeightMg`, `grossWeightMg`, `net.lengthMm`, `net.widthMm`, `net.heightMm`, `gross.lengthMm`, `gross.widthMm`, `gross.heightMm`, when `family` is not empty, queue by `company`, `family` |
+| `base.workflowstep` | `FAMILY_APPROVE` (10) "Approve family change", `FAMILY_ITEMS` (20) "Update family items", in it `FAMILY_COPY` (21) "Copy measures and weights", `FAMILY_HUTS` (22) "HU types of the item", in that `FAMILY_HUT_UPSERT` (23) "Assign or update HU type" | missing | an approval with the question `huts` "Also assign / update HU types" (its `assignTo` is kept); a loop over the items of the family; copy of the trigger's fields; only if `FAMILY_APPROVE:huts`, a loop over the handling unit types of the object (`mas.itemhut`) and for each a create or update of the item HU type of the family item (match `company`, `sku`, `hut`; `company`, `sku` from `FAMILY_ITEMS`, `hut`, `maxQty`, `pattern`, `active` from `FAMILY_HUTS`). Handling unit types only the family item has stay |
 | `base.user` | `admin` | missing | role `ADMIN`, warehouses and companies `["*"]`, password **`wms`** (or `YAWMS_ADMIN_INITIAL_PASSWORD`), `mustChangePassword: true`; the password and `mustChangePassword` only when created |
 
 The own company and the first warehouse may be renamed and recoded; they are not recreated as long as an own company or any warehouse exists.

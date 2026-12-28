@@ -1,9 +1,10 @@
 {
   "name": "workflow.runstep",
-  "version": 2,
+  "version": 3,
   "changelog": [
     "v1: initial",
-    "v2: status cancelled (with the run), cancelledAt"
+    "v2: status cancelled (with the run), cancelledAt",
+    "v3: status skipped (onlyIf); parent, the loop the step is in; decision, decidedBy, decidedAt and params of an approval; loopDone and loopTotal of a loop"
   ],
   "history": true,
   "statuses": {
@@ -13,10 +14,11 @@
         { "value": "active", "title": "Active" },
         { "value": "wip", "title": "Work in progress" },
         { "value": "done", "title": "Done" },
-        { "value": "cancelled", "title": "Cancelled" }
+        { "value": "cancelled", "title": "Cancelled" },
+        { "value": "skipped", "title": "Skipped" }
       ],
       "initial": ["waiting", "active"],
-      "transitions": { "waiting": ["active", "cancelled"], "active": ["wip", "done", "cancelled"], "wip": ["done", "cancelled"] }
+      "transitions": { "waiting": ["active", "done", "cancelled", "skipped"], "active": ["wip", "done", "cancelled", "skipped"], "wip": ["done", "cancelled"] }
     }
   },
   "jsonSchema": {
@@ -31,9 +33,16 @@
       "step": { "bsonType": "string", "description": "Code of the step (base.workflowstep)", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
       "seq": { "bsonType": ["int", "long"], "description": "Sequence of the step when the run started", "minimum": 1, "maximum": 999999 },
       "title": { "bsonType": "string", "description": "Title of the step when the run started", "minLength": 1, "maxLength": 100 },
-      "type": { "enum": ["clientTask", "systemAction"], "description": "Type of the step when the run started" },
+      "type": { "enum": ["clientTask", "systemAction", "approval", "loop", "copy", "upsert"], "description": "Type of the step when the run started" },
+      "parent": { "bsonType": "string", "description": "Code of the loop step the step is in, when the run started", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
       "list": { "bsonType": "string", "description": "List of the step when the run started", "pattern": "^(ind\\.[a-zA-Z][a-zA-Z0-9_-]{0,39}|(base|mas|sys)\\.[a-z][a-z0-9]*)$" },
-      "status": { "enum": ["waiting", "active", "wip", "done", "cancelled"], "description": "waiting: an earlier step is not done; active: it is checked at every change of the object; wip: work in progress (not used yet); done; cancelled: the run was cancelled before it was done" },
+      "status": { "enum": ["waiting", "active", "wip", "done", "cancelled", "skipped"], "description": "waiting: an earlier step is not done; active: it is checked at every change of the object; wip: work in progress (not used yet); done; cancelled: the run was cancelled before it was done; skipped: its onlyIf was no" },
+      "decision": { "enum": ["approved", "rejected"], "description": "Approval: what the user decided" },
+      "decidedBy": { "bsonType": "string", "description": "Approval: who decided, e.g. user:anna", "minLength": 1, "maxLength": 200 },
+      "decidedAt": { "bsonType": "date", "description": "Approval: when it was decided" },
+      "params": { "bsonType": "object", "description": "Approval: the answers, by the name of the parameter (true or false)", "additionalProperties": { "bsonType": "bool" } },
+      "loopDone": { "bsonType": ["int", "long"], "description": "Loop: the records it went through in its last pass", "minimum": 0 },
+      "loopTotal": { "bsonType": ["int", "long"], "description": "Loop: the records of its last pass", "minimum": 0 },
       "activatedAt": { "bsonType": "date", "description": "When the step became active" },
       "doneAt": { "bsonType": "date", "description": "When the step was done" },
       "cancelledAt": { "bsonType": "date", "description": "When the step was cancelled" },

@@ -110,6 +110,7 @@ func itemList() *List {
 				{Name: "dataStatus", Title: "Data check status", Type: TypeChoice, Required: true},
 				{Name: "itemType", Title: "Item type", Type: TypeCode, Required: true, Default: "UNKNOWN", Pattern: codePattern, MaxLength: 32,
 					RefersTo: store.CollItemType, targetFilter: bson.D{{Key: "assignable", Value: true}}},
+				{Name: "family", Title: "Family", Type: TypeCode, Pattern: codePattern, MaxLength: 32},
 				{Name: "abcClass", Title: "ABC class", Type: TypeChoice, Options: []store.StatusValue{
 					{Value: "A", Title: "A"}, {Value: "B", Title: "B"}, {Value: "C", Title: "C"}, {Value: "obsolete", Title: "Obsolete"}}},
 				weight("netWeightMg", "Net weight"),
@@ -143,11 +144,13 @@ func itemList() *List {
 			standardFields,
 		),
 		DefaultSort: []Sort{{Field: "company"}, {Field: "sku"}},
-		Search:      []string{"sku", "description", "gtin", "otherIds"},
+		Search:      []string{"sku", "description", "gtin", "otherIds", "family"},
 		// With company: index company_sku_unique.
 		Unique: []string{"sku"},
 		References: []Reference{
 			{Collection: store.CollItemHUT, Field: "sku", Title: "HU types", List: store.CollItemHUT, With: map[string]string{"company": "company"}},
+			// The other items of the company with the same family.
+			{Collection: store.CollItem, Field: "family", Title: "Family", List: store.CollItem, With: map[string]string{"company": "company"}, Siblings: true},
 		},
 		// The measures and weights against each other: plausibility rules
 		// of the initial data (store.seedRules).

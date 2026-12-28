@@ -224,6 +224,12 @@ func upgradeHUType(ctx context.Context, s *store.Store, from int) error {
 func upgradeWorkflowRun(ctx context.Context, s *store.Store, from int) error {
 	return runUpgrade(ctx, s, store.CollWorkflowRun, from)
 }
+func upgradeWorkflowTrigger(ctx context.Context, s *store.Store, from int) error {
+	return runUpgrade(ctx, s, store.CollWorkflowTrigger, from)
+}
+func upgradeWorkflowStep(ctx context.Context, s *store.Store, from int) error {
+	return runUpgrade(ctx, s, store.CollWorkflowStep, from)
+}
 func upgradeNumberRange(ctx context.Context, s *store.Store, from int) error {
 	return runUpgrade(ctx, s, store.CollNumberRange, from)
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -27,12 +28,35 @@ var (
 	stepTypes = []store.StatusValue{
 		{Value: store.StepClientTask, Title: "Client task"},
 		{Value: store.StepSystemAction, Title: "Update object"},
+		{Value: store.StepApproval, Title: "Approval"},
+		{Value: store.StepLoop, Title: "Loop"},
+		{Value: store.StepCopy, Title: "Copy changed fields"},
+		{Value: store.StepUpsert, Title: "Create or update record"},
+	}
+	// loopScopes: whose records a loop goes through.
+	loopScopes = []store.StatusValue{
+		{Value: store.ScopeObject, Title: "The run's object"},
+		{Value: store.ScopeParent, Title: "The record of the enclosing loop"},
+	}
+	decisions = []store.StatusValue{
+		{Value: store.DecisionApproved, Title: "Approved"},
+		{Value: store.DecisionRejected, Title: "Rejected"},
 	}
 	cancelPolicies = []store.StatusValue{
 		{Value: store.CancelAllowed, Title: "Allowed"},
 		{Value: store.CancelWarning, Title: "With a warning"},
 		{Value: store.CancelForbidden, Title: "Forbidden"},
 	}
+)
+
+// Patterns of the fields of steps (base.workflowstep).
+const (
+	// onlyIfPattern: <approval step>:<parameter>
+	onlyIfPattern = `^[A-Z0-9][A-Z0-9_.-]{0,31}:[a-zA-Z][a-zA-Z0-9_]{0,39}$`
+	// fromPattern: object:<field> or <loop step>:<field>
+	fromPattern = `^(object|[A-Z0-9][A-Z0-9_.-]{0,31}):[a-zA-Z_][a-zA-Z0-9_]*(\.[a-zA-Z_][a-zA-Z0-9_]*)*$`
+	// paramPattern: the name of an answer of an approval
+	paramPattern = `^[a-zA-Z][a-zA-Z0-9_]{0,39}$`
 )
 
 // workflowField is the reference of a trigger, step or run to its workflow.
@@ -86,7 +110,9 @@ func workflowTriggerList() *List {
 				workflowField,
 				list,
 				{Name: "event", Title: "Event", Type: TypeChoice, Required: true, Default: store.EventCreate, Options: events},
-				{Name: "field", Title: "Property", Type: TypeString, Pattern: fieldPattern, MaxLength: 100, FieldOf: "list"},
+				{Name: "fields", Title: "Properties", Type: TypeCodes, Pattern: fieldPattern, MaxLength: 100, FieldOf: "list",
+					ShownIf: "event", ShownFor: []string{store.EventChange}},
+				{Name: "queueBy", Title: "Queue by", Type: TypeCodes, Pattern: fieldPattern, MaxLength: 100, FieldOf: "list"},
 				{Name: "onePerObject", Title: "Only one per object", Type: TypeBool, Required: true, Default: true},
 				{Name: "when", Title: "Applies when", Type: TypeCondition, MinLength: 1, MaxLength: maxConditionLen, ConditionOf: "list"},
 				activeField,
@@ -103,9 +129,9 @@ func workflowTriggerList() *List {
 	}
 }
 
-// verifyTrigger checks a trigger against its list: its condition fits, and a
-// change trigger names a property of the list that can change; the others
-// name none.
+// verifyTrigger checks a trigger against its list: its condition fits, a
+// change trigger names properties of the list that can change (the others
+// name none), and it queues by fields of the list.
 func verifyTrigger(c *Catalog, r Row) map[string]string {
 	errs := map[string]string{}
 	l, ok := c.workflowListOf(r)
@@ -114,15 +140,21 @@ func verifyTrigger(c *Catalog, r Row) map[string]string {
 		return errs
 	}
 	checkConditionField(c, l, r, "when", errs)
-	field, _ := r["field"].(string)
+	fields := rowCodes(r["fields"])
 	switch {
-	case r["event"] != store.EventChange && field != "":
-		errs["field"] = ReasonInvalid
-	case r["event"] == store.EventChange && field == "":
-		errs["field"] = ReasonRequired
-	case field != "":
-		if f, ok := l.Field(field); !ok || f.ReadOnly || f.Immutable {
-			errs["field"] = ReasonInvalid
+	case r["event"] != store.EventChange && len(fields) > 0:
+		errs["fields"] = ReasonInvalid
+	case r["event"] == store.EventChange && len(fields) == 0:
+		errs["fields"] = ReasonRequired
+	}
+	for _, name := range fields {
+		if f, ok := l.Field(name); !ok || f.ReadOnly || f.Immutable {
+			errs["fields"] = ReasonInvalid
+		}
+	}
+	for _, name := range rowCodes(r["queueBy"]) {
+		if _, ok := l.Field(name); !ok {
+			errs["queueBy"] = ReasonInvalid
 		}
 	}
 	return errs
@@ -143,14 +175,27 @@ func workflowStepList() *List {
 				descriptionField,
 				{Name: "type", Title: "Type", Type: TypeChoice, Required: true, Default: store.StepClientTask, Options: stepTypes},
 				listField("List"),
+				{Name: "parent", Title: "In loop", Type: TypeCode, Pattern: codePattern, MaxLength: 32, RefersTo: store.CollWorkflowStep},
+				{Name: "onlyIf", Title: "Only if", Type: TypeString, Pattern: onlyIfPattern, MaxLength: 80},
 				{Name: "condition", Title: "Done when", Type: TypeCondition, MinLength: 1, MaxLength: maxConditionLen, ConditionOf: "list",
 					ShownIf: "type", ShownFor: []string{store.StepClientTask}},
-				{Name: "set", Title: "Set", Type: TypeRows, MaxRows: 20, Join: " = ", ShownIf: "type", ShownFor: []string{store.StepSystemAction}, Fields: []Field{
+				{Name: "params", Title: "Questions", Type: TypeRows, MaxRows: 10, Join: ": ", ShownIf: "type", ShownFor: []string{store.StepApproval}, Fields: []Field{
+					{Name: "name", Title: "Name", Type: TypeString, Required: true, Pattern: paramPattern, MaxLength: 40},
+					{Name: "title", Title: "Question", Type: TypeString, Required: true, MinLength: 1, MaxLength: 200},
+				}},
+				{Name: "of", Title: "Records of", Type: TypeChoice, Options: loopScopes, Default: store.ScopeObject,
+					ShownIf: "type", ShownFor: []string{store.StepLoop}},
+				{Name: "fields", Title: "Fields", Type: TypeCodes, Pattern: fieldPattern, MaxLength: 100, FieldOf: "list",
+					ShownIf: "type", ShownFor: []string{store.StepCopy}},
+				{Name: "match", Title: "Identified by", Type: TypeCodes, Pattern: fieldPattern, MaxLength: 100, FieldOf: "list",
+					ShownIf: "type", ShownFor: []string{store.StepUpsert}},
+				{Name: "set", Title: "Set", Type: TypeRows, MaxRows: 20, Join: " = ", ShownIf: "type", ShownFor: []string{store.StepSystemAction, store.StepUpsert}, Fields: []Field{
 					{Name: "field", Title: "Property", Type: TypeString, Required: true, Pattern: fieldPattern, MaxLength: 100, FieldOf: "list"},
 					{Name: "value", Title: "Value", Type: TypeString, MinLength: 1, MaxLength: 1000, ValueFor: "field"},
+					{Name: "from", Title: "From", Type: TypeString, Pattern: fromPattern, MaxLength: 140},
 				}},
 				{Name: "assignTo", Title: "Assign to", Type: TypeCodes, RefersTo: store.CollRole, Pattern: codePattern, MaxLength: 32,
-					ShownIf: "type", ShownFor: []string{store.StepClientTask}},
+					ShownIf: "type", ShownFor: []string{store.StepClientTask, store.StepApproval}},
 				{Name: "cancel", Title: "Cancelling once in progress or done", Type: TypeChoice, Required: true, Default: store.CancelAllowed, Options: cancelPolicies},
 				{Name: "cancelWarning", Title: "Warning", Type: TypeText, MinLength: 1, MaxLength: 1000,
 					ShownIf: "cancel", ShownFor: []string{store.CancelWarning}},
@@ -163,9 +208,10 @@ func workflowStepList() *List {
 		Unique:      []string{"code"},
 		References: []Reference{
 			{Collection: store.CollWorkflowRunStep, Field: "step", Title: "Run steps", List: store.CollWorkflowRunStep},
+			{Collection: store.CollWorkflowStep, Field: "parent", Title: "Steps in the loop", List: store.CollWorkflowStep},
 		},
-		verify:   verifyStepSeq,
-		verifyIn: verifyStep,
+		verifyWith: verifyStepTree,
+		verifyIn:   verifyStep,
 	}
 }
 
@@ -190,8 +236,13 @@ func verifyStepSeq(ctx context.Context, db *mongo.Database, id bson.ObjectID, r 
 }
 
 // verifyStep checks a step against its list: a client task has a condition
-// that fits, a system action sets properties of the list that can change,
-// each to a value it takes. Cancelling with a warning needs the warning.
+// that fits; a system action and an upsert set properties of the list (an
+// upsert also those set only on creation), each to a value it takes or from
+// a field; an upsert is identified by properties it sets; a copy copies
+// properties of the list that can change; a loop says whose records it goes
+// through; the questions of an approval have names of their own. Cancelling
+// with a warning needs the warning. How the steps go together (loops,
+// approvals) verifyStepTree checks.
 func verifyStep(c *Catalog, r Row) map[string]string {
 	errs := map[string]string{}
 	if w, _ := r["cancelWarning"].(string); r["cancel"] == store.CancelWarning && w == "" {
@@ -203,34 +254,70 @@ func verifyStep(c *Catalog, r Row) map[string]string {
 		return errs
 	}
 	checkConditionField(c, l, r, "condition", errs)
+	typ, _ := r["type"].(string)
 	rows := elements(r["set"])
-	switch r["type"] {
-	case store.StepClientTask:
-		if s, _ := r["condition"].(string); s == "" {
-			errs["condition"] = ReasonRequired
+	if s, _ := r["condition"].(string); typ == store.StepClientTask && s == "" {
+		errs["condition"] = ReasonRequired
+	} else if typ != store.StepClientTask && s != "" {
+		errs["condition"] = ReasonInvalid
+	}
+	setting := typ == store.StepSystemAction || typ == store.StepUpsert
+	switch {
+	case setting && len(rows) == 0:
+		errs["set"] = ReasonRequired
+	case !setting && len(rows) > 0:
+		errs["set"] = ReasonInvalid
+	}
+	var set []string
+	for i, row := range rows {
+		m, _ := row.(map[string]any)
+		name, _ := m["field"].(string)
+		value, _ := m["value"].(string)
+		from, _ := m["from"].(string)
+		set = append(set, name)
+		if from != "" {
+			f, ok := l.Field(name)
+			switch {
+			case !ok || f.ReadOnly || f.Immutable && typ != store.StepUpsert:
+				errs[fmt.Sprintf("set.%d.field", i)] = ReasonInvalid
+			case value != "":
+				errs[fmt.Sprintf("set.%d.value", i)] = ReasonInvalid
+			}
+			continue
 		}
-		if len(rows) > 0 {
-			errs["set"] = ReasonInvalid
+		if _, reason := l.parseAssignmentFor(name, value, typ == store.StepUpsert); reason != "" {
+			at := "value"
+			if reason == ReasonUnknown {
+				at, reason = "field", ReasonInvalid
+			}
+			errs[fmt.Sprintf("set.%d.%s", i, at)] = reason
 		}
-	case store.StepSystemAction:
-		if s, _ := r["condition"].(string); s != "" {
-			errs["condition"] = ReasonInvalid
+	}
+	for _, name := range rowCodes(r["match"]) {
+		if !slices.Contains(set, name) {
+			errs["match"] = ReasonInvalid
 		}
-		if len(rows) == 0 {
-			errs["set"] = ReasonRequired
-		}
-		for i, row := range rows {
-			m, _ := row.(map[string]any)
-			name, _ := m["field"].(string)
-			value, _ := m["value"].(string)
-			if _, reason := l.parseAssignment(name, value); reason != "" {
-				at := "value"
-				if reason == ReasonUnknown {
-					at, reason = "field", ReasonInvalid
-				}
-				errs[fmt.Sprintf("set.%d.%s", i, at)] = reason
+	}
+	if fs := rowCodes(r["fields"]); typ == store.StepCopy && len(fs) == 0 {
+		errs["fields"] = ReasonRequired
+	} else {
+		for _, name := range fs {
+			if f, ok := l.Field(name); !ok || f.ReadOnly || f.Immutable {
+				errs["fields"] = ReasonInvalid
 			}
 		}
+	}
+	if of, _ := r["of"].(string); typ == store.StepLoop && of == "" {
+		errs["of"] = ReasonRequired
+	}
+	names := map[string]bool{}
+	for i, row := range elements(r["params"]) {
+		m, _ := row.(map[string]any)
+		name, _ := m["name"].(string)
+		if names[name] {
+			errs[fmt.Sprintf("params.%d.name", i)] = ReasonDuplicate
+		}
+		names[name] = true
 	}
 	return errs
 }
@@ -262,19 +349,27 @@ func checkConditionField(c *Catalog, l *List, r Row, name string, errs map[strin
 	}
 }
 
-// assignment is a property a system action sets: the field and its value as
-// a save sends it (null clears it).
+// assignment is a property a system action or an upsert sets: the field and
+// its value as a save sends it (null clears it), or the field of a scope it
+// comes from (from: object:<field>, <loop step>:<field>).
 type assignment struct {
 	field string
 	value json.RawMessage
+	from  string
 }
 
 // parseAssignment returns what setting the field name of l to the text value
 // sends, and a reason if it cannot: ReasonUnknown for a field that is not
 // there or cannot change, else the reason of its value.
 func (l *List) parseAssignment(name, value string) (assignment, string) {
+	return l.parseAssignmentFor(name, value, false)
+}
+
+// parseAssignmentFor is parseAssignment; create: the field may be one that
+// is set only when a record is created (an upsert's).
+func (l *List) parseAssignmentFor(name, value string, create bool) (assignment, string) {
 	f, ok := l.Field(name)
-	if !ok || f.ReadOnly || f.Immutable {
+	if !ok || f.ReadOnly || f.Immutable && !create {
 		return assignment{}, ReasonUnknown
 	}
 	a := assignment{field: name, value: assignmentValue(f, value)}
@@ -341,19 +436,22 @@ func workflowRunList() *List {
 				{Name: "doneAt", Title: "Done", Type: TypeDateTime},
 				{Name: "cancelledAt", Title: "Cancelled", Type: TypeDateTime},
 				{Name: "restartOf", Title: "Restart of", Type: TypeCode, Pattern: codePattern, MaxLength: 32, RefersTo: store.CollWorkflowRun, NumberRange: store.WorkflowRunRange},
+				{Name: "queue", Title: "Queue", Type: TypeString, MinLength: 1, MaxLength: 1000, Hidden: true},
+				{Name: "queuedAt", Title: "Queued", Type: TypeDateTime, Hidden: true},
 			},
 			standardFields,
 		)),
 		DefaultSort: []Sort{{Field: "createdAt", Desc: true}},
 		Search:      []string{"code", "workflow", "key"},
 		Unique:      []string{"code"},
-		// The _id of the object: its key is shown.
-		Omitted: []string{"record"},
+		// The _id of the object: its key is shown. The changes are values of
+		// the object's fields: the approval shows them.
+		Omitted: []string{"record", "changes"},
 		References: []Reference{
 			{Collection: store.CollWorkflowRunStep, Field: "run", Title: "Steps", List: store.CollWorkflowRunStep},
 			{Collection: store.CollWorkflowRun, Field: "restartOf", Title: "Restarted as", List: store.CollWorkflowRun},
 		},
-		Actions: []Action{cancelRunAction, restartRunAction},
+		Actions: []Action{retryRunAction, cancelRunAction, restartRunAction},
 	}
 }
 
@@ -375,16 +473,24 @@ func workflowRunStepList() *List {
 				{Name: "title", Title: "Title", Type: TypeString, MinLength: 1, MaxLength: 100},
 				{Name: "type", Title: "Type", Type: TypeChoice, Options: stepTypes},
 				listField("List"),
+				{Name: "parent", Title: "In loop", Type: TypeCode, Pattern: codePattern, MaxLength: 32, Hidden: true},
 				// The values and rules come from the schema file (catalog.go).
 				{Name: "status", Title: "Status", Type: TypeChoice, Required: true},
 				{Name: "activatedAt", Title: "Activated", Type: TypeDateTime},
 				{Name: "doneAt", Title: "Done", Type: TypeDateTime},
 				{Name: "cancelledAt", Title: "Cancelled", Type: TypeDateTime},
 				{Name: "message", Title: "Message", Type: TypeString, MinLength: 1, MaxLength: 1000},
+				{Name: "decision", Title: "Decision", Type: TypeChoice, Options: decisions, Hidden: true},
+				{Name: "decidedBy", Title: "Decided by", Type: TypeString, MinLength: 1, MaxLength: 200, Hidden: true},
+				{Name: "decidedAt", Title: "Decided", Type: TypeDateTime, Hidden: true},
+				{Name: "loopDone", Title: "Records done", Type: TypeInt, Hidden: true},
+				{Name: "loopTotal", Title: "Records", Type: TypeInt, Hidden: true},
 			},
 			standardFields,
 		)),
 		DefaultSort: []Sort{{Field: "run", Desc: true}, {Field: "seq"}},
 		Search:      []string{"run", "step", "title", "message"},
+		// The answers of an approval, by the names of its questions.
+		Omitted: []string{"params"},
 	}
 }

@@ -42,15 +42,19 @@ func myTaskList() *List {
 				{Name: "message", Title: "Message", Type: TypeString, MinLength: 1, MaxLength: 1000},
 				{Name: "assignTo", Title: "Assigned to", Type: TypeCodes, Pattern: codePattern, MaxLength: 32, Hidden: true},
 				{Name: "record", Title: "Record", Type: TypeString, Hidden: true},
+				// An approval is done with the function Approve.
+				{Name: "type", Title: "Type", Type: TypeChoice, Options: stepTypes, Hidden: true},
 			},
 			standardFields,
 		)),
 		DefaultSort: []Sort{{Field: "activatedAt"}},
 		Search:      []string{"key", "title", "run", "workflow"},
 		Opens:       &Opens{List: "list", Record: "record", Key: "key"},
-		Omitted:     []string{"step", "seq", "type", "doneAt", "cancelledAt"},
+		Omitted: []string{"step", "seq", "doneAt", "cancelledAt", "parent", "decision", "decidedBy", "decidedAt", "params",
+			"loopDone", "loopTotal"},
 		stages:      myTaskStages(),
 		scope:       &rowScope{filter: assignedFilter, holds: assignedHolds},
+		Actions:     []Action{approveTaskAction},
 	}
 }
 

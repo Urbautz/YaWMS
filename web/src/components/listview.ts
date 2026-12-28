@@ -88,6 +88,7 @@ import {
   type ListMeta,
   type RecordAction,
   type Row,
+  type ActionResult,
   type SaveResult,
   type Scalar,
   type Target,
@@ -219,7 +220,7 @@ export async function call<T>(method: "GET" | "POST", url: string, body?: unknow
 }
 
 /** res, after telling the bell and My tasks about the run steps it completed. */
-function tasksOf(res: SaveResult): SaveResult {
+function tasksOf<T extends { completed?: CompletedStep[] }>(res: T): T {
   announceTasks(res.completed);
   return res;
 }
@@ -242,7 +243,7 @@ export function remoteSource(id: string): DataSource {
     // Rules give their messages in the content language, and days of datetimes in the time zone.
     save: async (req) => tasksOf(need(await call<SaveResult>("POST", `${base}/save`, { ...req, timeZone, lang }))),
     action: async (name, rowId, version, params) =>
-      tasksOf(need(await call<SaveResult>("POST", `${base}/action/${encodeURIComponent(name)}`, { id: rowId, version, ...(params !== undefined ? { params } : {}) }))),
+      tasksOf(need(await call<ActionResult>("POST", `${base}/action/${encodeURIComponent(name)}`, { id: rowId, version, ...(params !== undefined ? { params } : {}) }))),
     actionData: async (name, rowId) =>
       need(await call<{ data: unknown }>("GET", `${base}/action/${encodeURIComponent(name)}/${encodeURIComponent(rowId)}`)).data,
     delete: async (id, version) => {
@@ -485,7 +486,7 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
     let stop = false;
     const stopAction: MessageAction = { label: multiStrings.stop, run: () => (stop = true) };
     const total = rows.length;
-    const o = await runOnRows(rows, async (r) => (await act(a.name, r.id, r.version ?? 0)).row, {
+    const o = await runOnRows(rows, async (r) => (await act(a.name, r.id, r.version ?? 0)).row ?? r, {
       progress: (done) => messageBar.progress(multiStrings.progress(a.title, done, total), done / total, stop ? undefined : stopAction),
       stopped: () => stop,
       fatal: (err) => err instanceof DataError && (sessionCodes.has(err.code) || err.code === "network" || err.code === "forbidden"),
@@ -875,6 +876,15 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
     announceChange(meta.id, root, { rows });
   });
 
+  // An action took the record out of the list (an approved task).
+  record.addEventListener("left", (ev) => {
+    const { row, message, completed } = (ev as CustomEvent<{ row: Row; message: string; completed?: CompletedStep[] }>).detail;
+    messageBar.ok(withCompleted(message, completed));
+    grid.clearSelection();
+    closePanel();
+    grid.reload(true);
+    announceChange(meta.id, root, { deleted: [row.id] });
+  });
   record.addEventListener("deleted", (ev) => {
     const { row } = (ev as CustomEvent<{ row: Row }>).detail;
     messageBar.ok(strings.deleted(label(row)));

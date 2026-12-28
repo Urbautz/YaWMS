@@ -130,7 +130,7 @@ func (c *Catalog) countRef(l *List, ref string) (Reference, *List, bool) {
 		return Reference{}, nil, false
 	}
 	for _, r := range l.References {
-		if r.List == list && r.Field == field {
+		if r.List == list && r.Field == field && !r.Siblings {
 			target, ok := c.lists[r.List]
 			return r, target, ok
 		}

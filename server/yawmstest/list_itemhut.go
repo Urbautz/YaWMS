@@ -193,8 +193,11 @@ func listItemHUTypes(t *TB) {
 	if err := del(items, acmeBox); err != nil {
 		t.Errorf("delete Box-1 of ACME: %v", err)
 	}
-	want := list.Relation{List: store.CollItemHUT, Field: "sku", Title: "HU types", With: map[string]string{"company": "company"}}
-	if rel := items.Meta().Related; len(rel) != 1 || !reflect.DeepEqual(rel[0], want) {
+	want := []list.Relation{
+		{List: store.CollItemHUT, Field: "sku", Title: "HU types", With: map[string]string{"company": "company"}},
+		{List: store.CollItem, Field: "family", Title: "Family", With: map[string]string{"company": "company"}, Siblings: true},
+	}
+	if rel := items.Meta().Related; !reflect.DeepEqual(rel, want) {
 		t.Errorf("related = %+v", rel)
 	}
 	if entries.CompanyField != "company" {

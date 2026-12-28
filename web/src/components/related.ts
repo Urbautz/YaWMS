@@ -44,6 +44,7 @@ import type { View } from "./newtab.ts";
 /** All user-visible strings of the related lists, ready for the i18n catalog. */
 const strings = {
   loading: "Loading …",
+  none: "None.",
   failed: "The list could not be loaded.",
   notAvailable: "This list is not available.",
   retry: "Try again",
@@ -75,6 +76,8 @@ export interface Scope {
   value: string;
   /** Further fields of the related list and their values, e.g. company: OWN (Relation.with). */
   with?: Record<string, string>;
+  /** A record left out, by its key field and key: the record itself among its siblings (Relation.siblings). */
+  not?: { field: string; value: string };
   /** The record, for the user: "FORKLIFT · Forklift". */
   label: string;
   /** The record's list, e.g. base.devicetype: where Back leads without the list's tab. */
@@ -116,6 +119,7 @@ export function scopedSource(source: DataSource, scope: () => Scope): DataSource
     const s = scope();
     const cond: FilterCondition = { field: s.field, op: "eq", value: s.value };
     const more = Object.entries(s.with ?? {}).map(([field, value]): FilterCondition => ({ field, op: "eq", value }));
+    if (s.not) more.push({ field: s.not.field, op: "ne", value: s.not.value });
     // One item before the user's filter, whose paths start at 1 (userPath).
     const first: FilterNode = more.length > 0 ? { op: "and", items: [cond, ...more] } : cond;
     return { op: "and", items: filter && filter.items.length > 0 ? [first, filter] : [first] };
@@ -149,7 +153,7 @@ function userPath(err: unknown): unknown {
 
 /** The filter limits left to the user beside the scope's conditions (scopedSource): a level and the conditions less. */
 export function scopedLimits(limits: Limits, scope?: Scope): Limits {
-  const conditions = 1 + Object.keys(scope?.with ?? {}).length;
+  const conditions = 1 + Object.keys(scope?.with ?? {}).length + (scope?.not ? 1 : 0);
   return { ...limits, maxDepth: Math.max(1, limits.maxDepth - 1), maxConditions: Math.max(1, limits.maxConditions - conditions) };
 }
 
@@ -160,6 +164,8 @@ export function sameScope(a: Scope, b: Scope): boolean {
   return (
     a.field === b.field &&
     a.value === b.value &&
+    a.not?.field === b.not?.field &&
+    a.not?.value === b.not?.value &&
     Object.keys(wa).length === Object.keys(wb).length &&
     Object.entries(wa).every(([k, v]) => wb[k] === v)
   );
@@ -222,7 +228,16 @@ function relatedTab(meta: ListMeta, rel: Relation, host: RelatedHost): RelatedTa
     show(container, row) {
       const key = row[meta.key];
       if (typeof key !== "string" || key === "") return;
-      const scope: Scope = { field: rel.field, value: key, label: recordName(row, meta.key, meta.label) || key, list: meta.id };
+      // Siblings: the others with the record's value of the field (its family).
+      const value = rel.siblings ? row[rel.field] : key;
+      if (typeof value !== "string" || value === "") {
+        latest = undefined;
+        list = undefined;
+        container.replaceChildren(note(strings.none));
+        return;
+      }
+      const scope: Scope = { field: rel.field, value, label: recordName(row, meta.key, meta.label) || key, list: meta.id };
+      if (rel.siblings) scope.not = { field: meta.key, value: key };
       if (rel.with) {
         scope.with = {};
         for (const [there, here] of Object.entries(rel.with)) {
@@ -396,8 +411,13 @@ function embeddedList(container: HTMLElement, meta: ListMeta, rel: Relation, fir
     if (a.confirm && !window.confirm(a.confirm.replace("%s", name))) return;
     try {
       const { row: saved, secret } = await source.action(a.name, row.id, row.version ?? 0);
-      grid.updateRow(saved);
-      announceChange(meta.id, root, { rows: [saved] });
+      if (saved) {
+        grid.updateRow(saved);
+        announceChange(meta.id, root, { rows: [saved] });
+      } else {
+        grid.reload(true);
+        announceChange(meta.id, root, { deleted: [row.id] });
+      }
       messageBar.ok(strings.actionDone(a.title, name));
       if (secret) await showSecret(a.title, name, secret);
     } catch (err) {

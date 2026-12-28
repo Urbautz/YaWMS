@@ -1176,6 +1176,9 @@ export class YawmsRecord extends HTMLElement {
     chips.className = "rec-chips";
     const upper = f.refersTo !== undefined;
     const codes = () => toCodes(this.values[f.name]);
+    // A field naming properties of a list (fieldOf): those properties, keys included (match, queueBy).
+    const lf = f.fieldOf && this.cfg.listFields ? this.propertiesOf(String(this.current(f.fieldOf) ?? "")) : undefined;
+    const properties = (): Suggestion[] => (lf ? propertyChoices(lf, true) : []);
     const set = (next: string[]) => {
       this.setValue(f, next, wrap, help);
       renderChips();
@@ -1244,7 +1247,10 @@ export class YawmsRecord extends HTMLElement {
         const all: Suggestion[] = f.all && (search === "" || codeText(allCodes).toLowerCase().includes(search.toLowerCase())) ? [{ value: allCodes, label: codeText(allCodes) }] : [];
         let found: Suggestion[];
         if (f.refersTo && targets) found = (await targets(f.name, search, signal)).map((t) => ({ value: t.code, label: t.code, hint: t.name }));
-        else {
+        else if (f.fieldOf) {
+          const s = search.toLowerCase();
+          found = properties().filter((o) => s === "" || o.value.toLowerCase().includes(s) || o.label.toLowerCase().includes(s));
+        } else {
           const s = search.toLowerCase();
           found = (f.options ?? [])
             .filter((o) => s === "" || o.value.toLowerCase().includes(s) || o.title.toLowerCase().includes(s))
@@ -1265,6 +1271,13 @@ export class YawmsRecord extends HTMLElement {
           if (f.refersTo) {
             const found = targets ? await targets(f.name, search, signal, maxPickTargets) : [];
             return { items: found.map((t) => ({ value: t.code, hint: t.name })), more: found.length >= maxPickTargets };
+          }
+          if (f.fieldOf) {
+            const s = search.toLowerCase();
+            const items = properties()
+              .filter((o) => s === "" || o.value.toLowerCase().includes(s) || o.label.toLowerCase().includes(s))
+              .map((o) => ({ value: o.value, hint: o.label }));
+            return { items, more: false };
           }
           return { items: optionItems(f, search), more: false };
         },
@@ -1901,6 +1914,11 @@ export class YawmsRecord extends HTMLElement {
       const { row: saved, secret, completed } = result;
       this.busy = false;
       this.history = undefined;
+      if (!saved) {
+        // The record left the list with the action.
+        this.dispatchEvent(new CustomEvent("left", { detail: { row, message: strings.actionDone(a.title, name), completed } }));
+        return;
+      }
       this.show(saved);
       if (dialog) this.cfg.related?.[this.relatedOpen]?.refresh?.();
       this.dispatchEvent(new CustomEvent("saved", { detail: { row: saved, created: false, message: strings.actionDone(a.title, name), completed } }));
@@ -2294,9 +2312,9 @@ function saveProblem(err: unknown): string {
 /** The fields the store manages (list.standardFields): not changes of their own in the history. Other read-only fields are, e.g. those only YaWMS writes. */
 const storeFields = new Set(["createdAt", "updatedAt", "version"]);
 
-/** The properties of lf that can be set, by title (with the name where two have the same). */
-function propertyChoices(lf: ListFields): Suggestion[] {
-  const fields = lf.fields.filter((f) => !f.readOnly && !f.immutable && f.type !== "condition");
+/** The properties of lf that can be set (or, with keys, also those set only at creation), by title (with the name where two have the same). */
+function propertyChoices(lf: ListFields, keys = false): Suggestion[] {
+  const fields = lf.fields.filter((f) => !f.readOnly && (keys || !f.immutable) && f.type !== "condition");
   const titles = new Map<string, number>();
   for (const f of fields) titles.set(f.title, (titles.get(f.title) ?? 0) + 1);
   return fields.map((f) => ({ value: f.name, label: (titles.get(f.title) ?? 0) > 1 ? `${f.title} (${f.name})` : f.title, hint: f.name }));

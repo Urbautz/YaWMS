@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Urbautz/YaWMS/server/internal/list"
 	"github.com/Urbautz/YaWMS/server/internal/store"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
@@ -19,6 +20,7 @@ func init() {
 	register("store.upgradeSelector", tbAction(storeUpgradeSelector))
 	register("store.upgradeHUType", tbAction(storeUpgradeHUType))
 	register("store.upgradeWorkflowRun", tbAction(storeUpgradeWorkflowRun))
+	register("store.upgradeWorkflowFamily", tbAction(storeUpgradeWorkflowFamily))
 	register("store.roleUpgradeV3", tbAction(storeRoleUpgradeV3))
 }
 
@@ -339,6 +341,86 @@ func storeUpgradeWorkflowRun(t *TB) {
 	}
 	if n, err := db.Collection(store.CollItem+".history").CountDocuments(ctx, bson.D{e("changedBy", store.ActorDad)}); err != nil || n != 1 {
 		t.Errorf("history entries: %d, %v", n, err)
+	}
+}
+
+// storeUpgradeWorkflowFamily: v2 of base.workflowtrigger makes the property
+// of a change trigger its one property (fields) and leaves the others; v4 of
+// base.workflowstep creates Maintain item family, with its trigger and its
+// steps. Running them again changes nothing.
+func storeUpgradeWorkflowFamily(t *TB) {
+	ctx, db := testDB(t)
+	defs := loadDefs(t)
+	ensure(t, ctx, db, defs)
+	s := store.New(db, defs)
+	at := time.Date(2026, 12, 27, 8, 0, 0, 0, time.UTC)
+	trigger := func(code, event, field string) bson.D {
+		d := bson.D{e("_id", bson.NewObjectID()), e("code", code), e("workflow", "OLD"), e("list", store.CollItem), e("event", event)}
+		if field != "" {
+			d = append(d, e("field", field))
+		}
+		return append(d, e("onePerObject", true), e("active", true), e("createdAt", at), e("updatedAt", at), e("version", int64(1)))
+	}
+	// As v1 wrote them, before the validator of v2 was in place.
+	if _, err := db.Collection(store.CollWorkflowTrigger).InsertMany(ctx, []any{trigger("OLD_CHANGED", store.EventChange, "abcClass"),
+		trigger("OLD_CREATED", store.EventCreate, "")}, options.InsertMany().SetBypassDocumentValidation(true)); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := upgradeWorkflowTrigger(ctx, s, 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for code, want := range map[string]struct {
+		fields  []string
+		version int64
+	}{"OLD_CHANGED": {[]string{"abcClass"}, 2}, "OLD_CREATED": {nil, 1}} {
+		var d bson.D
+		if err := db.Collection(store.CollWorkflowTrigger).FindOne(ctx, bson.D{e("code", code)}).Decode(&d); err != nil {
+			t.Fatal(err)
+		}
+		r := list.EncodeRow(d)
+		if _, has := r["field"]; has || !slices.Equal(rowCodes(r["fields"]), want.fields) || r["version"] != want.version {
+			t.Errorf("%s upgraded: %v", code, r)
+		}
+	}
+
+	for range 2 {
+		if err := upgradeWorkflowStep(ctx, s, 3); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var steps []struct {
+		Code   string `bson:"code"`
+		Type   string `bson:"type"`
+		Parent string `bson:"parent"`
+	}
+	cur, err := db.Collection(store.CollWorkflowStep).Find(ctx, bson.D{e("workflow", store.MaintainFamilyWorkflow)}, options.Find().SetSort(bson.D{e("seq", 1)}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cur.All(ctx, &steps); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, st := range steps {
+		got = append(got, st.Code+"="+st.Type+"/"+st.Parent)
+	}
+	if want := []string{"FAMILY_APPROVE=approval/", "FAMILY_ITEMS=loop/", "FAMILY_COPY=copy/FAMILY_ITEMS", "FAMILY_HUTS=loop/FAMILY_ITEMS",
+		"FAMILY_HUT_UPSERT=upsert/FAMILY_HUTS"}; !slices.Equal(got, want) {
+		t.Errorf("steps = %v, want %v", got, want)
+	}
+	var tr struct {
+		Fields  []string `bson:"fields"`
+		QueueBy []string `bson:"queueBy"`
+		Version int64    `bson:"version"`
+	}
+	if err := db.Collection(store.CollWorkflowTrigger).FindOne(ctx, bson.D{e("code", "FAMILY_CHANGED")}).Decode(&tr); err != nil ||
+		!slices.Contains(tr.Fields, "grossWeightMg") || !slices.Equal(tr.QueueBy, []string{"company", "family"}) || tr.Version != 1 {
+		t.Errorf("FAMILY_CHANGED = %+v, %v", tr, err)
+	}
+	if n, err := db.Collection(store.CollWorkflow).CountDocuments(ctx, bson.D{e("code", store.MaintainFamilyWorkflow)}); err != nil || n != 1 {
+		t.Errorf("Maintain item family: %d, %v", n, err)
 	}
 }
 

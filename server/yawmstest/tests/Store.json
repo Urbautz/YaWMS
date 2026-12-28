@@ -96,6 +96,11 @@
       "action": "store.upgradeWorkflowRun"
     },
     {
+      "name": "upgradeWorkflowFamily",
+      "title": "v2 of base.workflowtrigger makes the property of a change trigger its one property (fields) and leaves the o…",
+      "action": "store.upgradeWorkflowFamily"
+    },
+    {
       "name": "roleUpgradeV3",
       "title": "permissions in another format than <menu point>:<right> are removed, through a versioned update; valid ones…",
       "action": "store.roleUpgradeV3"

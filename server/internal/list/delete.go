@@ -101,6 +101,9 @@ func (en *Engine) Delete(ctx context.Context, l *List, req DeleteRequest, actor 
 	if key := lookup(doc, l.Key); key != nil {
 		var uses []Use
 		for _, ref := range l.References {
+			if ref.Siblings {
+				continue
+			}
 			filter := bson.D{{Key: ref.Field, Value: key}}
 			for _, there := range slices.Sorted(maps.Keys(ref.With)) {
 				filter = append(filter, bson.E{Key: there, Value: lookup(doc, ref.With[there])})

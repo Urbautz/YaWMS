@@ -180,10 +180,10 @@ func listWorkflows(t *TB) {
 		t.Errorf("same sequence: %v", err)
 	}
 	if _, err := saveRow(ctx, en, get(store.CollWorkflowTrigger), list.SaveRequest{Values: values(t, `{"code":"ABC_X","workflow":"ABC","list":"mas.item","event":"change"}`)},
-		"user:test"); !refused(err, "field", list.ReasonRequired) {
+		"user:test"); !refused(err, "fields", list.ReasonRequired) {
 		t.Errorf("change trigger without property: %v", err)
 	}
-	save(get(store.CollWorkflowTrigger), `{"code":"ABC_CHANGED","workflow":"ABC","list":"mas.item","event":"change","field":"abcClass","onePerObject":true}`)
+	save(get(store.CollWorkflowTrigger), `{"code":"ABC_CHANGED","workflow":"ABC","list":"mas.item","event":"change","fields":["abcClass"],"onePerObject":true}`)
 
 	item = change(items, item, `{"gtin":"123"}`)
 	if len(runsOf(item)) != 1 {
@@ -221,7 +221,7 @@ func listWorkflows(t *TB) {
 	save(get(store.CollWorkflow), `{"code":"BAD","description":"Cannot be done"}`)
 	save(get(store.CollWorkflowStep), `{"code":"BAD_TYPE","workflow":"BAD","seq":1,"title":"Gone type","type":"systemAction","list":"mas.item",
 		"set":[{"field":"itemType","value":"BEV_NONALCOHOLIC"}]}`)
-	save(get(store.CollWorkflowTrigger), `{"code":"BAD_CHANGED","workflow":"BAD","list":"mas.item","event":"change","field":"nestable","onePerObject":false}`)
+	save(get(store.CollWorkflowTrigger), `{"code":"BAD_CHANGED","workflow":"BAD","list":"mas.item","event":"change","fields":["nestable"],"onePerObject":false}`)
 	if _, err := db.Collection(store.CollItemType).UpdateOne(ctx, bson.D{{Key: "code", Value: "BEV_NONALCOHOLIC"}}, bson.D{{Key: "$set", Value: bson.D{{Key: "assignable", Value: false}}}}); err != nil {
 		t.Fatal(err)
 	}

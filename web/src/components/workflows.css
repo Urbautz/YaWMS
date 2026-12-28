@@ -82,6 +82,76 @@
   margin-top: var(--sp-2);
 }
 
+/* The dialog of Approve (workflowapproval.ts) */
+.wfa-changes {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-sm);
+
+  & th,
+  & td {
+    padding: var(--sp-1) var(--sp-2);
+    border-bottom: 1px solid var(--c-border);
+    text-align: left;
+    font-variant-numeric: tabular-nums;
+  }
+
+  & thead th {
+    color: var(--c-text-muted);
+    font-weight: 600;
+  }
+
+  & tbody th {
+    font-weight: normal;
+  }
+
+  & .wfa-after {
+    font-weight: 600;
+  }
+}
+
+.wfa-loops {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+
+  & li {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--sp-4);
+  }
+}
+
+.wfa-count {
+  color: var(--c-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.wfa-params {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.wfa-param {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  cursor: pointer;
+
+  /* Not the size of the text inputs (base.css) */
+  & input[type="checkbox"] {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    accent-color: var(--c-accent);
+  }
+}
+
 .wf-runs {
   display: flex;
   flex-direction: column;
@@ -176,13 +246,28 @@
   }
 
   &.wf-waiting,
-  &.wf-cancelled {
+  &.wf-cancelled,
+  &.wf-skipped {
     color: var(--c-text-faint);
   }
 
-  &.wf-cancelled > span:last-of-type {
+  &.wf-cancelled > span:last-of-type,
+  &.wf-skipped > span:last-of-type {
     text-decoration: line-through;
   }
+
+  /* A step in a loop, under its loop */
+  &.wf-nested {
+    padding-left: calc(var(--wf-depth, 1) * var(--sp-5));
+  }
+}
+
+.wf-detail {
+  grid-column: 2;
+  margin: 0;
+  color: var(--c-text-muted);
+  font-size: var(--fs-xs);
+  font-weight: normal;
 }
 
 .wf-message {

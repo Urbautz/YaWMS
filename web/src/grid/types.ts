@@ -234,6 +234,8 @@ export interface Relation {
   title: string;
   /** Further fields of the related list equal to fields of the record (related field → field of the record), e.g. the company of an SKU. */
   with?: Record<string, string>;
+  /** The records of the same list with the same value of field as the record, not the record itself: e.g. the items of a family. */
+  siblings?: boolean;
 }
 
 /** A group of the filter: its items combined with and/or, possibly negated (brackets). */
@@ -379,6 +381,11 @@ export interface SaveResult {
   completed?: CompletedStep[];
 }
 
+/** What an action gives: as a save, but row is null when the record left the list with it (an approved task leaves My tasks). */
+export interface ActionResult extends Omit<SaveResult, "row"> {
+  row: Row | null;
+}
+
 /** A workflow run step that a save or an action completed; runDone: it was the last one. */
 export interface CompletedStep {
   run: string;
@@ -400,7 +407,7 @@ export interface DataSource {
   row(id: string, asOf?: string): Promise<Row>;
   save(req: SaveRequest): Promise<SaveResult>;
   /** Runs the action name on record id, if it is still at version, with its dialog's params; rejects like save (also "locked"). */
-  action?(name: string, id: string, version: number, params?: unknown): Promise<SaveResult>;
+  action?(name: string, id: string, version: number, params?: unknown): Promise<ActionResult>;
   /** The data of the dialog of action name for record id (RecordAction.dialog). */
   actionData?(name: string, id: string): Promise<unknown>;
   /** Deletes a record that is still at version; rejects with "inUse" (details.uses) if others refer to it. */
