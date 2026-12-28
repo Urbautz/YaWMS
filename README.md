@@ -1,5 +1,7 @@
 # YaWMS
-Yet Another WMS: a warehouse management system. One Go binary plus MongoDB; the web front end is built in and served by the binary.
+Yet Another WMS: a warehouse management system. 
+AI Built - AI Ready - Configure as you need - Low Code Workflow engine - Minimal external depencies.
+Go. Go Fast.
 
 ## Getting started
 
