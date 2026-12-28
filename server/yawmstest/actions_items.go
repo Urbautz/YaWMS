@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"slices"
 	"strings"
 	"sync"
@@ -475,6 +476,7 @@ type taskParams struct {
 	Count   *int     `json:"count"`   // tasks expected; missing: the items of the cases that have it
 	Users   []string `json:"users"`   // users who work in parallel, in the step's role; missing: the step's user
 	Workers int      `json:"workers"` // sessions of each user
+	Window  int      `json:"window"`  // a user picks at random among this many next open tasks; missing: 20
 }
 
 // myTasks reads the tasks titled title of the session's My tasks.
@@ -483,11 +485,12 @@ func myTasks(ctx context.Context, s *Session, title string) ([]Row, error) {
 }
 
 // workTasks works through the tasks titled p.Title: do saves a task's item
-// and returns the steps the answer completed. The users all work at once,
-// down the same list from its top, as people who share a task list do, so
-// they race for the tasks: a task another user has done is skipped, and a
-// save that loses the race is no error. Each task must be completed exactly
-// once.
+// and returns the steps the answer completed. The users all work at once
+// on the same list, as people who share a task list do: each session picks
+// at random one of the next p.Window open tasks its user has not tried yet,
+// so the users sometimes race for a task: a task another user has done is
+// skipped, and a save that loses the race is no error. Each task must be
+// completed exactly once.
 func workTasks(ctx context.Context, t *T, p taskParams, want int, do func(ctx context.Context, s *Session, g *genItem, item Row) ([]Completed, error)) error {
 	items, err := itemsOf(t)
 	if err != nil {
@@ -535,23 +538,58 @@ func workTasks(ctx context.Context, t *T, p taskParams, want int, do func(ctx co
 	}
 	var mu sync.Mutex
 	completions := map[string][]string{} // item id → the users whose save completed the step
+	window := p.Window
+	if window <= 0 {
+		window = 20
+	}
+	closed := map[string]bool{}      // item id → its task is done, as far as the users have seen
+	untried := map[string][]string{} // user → the item ids of the tasks the user has not tried, in list order
+	for _, u := range users {
+		for _, task := range tasks {
+			untried[u] = append(untried[u], Str(task["record"]))
+		}
+	}
+	// pick takes for u one of the next window open tasks u has not tried,
+	// at random; "" when there is none.
+	pick := func(u string) string {
+		mu.Lock()
+		defer mu.Unlock()
+		ids := slices.DeleteFunc(untried[u], func(id string) bool { return closed[id] })
+		if len(ids) == 0 {
+			untried[u] = ids
+			return ""
+		}
+		k := rand.IntN(min(window, len(ids)))
+		id := ids[k]
+		untried[u] = slices.Delete(ids, k, k+1)
+		return id
+	}
+	markClosed := func(id string) {
+		mu.Lock()
+		closed[id] = true
+		mu.Unlock()
+	}
 	start := make(chan struct{})
 	var wg sync.WaitGroup
 	errs := make([]error, len(users))
 	for k, u := range users {
-		order := tasks
 		tl := tallies[u]
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			<-start
-			errs[k] = Parallel(ctx, sessions[u], len(order), func(ctx context.Context, i int, s *Session) error {
-				g := byID[Str(order[i]["record"])]
+			errs[k] = Parallel(ctx, sessions[u], len(tasks), func(ctx context.Context, _ int, s *Session) error {
+				id := pick(u)
+				if id == "" {
+					return nil
+				}
+				g := byID[id]
 				open, err := s.Count(ctx, "workflow.mytask", And(Is("title", "eq", p.Title), Is("record", "eq", g.ID)))
 				if err != nil {
 					return fmt.Errorf("%s, item %s: %w", u, g.key(), err)
 				}
 				if open == 0 {
+					markClosed(g.ID)
 					tl.skipped.Add(1)
 					return nil
 				}
@@ -573,6 +611,7 @@ func workTasks(ctx context.Context, t *T, p taskParams, want int, do func(ctx co
 				}
 				tl.done.Add(1)
 				mu.Lock()
+				closed[g.ID] = true
 				completions[g.ID] = append(completions[g.ID], u)
 				mu.Unlock()
 				return nil
