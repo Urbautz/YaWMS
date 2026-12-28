@@ -30,10 +30,18 @@ $new = Join-Path $bin 'yawms-new.exe'
 
 if (-not $SkipWeb) {
     Push-Location (Join-Path $PSScriptRoot 'web')
+    # npm writes to stderr even when it succeeds; where that output is
+    # captured, Windows PowerShell 5.1 would stop on it. The exit code says
+    # whether it failed.
+    $eap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
     try {
         npm run build
         if ($LASTEXITCODE -ne 0) { throw 'The web build failed.' }
-    } finally { Pop-Location }
+    } finally {
+        $ErrorActionPreference = $eap
+        Pop-Location
+    }
 }
 
 Push-Location (Join-Path $PSScriptRoot 'server')

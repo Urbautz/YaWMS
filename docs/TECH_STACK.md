@@ -131,6 +131,7 @@ Resolvers stay thin: they call into `internal/domain` and keep no business logic
 |------|--------|-------|
 | Language | **TypeScript** (strict mode) | |
 | UI model | **Native Web Components** (Custom Elements, plain DOM) | No UI framework. A small in-house base class handles attribute/property sync, rendering and cleanup. |
+| Diagrams | **In-house SVG drawing** of workflows and runs (`components/workflowdiagram.ts`: model and layout as plain data, unit-tested; `workflowdiagramview.ts`: the SVG) | Workflows are sequences with nested loops, so they need no general graph layout. Every node is an element of our own, so the drawing can become an editor. A diagram library (Mermaid: about 3 MB with d3 and dagre) would need inline styles, which the Content-Security-Policy does not allow. |
 | Tables | **In-house data grid `<yawms-grid>`** | **Every** tabular view uses this one component. It is built in-house as a standalone module with no dependencies; see §5.3. |
 | GraphQL client | In-house: a thin `fetch` wrapper plus a native `WebSocket` client for `graphql-transport-ws` | Roughly a few hundred lines. No Apollo or urql. |
 | TS types from schema | Small Go generator (in `tools/`) built on `gqlparser`, which gqlgen already depends on | Generates TS types for the schema and operations. Avoids the large `graphql-codegen` dependency tree. |

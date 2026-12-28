@@ -99,6 +99,7 @@ import { conditionFields, listFields } from "./conditions.ts";
 import { type MessageAction, messageBar } from "./messagebar.ts";
 import { strings as multiStrings, outcomeMessage, runOnRows } from "./multiaction.ts";
 import { followNotes, noteEvents, noteTabs } from "./notes.ts";
+import { diagramTabs } from "./workflowdiagramview.ts";
 import { workflowTabs } from "./workflows.ts";
 import { type OpenRelated, relatedTabs, type Scope, scopedFields, scopedLimits, scopedSource, scopeTitle } from "./related.ts";
 import { putOnScratchpad, scratchpadObject } from "./scratchpad.ts";
@@ -602,6 +603,7 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
       scratchpad: (row, withRemark) => void putOnScratchpad(scratchpadObject(meta, row), meta.title, withRemark),
       related: [
         ...workflowTabs(meta, host.openRecord ? { openRecord: host.openRecord } : {}),
+        ...diagramTabs(meta, host.openRecord ? { openRecord: host.openRecord } : {}),
         ...noteTabs(meta),
         ...relatedTabs(meta, {
           ...(host.openRecord ? { openRecord: host.openRecord } : {}),

@@ -39,6 +39,7 @@ import type { View } from "./newtab.ts";
 import { actionDialogs } from "./actiondialogs.ts";
 import { conditionFields, listFields } from "./conditions.ts";
 import { followNotes, noteEvents, noteTabs } from "./notes.ts";
+import { diagramTabs } from "./workflowdiagramview.ts";
 import { workflowTabs } from "./workflows.ts";
 import { type OpenRelated, relatedTabs } from "./related.ts";
 import { putOnScratchpad, scratchpadObject } from "./scratchpad.ts";
@@ -194,6 +195,7 @@ export function renderRecordTab(panel: HTMLElement, template: HTMLTemplateElemen
         : {
             related: [
               ...workflowTabs(meta, host.openRecord ? { openRecord: host.openRecord } : {}),
+              ...diagramTabs(meta, host.openRecord ? { openRecord: host.openRecord } : {}),
               ...noteTabs(meta),
               ...relatedTabs(meta, {
                 ...(host.openRecord ? { openRecord: host.openRecord } : {}),

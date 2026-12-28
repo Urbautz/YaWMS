@@ -277,3 +277,130 @@
   font-size: var(--fs-xs);
   font-weight: normal;
 }
+
+/* The diagram of a workflow or a run (workflowdiagramview.ts) */
+.wfd-box {
+  overflow: auto;
+  padding: var(--sp-2) 0;
+}
+
+.wfd-svg {
+  display: block;
+  margin: 0 auto;
+  font-family: inherit;
+}
+
+.wfd-node > :is(rect, polygon) {
+  fill: var(--c-surface-2);
+  stroke: var(--c-border-strong);
+  stroke-width: 1.5;
+}
+
+.wfd-node text {
+  fill: var(--c-text);
+}
+
+.wfd-kind {
+  fill: var(--c-text-faint);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.wfd-title {
+  font-weight: 600;
+}
+
+.wfd-note {
+  fill: var(--c-text-muted);
+}
+
+.wfd-inner {
+  stroke: var(--c-border-strong);
+  stroke-width: 1;
+}
+
+.wfd-trigger > rect {
+  fill: var(--c-surface-3);
+}
+
+.wfd-approval > polygon {
+  stroke: var(--c-mark-blue);
+}
+
+.wfd-loop > rect {
+  fill: var(--c-surface);
+  stroke-dasharray: 6 4;
+}
+
+.wfd-end > rect {
+  fill: var(--c-surface-3);
+}
+
+.wfd-edge {
+  fill: none;
+  stroke: var(--c-text-faint);
+  stroke-width: 1.5;
+}
+
+.wfd-back {
+  stroke-dasharray: 4 3;
+}
+
+.wfd-arrowhead {
+  fill: var(--c-text-faint);
+}
+
+.wfd-edge-label {
+  fill: var(--c-text-faint);
+}
+
+/* A run's steps, by status */
+.wfd-done > :is(rect, polygon) {
+  stroke: var(--c-mark-green);
+}
+
+.wfd-active > :is(rect, polygon),
+.wfd-wip > :is(rect, polygon) {
+  fill: var(--c-accent-soft);
+  stroke: var(--c-accent);
+  stroke-width: 2.5;
+}
+
+.wfd-cancelled > :is(rect, polygon) {
+  stroke: var(--c-danger);
+}
+
+.wfd-waiting,
+.wfd-skipped,
+.wfd-inactive {
+  & > :is(rect, polygon) {
+    stroke-dasharray: 4 3;
+  }
+
+  & text,
+  & .wfd-note {
+    fill: var(--c-text-faint);
+  }
+}
+
+.wfd-skipped .wfd-title {
+  text-decoration: line-through;
+}
+
+/* A step or trigger that opens */
+.wfd-link {
+  cursor: pointer;
+
+  &:hover > :is(rect, polygon) {
+    stroke: var(--c-accent-hover);
+  }
+
+  &:focus-visible {
+    outline: none;
+
+    & > :is(rect, polygon) {
+      stroke: var(--c-accent);
+      stroke-width: 3;
+    }
+  }
+}
