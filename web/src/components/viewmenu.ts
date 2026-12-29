@@ -287,7 +287,7 @@ export function savedMenus(host: SavedMenuHost): SavedMenus {
   /** The Save as dialog: name, share, defaults. */
   function openSaveDialog(kind: SavedKind, vl: ViewList, active: SavedView | undefined): Promise<void> {
     const back = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const uid = `vm-${Math.random().toString(36).slice(2, 8)}`;
+    const uid = `vm-${window.crypto.getRandomValues(new Uint32Array(1))[0].toString(36).slice(0, 6)}`;
     const dlg = document.createElement("dialog");
     dlg.className = "sp-dialog vm-dialog";
     dlg.setAttribute("aria-labelledby", `${uid}-title`);
