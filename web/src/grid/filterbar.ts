@@ -235,7 +235,13 @@ export class YawmsFilterBar extends HTMLElement {
   private message!: HTMLElement;
   private tabs!: Partial<Record<Tab, HTMLButtonElement>>;
   private searchTimer = 0;
-  private readonly uid = `fb${Math.random().toString(36).slice(2, 8)}`;
+  private readonly uid = YawmsFilterBar.makeUid();
+
+  private static makeUid(): string {
+    const bytes = new Uint32Array(1);
+    globalThis.crypto.getRandomValues(bytes);
+    return `fb${bytes[0].toString(36).slice(0, 6)}`;
+  }
 
   configure(cfg: FilterBarConfig): void {
     this.fields = cfg.fields;
