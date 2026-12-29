@@ -1,7 +1,19 @@
 # YaWMS
 Yet Another WMS: a warehouse management system. 
-AI Built - AI Ready - Configure as you need - Low Code Workflow engine - Minimal external depencies.
-Go. Go Fast.
+
+AI Built
+
+AI Ready 
+
+Configure as you need 
+
+Low Code Workflow engine 
+
+Minimal depencies
+
+Go. 
+
+Go Fast.
 
 ## Getting started
 
