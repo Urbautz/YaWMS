@@ -128,7 +128,7 @@ func (f *front) login(w http.ResponseWriter, r *http.Request) {
 	if old != nil {
 		f.endSession(old, childGrace)
 	}
-	f.log.Info("login", "user", u.username, "session", s.id, "remote", client, "mustChangePassword", mustChange)
+	f.log.Info("login", "user", u.username, "session", s.id, "remote", client)
 
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
