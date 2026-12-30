@@ -20,11 +20,18 @@ import (
 // number ranges give the runs their codes.
 
 var (
+	// events are those of a record, which start runs; a trigger can also be a cycle.
 	events = []store.StatusValue{
 		{Value: store.EventCreate, Title: "Created"},
 		{Value: store.EventChange, Title: "Property changed"},
 		{Value: store.EventDelete, Title: "Deleted"},
 	}
+	// runEvents: a run started by time has no object.
+	runEvents     = append(slices.Clone(events), store.StatusValue{Value: store.EventCycle, Title: "Scheduled"})
+	triggerEvents = append(slices.Clone(events), store.StatusValue{Value: store.EventCycle, Title: "Every N minutes"})
+	// recordEvents: the values of events.
+	recordEvents = []string{store.EventCreate, store.EventChange, store.EventDelete}
+	// stepTypes are those of the steps for a record; a cycle does system jobs.
 	stepTypes = []store.StatusValue{
 		{Value: store.StepClientTask, Title: "Client task"},
 		{Value: store.StepSystemAction, Title: "Update object"},
@@ -33,6 +40,11 @@ var (
 		{Value: store.StepCopy, Title: "Copy changed fields"},
 		{Value: store.StepUpsert, Title: "Create or update record"},
 	}
+	allStepTypes = append(slices.Clone(stepTypes), store.StatusValue{Value: store.StepJob, Title: "System job"})
+	// recordSteps: the values of stepTypes.
+	recordSteps = []string{store.StepClientTask, store.StepSystemAction, store.StepApproval, store.StepLoop, store.StepCopy, store.StepUpsert}
+	// systemJobs: what a system job can do (package jobs).
+	systemJobs = []store.StatusValue{{Value: store.JobCleanupLogs, Title: "Delete old log entries"}}
 	// loopScopes: whose records a loop goes through.
 	loopScopes = []store.StatusValue{
 		{Value: store.ScopeObject, Title: "The run's object"},
@@ -97,7 +109,8 @@ func workflowList() *List {
 
 func workflowTriggerList() *List {
 	list := listField("List")
-	list.Immutable = true
+	list.Immutable, list.Required = true, false // a cycle has none: verifyTrigger
+	list.ShownIf, list.ShownFor = "event", recordEvents
 	return &List{
 		ID:         store.CollWorkflowTrigger,
 		Collection: store.CollWorkflowTrigger,
@@ -108,13 +121,17 @@ func workflowTriggerList() *List {
 			[]Field{codeField,
 				descriptionField,
 				workflowField,
+				{Name: "event", Title: "Event", Type: TypeChoice, Required: true, Default: store.EventCreate, Options: triggerEvents},
+				{Name: "everyMinutes", Title: "Minutes", Type: TypeInt, Min: "1", Max: "525600", ShownIf: "event", ShownFor: []string{store.EventCycle},
+					Description: "From one start to the next."},
 				list,
-				{Name: "event", Title: "Event", Type: TypeChoice, Required: true, Default: store.EventCreate, Options: events},
 				{Name: "fields", Title: "Properties", Type: TypeCodes, Pattern: fieldPattern, MaxLength: 100, FieldOf: "list",
 					ShownIf: "event", ShownFor: []string{store.EventChange}},
-				{Name: "queueBy", Title: "Queue by", Type: TypeCodes, Pattern: fieldPattern, MaxLength: 100, FieldOf: "list"},
-				{Name: "onePerObject", Title: "Only one per object", Type: TypeBool, Required: true, Default: true},
-				{Name: "when", Title: "Applies when", Type: TypeCondition, MinLength: 1, MaxLength: maxConditionLen, ConditionOf: "list"},
+				{Name: "queueBy", Title: "Queue by", Type: TypeCodes, Pattern: fieldPattern, MaxLength: 100, FieldOf: "list",
+					ShownIf: "event", ShownFor: recordEvents},
+				{Name: "onePerObject", Title: "Only one per object", Type: TypeBool, Default: true, ShownIf: "event", ShownFor: recordEvents},
+				{Name: "when", Title: "Applies when", Type: TypeCondition, MinLength: 1, MaxLength: maxConditionLen, ConditionOf: "list",
+					ShownIf: "event", ShownFor: recordEvents},
 				activeField,
 			},
 			standardFields,
@@ -125,18 +142,26 @@ func workflowTriggerList() *List {
 		References: []Reference{
 			{Collection: store.CollWorkflowRun, Field: "trigger", Title: "Runs", List: store.CollWorkflowRun},
 		},
-		verifyIn: verifyTrigger,
+		verifyIn:   verifyTrigger,
+		verifyWith: verifyTriggerSteps,
 	}
 }
 
 // verifyTrigger checks a trigger against its list: its condition fits, a
 // change trigger names properties of the list that can change (the others
-// name none), and it queues by fields of the list.
+// name none), and it queues by fields of the list. A cycle has an interval
+// instead of a list.
 func verifyTrigger(c *Catalog, r Row) map[string]string {
 	errs := map[string]string{}
+	if r["event"] == store.EventCycle {
+		if r["everyMinutes"] == nil {
+			errs["everyMinutes"] = ReasonRequired
+		}
+		return errs
+	}
 	l, ok := c.workflowListOf(r)
 	if !ok {
-		errs["list"] = ReasonInvalid
+		errs["list"] = listReason(r)
 		return errs
 	}
 	checkConditionField(c, l, r, "when", errs)
@@ -160,7 +185,40 @@ func verifyTrigger(c *Catalog, r Row) map[string]string {
 	return errs
 }
 
+// listReason is what is wrong with the list of a trigger or step that names
+// none whose records are saved through it.
+func listReason(r Row) string {
+	if s, _ := r["list"].(string); s == "" {
+		return ReasonRequired
+	}
+	return ReasonInvalid
+}
+
+// verifyTriggerSteps checks a trigger against the steps of its workflow: a
+// cycle only does system jobs, and only a cycle does them (verifyStepTree
+// checks the same for a step).
+func verifyTriggerSteps(ctx context.Context, en *Engine, _ bson.ObjectID, r Row) (map[string]string, error) {
+	wf, _ := r["workflow"].(string)
+	if wf == "" {
+		return nil, nil // required: Validate reports it
+	}
+	misfit := bson.D{{Key: "workflow", Value: wf}, {Key: "type", Value: store.StepJob}}
+	if r["event"] == store.EventCycle {
+		misfit[1].Value = bson.D{{Key: "$ne", Value: store.StepJob}}
+	}
+	n, err := en.s.DB().Collection(store.CollWorkflowStep).CountDocuments(ctx, misfit)
+	if err != nil {
+		return nil, fmt.Errorf("steps of %s: %w", wf, err)
+	}
+	if n > 0 {
+		return map[string]string{"workflow": ReasonInvalid}, nil
+	}
+	return nil, nil
+}
+
 func workflowStepList() *List {
+	list := listField("List")
+	list.Required, list.ShownIf, list.ShownFor = false, "type", recordSteps // a job has none: verifyStep
 	return &List{
 		ID:         store.CollWorkflowStep,
 		Collection: store.CollWorkflowStep,
@@ -173,10 +231,12 @@ func workflowStepList() *List {
 				{Name: "seq", Title: "Sequence", Type: TypeInt, Required: true, Min: "1", Max: "999999"},
 				{Name: "title", Title: "Title", Type: TypeString, Required: true, MinLength: 1, MaxLength: 100},
 				descriptionField,
-				{Name: "type", Title: "Type", Type: TypeChoice, Required: true, Default: store.StepClientTask, Options: stepTypes},
-				listField("List"),
-				{Name: "parent", Title: "In loop", Type: TypeCode, Pattern: codePattern, MaxLength: 32, RefersTo: store.CollWorkflowStep},
-				{Name: "onlyIf", Title: "Only if", Type: TypeString, Pattern: onlyIfPattern, MaxLength: 80},
+				{Name: "type", Title: "Type", Type: TypeChoice, Required: true, Default: store.StepClientTask, Options: allStepTypes},
+				{Name: "job", Title: "Job", Type: TypeChoice, Options: systemJobs, Default: store.JobCleanupLogs, ShownIf: "type", ShownFor: []string{store.StepJob}},
+				list,
+				{Name: "parent", Title: "In loop", Type: TypeCode, Pattern: codePattern, MaxLength: 32, RefersTo: store.CollWorkflowStep,
+					ShownIf: "type", ShownFor: recordSteps},
+				{Name: "onlyIf", Title: "Only if", Type: TypeString, Pattern: onlyIfPattern, MaxLength: 80, ShownIf: "type", ShownFor: recordSteps},
 				{Name: "condition", Title: "Done when", Type: TypeCondition, MinLength: 1, MaxLength: maxConditionLen, ConditionOf: "list",
 					ShownIf: "type", ShownFor: []string{store.StepClientTask}},
 				{Name: "params", Title: "Questions", Type: TypeRows, MaxRows: 10, Join: ": ", ShownIf: "type", ShownFor: []string{store.StepApproval}, Fields: []Field{
@@ -241,16 +301,22 @@ func verifyStepSeq(ctx context.Context, db *mongo.Database, id bson.ObjectID, r 
 // a field; an upsert is identified by properties it sets; a copy copies
 // properties of the list that can change; a loop says whose records it goes
 // through; the questions of an approval have names of their own. Cancelling
-// with a warning needs the warning. How the steps go together (loops,
+// with a warning needs the warning. A system job only says which one. How the steps go together (loops,
 // approvals) verifyStepTree checks.
 func verifyStep(c *Catalog, r Row) map[string]string {
 	errs := map[string]string{}
 	if w, _ := r["cancelWarning"].(string); r["cancel"] == store.CancelWarning && w == "" {
 		errs["cancelWarning"] = ReasonRequired
 	}
+	if r["type"] == store.StepJob {
+		if s, _ := r["job"].(string); s == "" {
+			errs["job"] = ReasonRequired
+		}
+		return errs
+	}
 	l, ok := c.workflowListOf(r)
 	if !ok {
-		errs["list"] = ReasonInvalid
+		errs["list"] = listReason(r)
 		return errs
 	}
 	checkConditionField(c, l, r, "condition", errs)
@@ -428,13 +494,15 @@ func workflowRunList() *List {
 				{Name: "code", Title: "Run", Type: TypeCode, Pattern: codePattern, MaxLength: 32, NumberRange: store.WorkflowRunRange},
 				workflowField,
 				{Name: "trigger", Title: "Trigger", Type: TypeCode, Pattern: codePattern, MaxLength: 32, RefersTo: store.CollWorkflowTrigger},
-				{Name: "event", Title: "Event", Type: TypeChoice, Options: events},
+				{Name: "event", Title: "Event", Type: TypeChoice, Options: runEvents},
 				listField("List"),
 				{Name: "key", Title: "Object", Type: TypeString, MaxLength: 200},
 				// The values and rules come from the schema file (catalog.go).
 				{Name: "status", Title: "Status", Type: TypeChoice, Required: true},
 				{Name: "doneAt", Title: "Done", Type: TypeDateTime},
 				{Name: "cancelledAt", Title: "Cancelled", Type: TypeDateTime},
+				{Name: "failedAt", Title: "Failed", Type: TypeDateTime},
+				{Name: "message", Title: "Message", Type: TypeString, MinLength: 1, MaxLength: 1000},
 				{Name: "restartOf", Title: "Restart of", Type: TypeCode, Pattern: codePattern, MaxLength: 32, RefersTo: store.CollWorkflowRun, NumberRange: store.WorkflowRunRange},
 				{Name: "queue", Title: "Queue", Type: TypeString, MinLength: 1, MaxLength: 1000, Hidden: true},
 				{Name: "queuedAt", Title: "Queued", Type: TypeDateTime, Hidden: true},
@@ -471,7 +539,8 @@ func workflowRunStepList() *List {
 				{Name: "step", Title: "Step", Type: TypeCode, Pattern: codePattern, MaxLength: 32, RefersTo: store.CollWorkflowStep},
 				{Name: "seq", Title: "Sequence", Type: TypeInt},
 				{Name: "title", Title: "Title", Type: TypeString, MinLength: 1, MaxLength: 100},
-				{Name: "type", Title: "Type", Type: TypeChoice, Options: stepTypes},
+				{Name: "type", Title: "Type", Type: TypeChoice, Options: allStepTypes},
+				{Name: "job", Title: "Job", Type: TypeChoice, Options: systemJobs, Hidden: true},
 				listField("List"),
 				{Name: "parent", Title: "In loop", Type: TypeCode, Pattern: codePattern, MaxLength: 32, Hidden: true},
 				// The values and rules come from the schema file (catalog.go).
@@ -479,6 +548,8 @@ func workflowRunStepList() *List {
 				{Name: "activatedAt", Title: "Activated", Type: TypeDateTime},
 				{Name: "doneAt", Title: "Done", Type: TypeDateTime},
 				{Name: "cancelledAt", Title: "Cancelled", Type: TypeDateTime},
+				{Name: "failedAt", Title: "Failed", Type: TypeDateTime},
+				{Name: "result", Title: "Result", Type: TypeString, MinLength: 1, MaxLength: 1000},
 				{Name: "message", Title: "Message", Type: TypeString, MinLength: 1, MaxLength: 1000},
 				{Name: "decision", Title: "Decision", Type: TypeChoice, Options: decisions, Hidden: true},
 				{Name: "decidedBy", Title: "Decided by", Type: TypeString, MinLength: 1, MaxLength: 200, Hidden: true},

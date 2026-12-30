@@ -215,7 +215,7 @@ func (h *handler) page(w http.ResponseWriter, r *http.Request, want string) {
 		defer cancel()
 		min, err := db.PasswordMinLength(ctx)
 		if err != nil {
-			h.log.Error("cannot read the password policy", "err", err)
+			h.log.ErrorContext(r.Context(), "cannot read the password policy", "err", err)
 			http.Error(w, "The service is temporarily unavailable. Please try again.", http.StatusServiceUnavailable)
 			return
 		}
@@ -230,19 +230,19 @@ func (h *handler) page(w http.ResponseWriter, r *http.Request, want string) {
 		ctx, cancel := context.WithTimeout(r.Context(), apiTimeout)
 		defer cancel()
 		if u, err := db.User(ctx, st.userID); err != nil {
-			h.log.Warn("cannot read the preferences; the page uses the browser's", "user", st.username, "err", err)
+			h.log.WarnContext(r.Context(), "cannot read the preferences; the page uses the browser's", "user", st.username, "err", err)
 		} else {
 			data.Preferences, data.Favorites = u.Preferences, u.Favorites
 			var areas []auth.Area
 			if cat, err := db.Catalog(ctx); err != nil {
-				h.log.Warn("cannot read the collection definitions", "user", st.username, "err", err)
+				h.log.WarnContext(r.Context(), "cannot read the collection definitions", "user", st.username, "err", err)
 			} else {
 				areas = cat.Menu()
 			}
 			data.Scratchpad = scratchpadEntries(u.Scratchpad, areas)
 		}
 		if hist, err := db.CommandHistory(ctx, st.userID); err != nil {
-			h.log.Warn("cannot read the command history; the page starts without it", "user", st.username, "err", err)
+			h.log.WarnContext(r.Context(), "cannot read the command history; the page starts without it", "user", st.username, "err", err)
 		} else {
 			data.CommandHistory = commandsOf(hist)
 		}
@@ -250,7 +250,7 @@ func (h *handler) page(w http.ResponseWriter, r *http.Request, want string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	if err := pages.ExecuteTemplate(w, name, data); err != nil {
-		h.log.Error("page", "page", name, "err", err)
+		h.log.ErrorContext(r.Context(), "page", "page", name, "err", err)
 	}
 }
 
@@ -278,14 +278,14 @@ func (h *handler) changePassword(w http.ResponseWriter, r *http.Request) {
 		h.mu.Lock()
 		h.state.wrongPasswords++
 		h.mu.Unlock()
-		h.log.Warn("password change refused: wrong current password", "user", st.username)
+		h.log.WarnContext(r.Context(), "password change refused: wrong current password", "user", st.username)
 		writeJSONError(w, http.StatusUnprocessableEntity, "wrongPassword")
 		return
 	case errors.As(err, &policy):
 		writeJSONError(w, http.StatusUnprocessableEntity, policy.Reason, "minLength", policy.MinLength)
 		return
 	case err != nil:
-		h.log.Error("cannot change the password", "user", st.username, "err", err)
+		h.log.ErrorContext(r.Context(), "cannot change the password", "user", st.username, "err", err)
 		writeJSONError(w, http.StatusServiceUnavailable, "unavailable")
 		return
 	}
@@ -293,12 +293,12 @@ func (h *handler) changePassword(w http.ResponseWriter, r *http.Request) {
 	// The password is changed. If the session cannot record it, the next
 	// Child of this session asks again, which is harmless.
 	if err := db.SetPasswordChanged(ctx, st.sessionID); err != nil {
-		h.log.Warn("password changed, but the session could not record it", "err", err)
+		h.log.WarnContext(r.Context(), "password changed, but the session could not record it", "err", err)
 	}
 	h.mu.Lock()
 	h.state.mustChangePassword, h.state.wrongPasswords = false, 0
 	h.mu.Unlock()
-	h.log.Info("password changed", "user", st.username)
+	h.log.InfoContext(r.Context(), "password changed", "user", st.username)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -367,7 +367,7 @@ func (h *handler) saveSelection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		h.log.Error("cannot save the selection", "user", st.username, "err", err)
+		h.log.ErrorContext(r.Context(), "cannot save the selection", "user", st.username, "err", err)
 		writeJSONError(w, http.StatusServiceUnavailable, "unavailable")
 		return
 	}
@@ -378,7 +378,7 @@ func (h *handler) saveSelection(w http.ResponseWriter, r *http.Request) {
 	if sel.Device != nil {
 		device = sel.Device.Code
 	}
-	h.log.Info("selection", "user", st.username, "warehouse", sel.Warehouse.Code, "role", sel.Role.Code, "device", device, "company", sel.Company.Code)
+	h.log.InfoContext(r.Context(), "selection", "user", st.username, "warehouse", sel.Warehouse.Code, "role", sel.Role.Code, "device", device, "company", sel.Company.Code)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -424,7 +424,7 @@ func (h *handler) languages(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	langs, err := db.Languages(ctx)
 	if err != nil {
-		h.log.Error("cannot read the languages", "user", st.username, "err", err)
+		h.log.ErrorContext(r.Context(), "cannot read the languages", "user", st.username, "err", err)
 		writeJSONError(w, http.StatusServiceUnavailable, "unavailable")
 		return
 	}
@@ -466,12 +466,12 @@ func (h *handler) preferences(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err != nil {
-		h.log.Error("cannot read or save the preferences", "user", st.username, "err", err)
+		h.log.ErrorContext(r.Context(), "cannot read or save the preferences", "user", st.username, "err", err)
 		writeJSONError(w, http.StatusServiceUnavailable, "unavailable")
 		return
 	}
 	if r.Method == http.MethodPost {
-		h.log.Info("preferences saved", "user", st.username)
+		h.log.InfoContext(r.Context(), "preferences saved", "user", st.username)
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
@@ -529,7 +529,7 @@ func (h *handler) favorites(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err != nil {
-		h.log.Error("cannot read or save the favorites", "user", st.username, "err", err)
+		h.log.ErrorContext(r.Context(), "cannot read or save the favorites", "user", st.username, "err", err)
 		writeJSONError(w, http.StatusServiceUnavailable, "unavailable")
 		return
 	}
@@ -575,7 +575,7 @@ func (h *handler) roleAccess(w http.ResponseWriter, r *http.Request) (sessionSta
 		}
 	}
 	if err != nil {
-		h.log.Error("cannot read the permissions", "user", st.username, "role", role, "err", err)
+		h.log.ErrorContext(r.Context(), "cannot read the permissions", "user", st.username, "role", role, "err", err)
 		writeJSONError(w, http.StatusServiceUnavailable, "unavailable")
 		return st, db, auth.Permissions{}, nil, false
 	}
@@ -607,7 +607,7 @@ func (h *handler) loadOptions(w http.ResponseWriter, r *http.Request) (sessionSt
 		opts, err = db.Options(ctx, u, st.sessionID)
 	}
 	if err != nil {
-		h.log.Error("cannot read the selection options", "user", st.username, "err", err)
+		h.log.ErrorContext(r.Context(), "cannot read the selection options", "user", st.username, "err", err)
 		writeJSONError(w, http.StatusServiceUnavailable, "unavailable")
 		return st, userOptions{}, false
 	}

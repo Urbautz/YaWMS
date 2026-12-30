@@ -71,6 +71,10 @@ export interface FieldDef {
   unit?: string;
   /** Not shown as a column until the user adds it. */
   hidden?: boolean;
+  /** A long text only the detail panel shows: the rows of a query come without it (DataSource.row has it). No column, but a filter field. */
+  detailOnly?: boolean;
+  /** A technical text (JSON, a stack trace): monospaced, with its line breaks. */
+  mono?: boolean;
   /** Managed by the server, never edited. */
   readOnly?: boolean;
   /** Set when created, then never changed. */
@@ -174,6 +178,8 @@ export interface ListMeta {
   history: boolean;
   /** May add comments and documents to records. */
   canComment: boolean;
+  /** Its records take no comments and documents. */
+  noNotes?: boolean;
   /** Lists whose records refer to this list's records (only those the role may read). */
   related?: Relation[];
   /** Records that cannot be changed or deleted. */
@@ -428,6 +434,8 @@ export interface HistoryEntry {
   changedBy: string;
   /** The code of the workflow run whose system action made the change. */
   workflowRun?: string;
+  /** The request that made the change, in the log; only for roles that may read the log. */
+  requestId?: string;
   /** The state after the change (for delete: the last state). */
   row: Row;
   /** Fields the change set whose values are not recorded. */

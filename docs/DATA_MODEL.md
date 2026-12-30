@@ -1,7 +1,9 @@
 # YaWMS – Data Model
 
-> Status: **Draft v0.20** · Last updated: 2026-12-28
+> Status: **Draft v0.21** · Last updated: 2026-12-30
 
+> v0.21: **transaction log**. Every request and every job has an entry in `sys.logs`, with its request, response, times and, for a failure, the error and a stack trace (menu point System › Logs). `base.config` v6 says how long the entries are kept. A change and its log entry lead to each other: a history entry names its request (`requestId`, history template v5), and the log entry the records it changed (`objects`, `changes`). Workflows can start **by time** (`base.workflowtrigger` v3, event `cycle`) and then run **system jobs** (`base.workflowstep` v5, type `job`); `sys.schedule` remembers when, and each start is a run (`workflow.run` v5, `workflow.runstep` v4) without an object, which can end as `failed`. The first one is *Clean up the logs*, every 10 minutes.
+>
 > v0.20: **item families**. An item can belong to a **family** (`mas.item` v5 `family`): the items of a company with the same family code. The detail panel of an item has the tab *Family* with the other items of its family. Workflows get **approval** steps (approve or reject, with yes/no questions), **loops** over related records with steps inside (**Copy changed fields**, **Create or update record**, *Update object*), values taken from the object or the record of a loop (`set.from`) and steps done only if an approval answered yes (`onlyIf`) (`base.workflowstep` v4). A change trigger watches several properties (`base.workflowtrigger` v2 `fields`, replacing `field`; the upgrade moves it) and can put its runs in a **queue** (`queueBy`): the runs of a queue run their steps after the approval oldest first. A run keeps the changes that started it (`workflow.run` v4 `changes`, `queue`); run steps can be `skipped` and keep the decision and the progress of a loop (`workflow.runstep` v3). The workflow **Maintain item family** is part of the initial data: a change of the weights or measures of an item of a family, once approved, goes to the other items of the family, and their handling unit types too if the approver says so.
 >
 > v0.19: **number ranges** have a type (`base.numberrange` v2 to v5): a random UUID (v4), a date sorted UUID (v7), an **SSCC** of the extension digit, the GS1 company prefix, the serial reference and the check digit, or a **flexible** number of an optional prefix, an optional date (`YYYY`, `YYYYMM`, `YYYYMMDD`, in the server's time zone; the counter starts again with each new date) and a counter: numeric, hexadecimal, alphanumeric or safe alphanumeric, padded to a fixed length if one is chosen, with an optional separator between the parts (`WF-202612-A0DF3C`). The last counter value is kept and entered in the counter's characters (`A3F`). The upgrade makes the existing ranges flexible with a numeric counter, so `WORKFLOW_RUN` goes on as before (v3: the time zone of v2 goes; v4: `last` replaces `number`, `fixedLength`).
@@ -162,6 +164,7 @@ All writes to versioned collections go through the store (`server/internal/store
 | `data` | object | Full state after the change (for `delete`, the last state), without `_id` and without excluded fields |
 | `redacted` | array of strings | Optional: excluded fields that this change set; their values are not recorded |
 | `workflowRun` | string | Optional (v4): the code of the workflow run (`workflow.run`) whose *Update object* step made the change |
+| `requestId` | string | Optional (v5): the request or job that made the change; `sys.logs.find({ requestId })` is its log entry, while it is kept. Older changes and those of the command line have none. The server sends it only to roles with `sys.logs:read`; the history then shows *Show log* |
 
 ### 3.2 Reading the history
 
@@ -191,7 +194,7 @@ History indexes: `docId_version_unique`, `changedAt`, `changedBy_changedAt`, and
 | `base.schema` | no (managed by Dad) | 2 |
 | `base.collection` | yes | 8 |
 | `base.company` | yes | 4 |
-| `base.config` | yes | 4 |
+| `base.config` | yes | 6 |
 | `base.devicetype` | yes | 4 |
 | `base.language` | yes | 2 |
 | `base.country` | yes | 2 |
@@ -200,8 +203,8 @@ History indexes: `docId_version_unique`, `changedAt`, `changedBy_changedAt`, and
 | `base.rule` | yes | 2 |
 | `base.numberrange` | yes | 5 |
 | `base.workflowdefinition` | yes | 1 |
-| `base.workflowtrigger` | yes | 2 |
-| `base.workflowstep` | yes | 4 |
+| `base.workflowtrigger` | yes | 3 |
+| `base.workflowstep` | yes | 5 |
 | `base.selector` | yes | 4 |
 | `base.strategy` | yes | 3 |
 | `base.user` | yes, `passwordHash` excluded | 16 |
@@ -211,17 +214,19 @@ History indexes: `docId_version_unique`, `changedAt`, `changedBy_changedAt`, and
 | `mas.item` | yes | 5 |
 | `mas.itemhut` | yes | 2 |
 | `mas.itemtype` | yes | 2 |
-| `workflow.run` | yes | 4 |
-| `workflow.runstep` | yes | 3 |
+| `workflow.run` | yes | 5 |
+| `workflow.runstep` | yes | 4 |
 | `sys.commandhistory` | no (runtime state) | 4 |
 | `sys.comment` | yes | 3 |
 | `sys.document` | yes | 3 |
 | `sys.file.files`, `sys.file.chunks` | no (file content, written once) | 1 |
+| `sys.logs` | no (deleted after a time, `base.config`) | 2 |
 | `sys.process` | no (runtime state) | 1 |
+| `sys.schedule` | no (runtime state) | 1 |
 | `sys.session` | no (runtime state) | 2 |
 | `sys.view` | yes | 3 |
 | `ind.<name>` | yes; history as chosen (§8) | 3 |
-| `<each versioned>.history` | (template `history.json`, no validator) | 4 |
+| `<each versioned>.history` | (template `history.json`, no validator) | 5 |
 
 **`workflowRuns`** (shared type `types/workflowRuns.json`): every versioned collection, the individual ones (`ind.<name>`) included, has this optional field: the codes of the workflow runs (`workflow.run`) that the document started and that are not cancelled, oldest first, at most 1000. Only the workflow engine writes it, in the same version as the change that started the run; *Cancel workflow* and *Restart workflow* take the run out (§ `workflow.run`). Lists show it read-only. A test (`TestWorkflowRuns`) fails for a versioned collection without it, so new collections get it too. v8 of `base.collection`, v4 of `base.company` … and v3 of `ind.<name>` added it; existing documents need no upgrade.
 
@@ -272,6 +277,11 @@ A single document, `_id: "system"`.
 | `maxChildren.dad` | int 1–1,000 | 8 | Max Job Children run by Dad at once |
 | `maxChildren.mum` | int 1–100,000 | 500 | Max session/API-key Children run by Mum at once |
 | `passwordMinLength` | int 1–1,024 | 5 | Minimum length of a **new** password, in characters (Unicode code points). Checked when a user changes the password; existing passwords are not affected. (The upper limit is fixed at 1,024 bytes.) |
+| `logKeepGoodMinutes` | int 1–5,256,000 | 30 | v5. How long the log entries of successful transactions without changes are kept (`sys.logs`), in minutes |
+| `logKeepErrorMinutes` | int 1–5,256,000 | 9,999 | v5. The same for failed transactions without changes (just under 7 days) |
+| `logKeepChangeMinutes` | int 1–5,256,000 | 43,200 | v6. The same for transactions that changed records, successful or not (30 days) |
+
+The upgrade to v5 gives an existing database the defaults. There is no screen for this document yet, so the two retention settings cannot be changed in a supported way until it exists.
 
 ### `base.company`
 A company that owns stock: a **3PL client**, or the operator itself.
@@ -367,7 +377,7 @@ The **`ADMIN` role cannot be changed or deleted**, neither in the list (menu poi
 
 #### Permissions
 
-Access is granted per **menu point** of the main menu. The menu is defined in code (`server/internal/auth/menu.go`): areas (Base, Masterdata, Topology, Yard, Inbound, Inventory, Outbound, Workflow), each with menu points such as `base.user`. The area **Individual** (`ind`) is added to it, with a menu point for every individual collection that is enabled (§8); it shows only when there is one. A permission is
+Access is granted per **menu point** of the main menu. The menu is defined in code (`server/internal/auth/menu.go`): areas (Base, Masterdata, Topology, Yard, Inbound, Inventory, Outbound, Workflow, System), each with menu points such as `base.user`. The area **Individual** (`ind`) is added to it, with a menu point for every individual collection that is enabled (§8); it shows only when there is one. A permission is
 
 | Form | Meaning |
 |------|---------|
@@ -670,15 +680,16 @@ A **workflow**. Menu point Base › Workflows.
 Index: `code_unique`. A workflow named by a trigger, a step or a run cannot be deleted.
 
 ### `base.workflowtrigger`
-What **starts a run** of a workflow. Menu point Base › Workflow triggers. A trigger watches one list and, for a change, some of its properties.
+What **starts a run** of a workflow. Menu point Base › Workflow triggers. A trigger watches one list and, for a change, some of its properties, or it starts its workflow by time.
 
 | Field | Type | Notes |
 |-------|------|-------|
 | `code` | string | Unique, e.g. `ITEM_CREATED` |
 | `description` | string | optional |
 | `workflow` | string | The workflow (`base.workflowdefinition`) |
-| `list` | string | The list it watches, e.g. `mas.item`: one whose records are saved through the list; never changes |
-| `event` | `create` \| `change` \| `delete` | |
+| `list` | string | The list it watches, e.g. `mas.item`: one whose records are saved through the list; never changes. Required, but not for `cycle`, which has none |
+| `event` | `create` \| `change` \| `delete` \| `cycle` | `cycle` (v3, *Every N minutes*): Dad starts the workflow by time (§Workflows) |
+| `everyMinutes` | int 1–525,600 | For `cycle` only, and required there (v3): the minutes from one start to the next |
 | `fields` | string[] | For `change` only, and required there (1–50): the properties whose change fires it, any of them; properties of the list that can be changed. v2; v1 had one (`field`), which the upgrade moves here |
 | `queueBy` | string[] | optional (v2), at most 10: properties of the list. The runs it starts for records with the same values of them (all set) form a **queue** (`workflow.run.queue`): after their approval steps, they do their steps in the order they were started (§Workflows) |
 | `onePerObject` | bool | **Only one per object**: it fires at most once per record (no run of this trigger for the record yet) |
@@ -697,9 +708,10 @@ A **step** of a workflow. Menu point Base › Workflow steps. A run does its ste
 | `seq` | int 1–999999 | The order; unique per workflow |
 | `title` | string 1–100 | |
 | `description` | string | optional |
-| `type` | `clientTask` (*Client task*) \| `systemAction` (*Update object*) \| `approval` (*Approval*) \| `loop` (*Loop*) \| `copy` (*Copy changed fields*) \| `upsert` (*Create or update record*) | v4 added the last four. A step with steps in it stays a loop. Warehouse tasks, system decisions and system calls come later |
+| `type` | `clientTask` (*Client task*) \| `systemAction` (*Update object*) \| `approval` (*Approval*) \| `loop` (*Loop*) \| `copy` (*Copy changed fields*) \| `upsert` (*Create or update record*) \| `job` (*System job*) | v4 added four, v5 `job`. The steps of a cyclic workflow are all system jobs, and only there can one be: checked when a trigger or a step is saved. A step with steps in it stays a loop. Warehouse tasks, system decisions and system calls come later |
 | `parent` | string | optional (v4); the loop step of the same workflow the step is in (at most 10 levels; no cycles). Copy and upsert steps are always in a loop, client tasks and approvals never. The form of a loop has the tab *Steps in the loop* |
-| `list` | string | The records the step is about: the run's object if it is the object's list, else its related records of this list. In a loop: for *Update object* and *Copy changed fields*, the list of the loop (they change its record); for a loop, the records it goes through; for *Create or update record*, the list it writes |
+| `job` | `cleanupLogs` | *System job* only, required there (v5): what it does, one of the jobs built into YaWMS (`internal/jobs`). `cleanupLogs` deletes the entries of `sys.logs` that are older than `base.config` allows |
+| `list` | string | Required, but not for a system job. The records the step is about: the run's object if it is the object's list, else its related records of this list. In a loop: for *Update object* and *Copy changed fields*, the list of the loop (they change its record); for a loop, the records it goes through; for *Create or update record*, the list it writes |
 | `of` | `object` \| `parent` | **Records of**, loop only (v4, default `object`): whose records the loop goes through: *The run's object* (`object`), or *The record of the enclosing loop* (`parent`, only in a loop). They are the related records of `list` (exactly one relation); a loop over the list of that record goes through its **family** (siblings, e.g. the items of the family), the record itself included. More than 1,000 records are an error |
 | `onlyIf` | string | optional (v4); `<APPROVAL_STEP>:<param>`: an earlier approval step and one of its questions. Unless it was answered yes, the step (and a loop with all its steps) is `skipped` |
 | `params` | `[{name, title}]` | Approval only (v4), at most 10: the **questions** of the approval, yes or no (no unless the approver ticks them). `name` (letters, digits, `_`; unique) names it in `onlyIf` |
@@ -715,23 +727,24 @@ A **step** of a workflow. Menu point Base › Workflow steps. A run does its ste
 Indexes: `code_unique`, `workflow_seq_unique`.
 
 ### `workflow.run`
-A **run** of a workflow, started by a trigger. Menu point Workflow › Runs; read-only, with its run steps as a tab.
+A **run** of a workflow, started by a trigger: for a record (the object), or by time (event `cycle`), without an object. Menu point Workflow › Runs; read-only, with its run steps as a tab.
 
 | Field | Type | Notes |
 |-------|------|-------|
 | `code` | string | The next number of the number range `WORKFLOW_RUN`: `1`, `2`, … |
 | `workflow`, `trigger` | string | |
-| `event` | string | What fired: `create`, `change`, `delete` |
-| `list`, `record` | string, objectId | The object the run is about |
+| `event` | string | What fired: `create`, `change`, `delete`, `cycle` (v5, *Scheduled*) |
+| `list`, `record` | string, objectId | The object the run is about; missing for `cycle` (v5) |
 | `key` | string | optional; the object's key (e.g. the SKU), which stays when it is deleted |
-| `status` | `active` → `done`; `active` → `cancelled` | Status field (§2.1); `cancelled` (v2) by *Cancel workflow* or *Restart workflow* |
-| `doneAt`, `cancelledAt` | date | optional |
+| `status` | `active` → `done`; `active` → `cancelled`; `active` → `failed` | Status field (§2.1); `cancelled` (v2) by *Cancel workflow* or *Restart workflow*; `failed` (v5) only for `cycle` |
+| `doneAt`, `cancelledAt`, `failedAt` | date | optional |
+| `message` | string | optional (v5); why it failed |
 | `restartOf` | string | optional (v2); the run that the restart which started this one cancelled. That run shows this one as *Restarted as* |
 | `changes` | `[{field, before, after}]` | optional (v4), at most 50; for a change trigger: the properties of `fields` that changed, as stored before and after the save; a property of a group whose properties go together (e.g. `gross.lengthMm`) brings the others of `fields` in its group. What the approval shows and *Copy changed fields* copies |
 | `queue` | string | optional (v4); the trigger's queue: the workflow and the values of `queueBy` (`MAINTAIN_FAMILY/OWN/F1`) |
 | `queuedAt` | date | optional (v4); when the run joined the queue; a restart keeps it, and the place in the queue |
 
-Indexes: `code_unique`, `record_status`, `trigger_record`, `list_status`, `workflow`, `restartOf` (sparse), `queue_status` (sparse).
+Indexes: `code_unique`, `record_status`, `trigger_record`, `list_status`, `workflow`, `restartOf` (sparse), `queue_status` (sparse), `event_status`.
 
 **Functions** (`list/workflow_cancel.go`), for an active run, with the right `write` on Workflow › Runs:
 
@@ -740,7 +753,7 @@ Indexes: `code_unique`, `record_status`, `trigger_record`, `list_status`, `workf
 
 - **Retry workflow** (`list/workflow_approval.go`): checks the active step again now, e.g. a loop that stopped at a record that has been fixed since.
 
-Cancel and restart first ask the steps of the run that are in progress or done (`cancel` of their step; a step that is gone allows it): with one that forbids it, the dialog names those steps and the function is refused (`cancelForbidden`); with warnings, the dialog shows them and the user confirms (`confirmed`, else `required`). A run that is not active is refused (`notActive`).
+Cancel and restart first ask the steps of the run that are in progress or done (`cancel` of their step; a step that is gone allows it): with one that forbids it, the dialog names those steps and the function is refused (`cancelForbidden`); with warnings, the dialog shows them and the user confirms (`confirmed`, else `required`). A run that is not active is refused (`notActive`), and so are all three functions for an active run of a cycle (`jobRun`): a Child is doing it.
 
 ### `workflow.runstep`
 A **step of a run**, copied from the active steps of the workflow when the run starts. Menu point Workflow › Run steps; read-only.
@@ -748,8 +761,9 @@ A **step of a run**, copied from the active steps of the workflow when the run s
 | Field | Type | Notes |
 |-------|------|-------|
 | `run` | string | The run's code |
-| `workflow`, `step`, `seq`, `title`, `type`, `list`, `parent` | | As in the step when the run started (`parent` v3) |
-| `status` | `waiting` → `active` → `wip` → `done`; `active` → `done`; `waiting`, `active`, `wip` → `cancelled`; `waiting`, `active` → `skipped` | Status field; the first step not in a loop starts `active`, the others `waiting`. `wip` (*Work in progress*) is not used yet; `cancelled` (v2) with its run; `skipped` (v3): not done, its `onlyIf` was answered no. The steps in a loop keep their status while the loop runs, and get the loop's at its end |
+| `workflow`, `step`, `seq`, `title`, `type`, `list`, `parent`, `job` | | As in the step when the run started (`parent` v3; `job` v4, a system job has no `list`) |
+| `result` | string | optional (v4), system job only: what it did, e.g. how many entries it deleted |
+| `status` | `waiting` → `active` → `wip` → `done`; `active` → `done`; `waiting`, `active`, `wip` → `cancelled`; `waiting`, `active` → `skipped`; `active` → `failed` | Status field; `failed` (v4) is a system job that failed, and the steps after it are `cancelled`; the first step not in a loop starts `active`, the others `waiting`. `wip` (*Work in progress*) is not used yet; `cancelled` (v2) with its run; `skipped` (v3): not done, its `onlyIf` was answered no. The steps in a loop keep their status while the loop runs, and get the loop's at its end |
 | `decision`, `decidedBy`, `decidedAt`, `params` | | Approval only (v3): `approved` or `rejected`, by whom (`user:<name>`), when, and the answers to the questions (`{name: bool}`) |
 | `loopDone`, `loopTotal` | int | Loop only (v3): how many of its records are done |
 | `activatedAt`, `doneAt`, `cancelledAt` | date | optional |
@@ -773,6 +787,7 @@ The engine (`list/workflow_engine.go`) runs in the session Child, in the request
 - **My tasks** (menu point Workflow › My tasks, `list/workflow_tasks.go`): the run steps that are `active` or `wip`, whose step is assigned to the role the session works as, or to no role (`assignTo`, as the step has it now), with the object of their run (its list and key). Every role has the menu point, with read only: there is no right to grant for it (`auth.Item.Everyone`). The list is read-only and computed (`List.Derived`: stages over `workflow.runstep`); opening a task opens its object in a sub-tab (`List.Opens`).
 - **Bell**: the main menu shows the number of the role's open tasks (`99+` above 99). It counts them when the page loads, every 5 minutes, when the role changes, when a save completes a step, and when it is clicked; a click opens My tasks.
 - **Completed steps**: a save or function that completes run steps answers them (`completed`: run, workflow, step, title, `runDone`), and the message bar says so, e.g. *4711 saved, workflow 123 step "Select Item Type" is completed.*
+- **Cycles** (`dad/scheduler.go`, `store/schedule.go`): Dad starts the active triggers with the event `cycle` when they are due, and a job Child does the active steps of the workflow in order, up to the first that fails ([PROCESS_MODEL.md §7.2](PROCESS_MODEL.md#72-recurring-jobs)). Each start is a run without an object, whose steps say what they did (`result`) or why they failed (`store/jobruns.go`). System jobs are nobody's task: they are not in My tasks. Runs are never deleted (archiving comes later); a cycle of 10 minutes adds 144 a day. Each also has an entry in `sys.logs` (kind *Job*), which names its run and, as it changed records, is kept as long as other changes.
 - **Not yet**: the writes inside functions (e.g. *Assign handling unit types*) start no runs, but they advance them. A run whose object is deleted stays as it is (it can be cancelled). Errors after the save are logged and never fail it.
 
 ### `base.collection`
@@ -837,6 +852,33 @@ A list opens (from the menu, or from the command bar) with the view and filter t
 ### `sys.commandhistory`
 The command bar history of one user (`_id`: the user's `base.user` _id): `entries`, the latest 50 commands, newest first, each once, and `updatedAt`. A command is kept in its parts, not as the text typed: `{fn, search?, view?, filter?, at}` (`fn` the function, a menu point id; `search` up to 200 characters; `view` and `filter` the names of saved views and filters, `sys.view`; e.g. `{fn: "base.device", search: "scanner", view: "compact", filter: "open"}`, which the command bar shows as `base.device scanner -v compact -f open`). Two entries are the same command when all four parts are; one run again moves to the top. Runtime data, not versioned: it changes with every command, and a new `base.user` version with a history snapshot each time would bury the real changes. Written by the session's Child (`/api/commandhistory`) when the command bar opens a function, and when the user saves a view or saves or loads a filter of a list. v2 replaced v1's `{text, at}` entries; the upgrade splits the texts into their parts and drops those that are not a valid command.
 
+### `sys.logs`
+The **transaction log**: an entry for every request and every job, successful or not. Menu point System › Logs, read-only, newest first. Not logged: static files (`/assets/`), `/healthz` and `/favicon.ico`. Not versioned: *Clean up the logs* deletes the entries after the time in `base.config`. Written in the background (`internal/translog`), so no request waits for its entry; while MongoDB cannot be reached, entries are lost, and the terminal says how many.
+
+An entry may hold data of **all companies**. `ADMIN` sees the log; grant `sys.logs:read` to other roles sparingly.
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `at` | date | When it arrived (a job: when it could have started) |
+| `result` | `ok` \| `error` | `error`: an HTTP status of 400 or more, a panic, a failed job, or a client that left before the answer |
+| `kind` | `request` \| `job` | |
+| `action` | string | Method and path, e.g. `POST /api/list/mas.item/save`; for a job, the code of its trigger |
+| `requestId` | string | Also in the lines of the terminal log |
+| `sessionId`, `user`, `role`, `child`, `remoteAddr` | string | Who, in which Child, and from where |
+| `status` | int | HTTP status; missing for a job and when the client left |
+| `waitMs` | int | Milliseconds until a Child was there, including starting one |
+| `processMs` | int | Milliseconds of the work itself |
+| `request`, `response` | string | Query and body as text, at most 16 KB and 64 KB; for a job, what its steps did. `requestSize` and `responseSize` are the full sizes, `truncated` says that something was cut off |
+| `error` | string | The reason in short |
+| `errorDetail`, `stack` | string | The chain of errors with their types, and a stack trace: of a panic, where it happened; of another error, where it was reported. A refusal (4xx) has its reason in `response` and no stack |
+| `objects` | array | v2. The records it changed, at most 1,000: `list`, `record` (its `_id`), `key` (its code, as it was then), `op` (`create`, `update`, `delete`; `note`: a comment or document was added or deleted) and `version` after the change. Only what was committed. A refused or failed save, delete or action names its record with `op` `failed` |
+| `changes` | int | v2. How many changes it made, also those beyond the 1,000; missing if none |
+| `debug` | string | What was logged for it, as `YAWMS_LOG_LEVEL` allows, all lines. At `debug` this includes the MongoDB commands (name, collection, duration; never values). Only an entry that MongoDB would refuse as too large loses its oldest lines, and says how many |
+
+Indexes: `at`, `result_at` and `changes_at` (cleanup), `user_at`, `requestId`, `objects_record` (all entries of a record).
+
+**Never stored:** cookies, session tokens and the token between Mum and Child; the body of `/login` and `/api/password` except a valid username; JSON values named `password`, `currentPassword`, `newPassword`, `secret` or `token` (replaced by `***`); the content of uploaded and downloaded files; responses that list `sys.logs` themselves. A secret in another place, e.g. typed into a remark, is stored like any text.
+
 ### `sys.process`
 One document per Dad (`_id: "dad"`) and per Mum (`_id: "mum@<host>"`). It is the process's heartbeat, its lease and its stop switch ([PROCESS_MODEL.md §6](PROCESS_MODEL.md#6-mutual-supervision-mum--dad)). Written by Dad, Mum and `yawms stop` only.
 
@@ -849,6 +891,9 @@ One document per Dad (`_id: "dad"`) and per Mum (`_id: "mum@<host>"`). It is the
 | `state` | `running` \| `stopping` \| `stopped` | |
 | `stop` | bool | Stop requested: the process stops, and its peer does not restart it |
 | `startedAt`, `heartbeatAt` | date | A heartbeat older than `YAWMS_HEARTBEAT_TIMEOUT` means the process is gone |
+
+### `sys.schedule`
+One document per cyclic workflow trigger that ever ran (`_id`: its code), written by Dad only: `everyMinutes`, `nextAt`, `startedAt`, `endedAt` and `result` (`ok` or `error`) of the last run. So a restart of Dad does not start the cycles anew.
 
 ### `sys.session`
 One document per **logged-in** browser session ([PROCESS_MODEL.md §4](PROCESS_MODEL.md#4-mum-the-front-door)). Mum creates it at login and deletes it at logout or when the session expires; the session's Child records the password change and the choice of warehouse, role, company and device. A temporary password set by someone else deletes all sessions of the user. Anonymous sessions (the login page) are not stored.
@@ -885,7 +930,7 @@ All writes are versioned (actor `system:dad`), so each gets a `create` or `updat
 
 | Collection | Document | Created when | Content |
 |------------|----------|--------------|---------|
-| `base.config` | `system` | missing; never updated | `purgeAllowed: false` (`true` only when `testreset` has just purged a purgeable database), `maxChildren: { dad: 8, mum: 500 }`, `passwordMinLength: 5` |
+| `base.config` | `system` | missing; never updated | `purgeAllowed: false` (`true` only when `testreset` has just purged a purgeable database), `maxChildren: { dad: 8, mum: 500 }`, `passwordMinLength: 5`, `logKeepGoodMinutes: 30`, `logKeepErrorMinutes: 9999`, `logKeepChangeMinutes: 43200` |
 | `base.devicetype` | `WEB` | missing | Web client (browser on desktop, tablet or handheld), no `maxWeightKg` |
 | `base.devicetype` | `FORKLIFT` "Forklift" | missing | Counterbalance forklift; lifts pallets to rack levels. `maxWeightKg: 2500` |
 | `base.devicetype` | `PALLET_JACK` "Pallet jack" | missing | Manual or electric pallet jack; moves pallets at floor level only. `maxWeightKg: 2000` |
@@ -912,6 +957,9 @@ All writes are versioned (actor `system:dad`), so each gets a `create` or `updat
 | `base.workflowdefinition` | `MAINTAIN_FAMILY` "Maintain item family" (`store/workflows.go`) | missing; also by the upgrade to `base.workflowstep` v4 | its trigger and steps below |
 | `base.workflowtrigger` | `FAMILY_CHANGED` | missing | `mas.item`, `change` of `netWeightMg`, `grossWeightMg`, `net.lengthMm`, `net.widthMm`, `net.heightMm`, `gross.lengthMm`, `gross.widthMm`, `gross.heightMm`, when `family` is not empty, queue by `company`, `family` |
 | `base.workflowstep` | `FAMILY_APPROVE` (10) "Approve family change", `FAMILY_ITEMS` (20) "Update family items", in it `FAMILY_COPY` (21) "Copy measures and weights", `FAMILY_HUTS` (22) "HU types of the item", in that `FAMILY_HUT_UPSERT` (23) "Assign or update HU type" | missing | an approval with the question `huts` "Also assign / update HU types" (its `assignTo` is kept); a loop over the items of the family; copy of the trigger's fields; only if `FAMILY_APPROVE:huts`, a loop over the handling unit types of the object (`mas.itemhut`) and for each a create or update of the item HU type of the family item (match `company`, `sku`, `hut`; `company`, `sku` from `FAMILY_ITEMS`, `hut`, `maxQty`, `pattern`, `active` from `FAMILY_HUTS`). Handling unit types only the family item has stay |
+| `base.workflowdefinition` | `LOG_CLEANUP` "Clean up the logs" (`store/workflows.go`) | missing; also by the upgrade to `base.workflowtrigger` v3 | its trigger and step below |
+| `base.workflowtrigger` | `LOG_CLEANUP_CYCLE` | missing | `cycle`, every 10 minutes. Set another interval or `active: false` in Base › Workflow triggers; the next `-init` sets the interval back to 10 |
+| `base.workflowstep` | `LOG_CLEANUP_DELETE` (10) "Delete old log entries" | missing | system job `cleanupLogs` |
 | `base.user` | `admin` | missing | role `ADMIN`, warehouses and companies `["*"]`, password **`wms`** (or `YAWMS_ADMIN_INITIAL_PASSWORD`), `mustChangePassword: true`; the password and `mustChangePassword` only when created |
 
 The own company and the first warehouse may be renamed and recoded; they are not recreated as long as an own company or any warehouse exists.
@@ -936,7 +984,7 @@ The starting tree of the item types; the Store-In selector in brackets:
 - While `admin` still has its initial password: a warning, and an **error** in production.
 - While an active company or warehouse still has the placeholder address.
 
-**Purging** (test tooling only): `store.PurgeDatabase` drops a database only if its `base.config` says `purgeAllowed: true`; callers also refuse when `YAWMS_ENV=production`. A database with collections but no readable `base.config` is refused. `cmd/testreset` uses it, then starts Dad (DEV_SETUP.md). `store.PurgeObjects`, with the same guard, empties the collections outside `base.*` and keeps the configuration, its history, `sys.process` and `sys.session`. It deletes the master data, workflow runs, individual collections, comments, documents, files, views and command history, with their history, so a running instance goes on with the same users and logins. The scenario tests use it (`yawmstest`, action `purge`).
+**Purging** (test tooling only): `store.PurgeDatabase` drops a database only if its `base.config` says `purgeAllowed: true`; callers also refuse when `YAWMS_ENV=production`. A database with collections but no readable `base.config` is refused. `cmd/testreset` uses it, then starts Dad (DEV_SETUP.md). `store.PurgeObjects`, with the same guard, empties the collections outside `base.*` and keeps the configuration, its history, `sys.process`, `sys.session`, `sys.logs` and `sys.schedule`. It deletes the master data, workflow runs, individual collections, comments, documents, files, views and command history, with their history, so a running instance goes on with the same users and logins. The scenario tests use it (`yawmstest`, action `purge`).
 
 **Deactivate** `admin` instead of deleting it: a deleted `admin` is recreated with the initial password by the next `-init`, so the list refuses to delete it. The same goes for the other seeded documents: a deleted one comes back with the next `-init`, so set `active: false` on a device type or handling unit type that is not used. Without `-init`, nothing comes back.
 
@@ -957,7 +1005,7 @@ Dad runs these steps in order (`server/internal/dad`):
    - A validator that differs at the *same* version (edited by hand, or a file edited without raising its version) is replaced, with a warning.
 5. **Initial data** (§5): with `-init`, write it; without, refuse a database that has none (no `base.config`).
 6. **Load the system configuration** and log it, with warnings for `purgeAllowed` in production, the default admin password and placeholder addresses.
-7. **Run:** start Mum, write the heartbeat, and restart Mum whenever it is gone ([PROCESS_MODEL.md §6](PROCESS_MODEL.md#6-mutual-supervision-mum--dad)). Later, jobs are scheduled here too.
+7. **Run:** start Mum, write the heartbeat, and restart Mum whenever it is gone ([PROCESS_MODEL.md §6](PROCESS_MODEL.md#6-mutual-supervision-mum--dad)). It also starts the cyclic workflow triggers when they are due (§Workflows).
 
 `yawms dad -check` runs steps 1–3 and the configuration log, **without changing anything**; it warns if there is no initial data yet. It exits with code `1` if the database is newer than the binary. `-init` and `-check` cannot be combined.
 

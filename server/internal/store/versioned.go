@@ -313,11 +313,16 @@ func (s *Store) inTransaction(ctx context.Context, fn func(ctx context.Context) 
 		return err
 	}
 	defer sess.EndSession(context.WithoutCancel(ctx))
+	var changes []LogObject // of the last try
 	// WithTransaction retries the whole function on transient errors, so fn
 	// must not have side effects outside the database.
 	_, err = sess.WithTransaction(ctx, func(ctx context.Context) (any, error) {
-		return nil, fn(ctx)
+		changes = nil
+		return nil, fn(context.WithValue(ctx, pendingKey{}, &changes))
 	})
+	if l := changeLogOf(ctx); err == nil && l != nil && len(changes) > 0 {
+		l.Changed(changes)
+	}
 	return err
 }
 
@@ -333,6 +338,7 @@ func notFoundOrConflict(ctx context.Context, c *mongo.Collection, id any) error 
 }
 
 func (s *Store) insertHistory(ctx context.Context, d Collection, id any, version int64, op string, at time.Time, actor, run string, state bson.D, changed []string) error {
+	noteChange(ctx, d.Name, id, op, version, state)
 	if !d.History {
 		return nil
 	}
@@ -340,6 +346,7 @@ func (s *Store) insertHistory(ctx context.Context, d Collection, id any, version
 	if run != "" {
 		entry = append(entry, e(HistoryWorkflowRun, run))
 	}
+	entry = addRequestID(ctx, entry)
 	if _, err := s.db.Collection(d.Name+historySuffix).InsertOne(ctx, entry); err != nil {
 		return fmt.Errorf("write history: %w", err)
 	}

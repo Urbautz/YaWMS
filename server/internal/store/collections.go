@@ -33,6 +33,10 @@ const (
 	CollSession    = "sys.session"   // logged-in browser sessions (sessions.go)
 	// CollCommandHistory is the command bar history of each user (commandhistory.go).
 	CollCommandHistory = "sys.commandhistory"
+	// CollLogs is the transaction log (internal/translog), CollSchedule when
+	// the cyclic workflow triggers run (schedule.go).
+	CollLogs     = "sys.logs"
+	CollSchedule = "sys.schedule"
 )
 
 // The workflows (workflows.go): definitions, their triggers and steps, and

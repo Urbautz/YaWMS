@@ -2,16 +2,19 @@ package child
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"maps"
 	"net/http"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Urbautz/YaWMS/server/internal/auth"
 	"github.com/Urbautz/YaWMS/server/internal/list"
 	"github.com/Urbautz/YaWMS/server/internal/store"
+	"github.com/Urbautz/YaWMS/server/internal/translog"
 )
 
 // The object lists of the web front end (<yawms-grid>, package list), in the
@@ -96,7 +99,7 @@ func (h *handler) catalog(w http.ResponseWriter, r *http.Request) (*list.Catalog
 	defer cancel()
 	cat, err := db.Catalog(ctx)
 	if err != nil {
-		h.log.Error("cannot read the collection definitions", "user", st.username, "err", err)
+		h.log.ErrorContext(r.Context(), "cannot read the collection definitions", "user", st.username, "err", err)
 		writeJSONError(w, http.StatusServiceUnavailable, "unavailable")
 		return nil, false
 	}
@@ -149,7 +152,7 @@ func (h *handler) serveList(w http.ResponseWriter, r *http.Request, rest string)
 		if perms.Allows(l.ID, right) {
 			return true
 		}
-		h.log.Warn("list request refused", "user", st.username, "role", st.selection.Role.Code, "list", l.ID, "right", right)
+		h.log.WarnContext(r.Context(), "list request refused", "user", st.username, "role", st.selection.Role.Code, "list", l.ID, "right", right)
 		writeJSONError(w, http.StatusForbidden, "forbidden")
 		return false
 	}
@@ -184,7 +187,7 @@ func (h *handler) serveList(w http.ResponseWriter, r *http.Request, rest string)
 			CanDelete:     !l.Derived && !l.ReadOnly && perms.Allows(l.ID, auth.Delete),
 			CanHistory:    l.History && perms.Allows(l.ID, auth.History),
 			CanShareViews: perms.Allows(l.ID, auth.Views),
-			CanComment:    !l.Derived && perms.Allows(l.ID, auth.Comment),
+			CanComment:    !l.Derived && !l.NoNotes && perms.Allows(l.ID, auth.Comment),
 		})
 
 	case "query":
@@ -196,7 +199,7 @@ func (h *handler) serveList(w http.ResponseWriter, r *http.Request, rest string)
 			return
 		}
 		res, err := db.ListQuery(ctx, l, q)
-		if h.listError(w, st, l, err) {
+		if h.listError(w, r, st, l, err) {
 			return
 		}
 		writeJSON(w, http.StatusOK, res)
@@ -210,29 +213,34 @@ func (h *handler) serveList(w http.ResponseWriter, r *http.Request, rest string)
 			return
 		}
 		vals, err := db.ListValues(ctx, l, q)
-		if h.listError(w, st, l, err) {
+		if h.listError(w, r, st, l, err) {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"values": vals})
 
 	case "row":
 		row, err := db.ListRow(ctx, l, arg, r.URL.Query().Get("asOf"))
-		if h.listError(w, st, l, err) {
+		if h.listError(w, r, st, l, err) {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"row": row})
 
 	case "history":
 		res, err := db.ListHistory(ctx, l, arg)
-		if h.listError(w, st, l, err) {
+		if h.listError(w, r, st, l, err) {
 			return
+		}
+		if !perms.Allows(store.CollLogs, auth.Read) {
+			for i := range res.Entries {
+				res.Entries[i].RequestID = ""
+			}
 		}
 		writeJSON(w, http.StatusOK, res)
 
 	case "targets":
 		limit, _ := strconv.Atoi(r.URL.Query().Get("limit")) // absent or wrong: the default
 		targets, err := db.ListTargets(ctx, l, arg, strings.TrimSpace(r.URL.Query().Get("q")), limit)
-		if h.listError(w, st, l, err) {
+		if h.listError(w, r, st, l, err) {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"targets": targets})
@@ -242,11 +250,12 @@ func (h *handler) serveList(w http.ResponseWriter, r *http.Request, rest string)
 		if !decodeJSONPostMax(w, r, &req, maxListBody) {
 			return
 		}
+		defer h.attempt(ctx, db, l, req.ID, nil)()
 		err := db.ListDelete(ctx, l, req, st.actor())
-		if h.listError(w, st, l, err) {
+		if h.listError(w, r, st, l, err) {
 			return
 		}
-		h.log.Info("list row deleted", "user", st.username, "list", l.ID, "id", req.ID, "version", req.Version)
+		h.log.InfoContext(r.Context(), "list row deleted", "user", st.username, "list", l.ID, "id", req.ID, "version", req.Version)
 		w.WriteHeader(http.StatusNoContent)
 
 	case "save":
@@ -254,6 +263,7 @@ func (h *handler) serveList(w http.ResponseWriter, r *http.Request, rest string)
 		if !decodeJSONPostMax(w, r, &req, maxListBody) {
 			return
 		}
+		defer h.attempt(ctx, db, l, req.ID, req.Values)()
 		need := auth.Write // creating, or changing a field that needs it (or an unknown one)
 		if req.ID != "" && !slices.ContainsFunc(slices.Collect(maps.Keys(req.Values)), func(name string) bool {
 			f, ok := l.Field(name)
@@ -266,14 +276,14 @@ func (h *handler) serveList(w http.ResponseWriter, r *http.Request, rest string)
 		}
 		ctx, completed := list.WithCompleted(ctx)
 		row, secret, err := db.ListSave(ctx, l, req, st.actor())
-		if h.listError(w, st, l, err) {
+		if h.listError(w, r, st, l, err) {
 			return
 		}
 		verb := "changed"
 		if req.ID == "" {
 			verb = "created"
 		}
-		h.log.Info("list row "+verb, "user", st.username, "list", l.ID, "id", row["id"], "version", row["version"])
+		h.log.InfoContext(r.Context(), "list row "+verb, "user", st.username, "list", l.ID, "id", row["id"], "version", row["version"])
 		writeJSON(w, http.StatusOK, rowReply(row, secret, completed()))
 
 	case "action":
@@ -284,13 +294,13 @@ func (h *handler) serveList(w http.ResponseWriter, r *http.Request, rest string)
 			return
 		}
 		if !perms.Allows(a.Resource(l.ID), a.Right) {
-			h.log.Warn("list action refused", "user", st.username, "role", st.selection.Role.Code, "list", l.ID, "action", a.Name)
+			h.log.WarnContext(r.Context(), "list action refused", "user", st.username, "role", st.selection.Role.Code, "list", l.ID, "action", a.Name)
 			writeJSONError(w, http.StatusForbidden, "forbidden")
 			return
 		}
 		if data {
 			out, err := db.ListActionData(ctx, l, a.Name, rowID)
-			if h.listError(w, st, l, err) {
+			if h.listError(w, r, st, l, err) {
 				return
 			}
 			writeJSON(w, http.StatusOK, map[string]any{"data": out})
@@ -300,14 +310,36 @@ func (h *handler) serveList(w http.ResponseWriter, r *http.Request, rest string)
 		if !decodeJSONPostMax(w, r, &req, maxListBody) {
 			return
 		}
+		defer h.attempt(ctx, db, l, req.ID, nil)()
 		ctx, completed := list.WithCompleted(ctx)
 		row, secret, err := db.ListAction(ctx, l, a.Name, req, st.actor())
-		if h.listError(w, st, l, err) {
+		if h.listError(w, r, st, l, err) {
 			return
 		}
 		// Never the secret itself.
-		h.log.Info("list action", "user", st.username, "list", l.ID, "action", a.Name, "id", req.ID, "version", row["version"])
+		h.log.InfoContext(r.Context(), "list action", "user", st.username, "list", l.ID, "action", a.Name, "id", req.ID, "version", row["version"])
 		writeJSON(w, http.StatusOK, rowReply(row, secret, completed()))
+	}
+}
+
+// attempt notes in the transaction log that the request is to change the
+// record id of l ("": to create one with values). The function it returns,
+// called at the end, adds the key of the record if the request was refused.
+func (h *handler) attempt(ctx context.Context, db backend, l *list.List, id string, values map[string]json.RawMessage) func() {
+	rec := translog.From(ctx)
+	var key string
+	_ = json.Unmarshal(values[l.Key], &key) // a create names it; else it stays ""
+	rec.Attempt(l.Collection, id, key)
+	return func() {
+		if id == "" || !rec.Refused() {
+			return
+		}
+		ctx, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		if row, err := db.ListRow(ctx, l, id, ""); err == nil {
+			key, _ := row[l.Key].(string)
+			rec.Attempt(l.Collection, id, key)
+		}
 	}
 }
 
@@ -331,7 +363,7 @@ func rowReply(row list.Row, secret string, completed []list.CompletedStep) map[s
 }
 
 // listError answers err, if there is one, and reports whether it did.
-func (h *handler) listError(w http.ResponseWriter, st sessionState, l *list.List, err error) bool {
+func (h *handler) listError(w http.ResponseWriter, r *http.Request, st sessionState, l *list.List, err error) bool {
 	var (
 		fe *list.FilterError
 		ve *list.ValidationError
@@ -362,7 +394,7 @@ func (h *handler) listError(w http.ResponseWriter, st sessionState, l *list.List
 	case errors.Is(err, store.ErrNotFound):
 		writeJSONError(w, http.StatusNotFound, "notFound")
 	default:
-		h.log.Error("list request failed", "user", st.username, "list", l.ID, "err", err)
+		h.log.ErrorContext(r.Context(), "list request failed", "user", st.username, "list", l.ID, "err", err)
 		writeJSONError(w, http.StatusServiceUnavailable, "unavailable")
 	}
 	return true

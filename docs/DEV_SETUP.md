@@ -67,7 +67,7 @@ curl.exe -b jar.txt -H "Content-Type: application/json" -d '{\"warehouse\":\"WH1
 
 - Dad and Mum keep each other alive: kill either one (Task Manager, `Stop-Process`) and the other restarts it within one heartbeat. Mum's Children stop when Mum dies.
 - **Ctrl+C** in Dad's terminal stops everything, exactly like `yawms stop`. Mum runs detached, so stopping only Dad is not possible: Mum would restart it.
-- All processes log to the terminal where Dad was started (`role=dad|mum|child`).
+- All processes log to the terminal where Dad was started (`role=dad|mum|child`). Every request and job also has an entry in the database, with its request, response, times and errors: **System › Logs** in the app (`sys.logs`, DATA_MODEL.md). The `requestId` of a terminal line finds its entry. With `YAWMS_LOG_LEVEL=debug`, the entries also have the MongoDB commands.
 - Use the **built binary** rather than `go run` for this: Dad and Mum restart each other from the binary's path, and `go run` deletes its temporary binary when it exits.
 - A second `yawms dad` or `yawms mum` refuses to start while one is running (lease in `sys.process`).
 
@@ -88,6 +88,7 @@ Every test that needs MongoDB is a step of a `yawmstest` test (next section):
 - `Test1`: item master data end to end, through a test instance: 5 customers, 3 warehouses with a user each, 3000 items seeded by 6 seeders at once, and 3 master data clerks working through the tasks in parallel.
 - `Proc`: the process records (leases, stop flag, loop signal).
 - `Store`: versioned writes, history, upgrades, the initial data, own collections, and the users' own data.
+- `Logs`: the transaction log and its cleanup, with an instance.
 - `Lists`: the list engine, the system lists, rules, scope and workflows.
 
 `Proc`, `Store` and `Lists` run in-process, and each of their steps gets a new database. Run all of them before a commit:
@@ -168,6 +169,7 @@ A test runs only once at a time. A second run of it, and `-drop`, are refused wh
 | `checkWorkflows`, `checkWorkflowsDone` | The run of every item and its steps, as `expect` says per case; no tasks left (`noTasks`) |
 | `completeMeasures`, `assignHUTypes` | Work through the client tasks of My tasks: save the measures, assign the HU types. The `users` (with `workers` sessions each) work at once, down the same list, so they race for the tasks; every task must be completed exactly once |
 | `waitAutomatic` | Waits until no automatic (*Update object*) step of the workflow is open, then checks as `checkWorkflows` |
+| `logs.requests`, `logs.rights`, `logs.cleanup` | The transaction log: what is logged and that no password is in it, the menu point and its right, the cyclic cleanup (takes up to 90 s, as it waits for a cycle of 1 minute) |
 | `proc.*`, `store.*`, `list.*` | The former Go integration tests, one step each (`actions_proc.go`, `store_*.go`, `list_*.go`). They use the testing API of Go (`t.Errorf`, `t.Run` …) through `TB`. A failed assertion is a failed check of the step. |
 
 ## Convert the local MongoDB to a single-node replica set

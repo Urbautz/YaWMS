@@ -212,6 +212,7 @@ export const strings = {
     doesNotFit: "Not one piece fits, or it is heavier than the max. load.",
     notActive: "Only an active workflow run can be cancelled or restarted.",
     cancelForbidden: "A step that is in progress or done does not allow it.",
+    jobRun: "This run was started by its schedule and is being done right now.",
     objectGone: "The object of the workflow run no longer exists.",
     notForCodes: "YaWMS uses the numbers of this range as codes: only A-Z, 0-9, _ . - and at most 32 characters.",
   } as Record<string, string>,
@@ -233,6 +234,8 @@ export const strings = {
   backToDetails: "Back to the details",
   historyLoading: "Loading the history …",
   historyFailed: "The history could not be loaded.",
+  showLog: "Show log",
+  showLogTip: "The log entry of the request that made this change",
   historyMore: "Older changes are not shown.",
   historyEmpty: "No changes recorded.",
   historyField: "Changed field",
@@ -278,6 +281,8 @@ export interface RecordConfig {
   related?: RelatedTab[];
   /** Events of things that belong to record id, for its history, e.g. comments added and deleted. */
   events?(id: string): Promise<{ events: RecordEvent[]; more: boolean }>;
+  /** Opens the log entry of the request that made a change (HistoryEntry.requestId). */
+  openLog?(requestId: string): void;
   /** Records that cannot be changed or deleted. */
   locks?: Lock[];
   /** What else can be done with a record (the "⋯" menu); the source runs them. */
@@ -318,6 +323,8 @@ export interface RecordEvent {
   text: string;
   /** Where the text leads, if it is a link. */
   href?: string;
+  /** The request that did it, in the log (HistoryEntry.requestId). */
+  requestId?: string;
 }
 
 /** A list of records related to the shown one (e.g. the devices of a device type). */
@@ -367,6 +374,8 @@ export class YawmsRecord extends HTMLElement {
   private busy = false;
   private view: View = "fields";
   /** The history of the shown record, once loaded. */
+  /** The shown record with its detailOnly fields, once loaded (withDetails). */
+  private details: { id: string; row?: Row } | undefined;
   private history: { id: string; result?: HistoryResult; events?: RecordEvent[]; failed?: boolean } | undefined;
   /** The field the history is limited to ("": all changes); it stays while other records are shown. */
   private historyField = "";
@@ -441,13 +450,46 @@ export class YawmsRecord extends HTMLElement {
   show(row: Row): void {
     if (this.history?.id !== row.id || row.version !== this.row?.version) this.history = undefined;
     const again = this.row?.id === row.id;
-    this.row = row;
+    this.row = this.withDetails(row);
     if (!this.asOf) this.noteVersion(row);
     this.mode = "view";
     this.errors = {};
     this.render();
     if (again) this.loadCounts(row);
     if (this.view === "history") void this.loadHistory();
+  }
+
+  /** The fields that the rows of a list come without (FieldDef.detailOnly). */
+  private get detailFields(): FieldDef[] {
+    return this.cfg.fields.filter((f) => f.detailOnly);
+  }
+
+  /**
+   * row with the detailOnly fields as loaded before, if it is the same
+   * record; else loads them, and shows them once they are there.
+   */
+  private withDetails(row: Row): Row {
+    const fields = this.detailFields;
+    if (fields.length === 0) return row;
+    if (this.details?.id !== row.id) {
+      this.details = { id: row.id };
+      const mine = this.details;
+      this.cfg.source.row(row.id).then(
+        (full) => {
+          if (this.details !== mine) return;
+          mine.row = full;
+          if (this.row?.id === row.id) this.show(this.row);
+        },
+        () => {
+          // Shown without them; showing the record again tries again.
+          if (this.details !== mine) return;
+          this.details = undefined;
+          this.problem(strings.failed);
+        },
+      );
+    }
+    const full = this.details?.row;
+    return full ? { ...row, ...Object.fromEntries(fields.map((f) => [f.name, full[f.name] ?? null])) } : row;
   }
 
   /**
@@ -1019,7 +1061,9 @@ export class YawmsRecord extends HTMLElement {
         const list = String(this.row?.[f.conditionOf ?? ""] ?? "");
         void this.cfg.conditions.text(list, v).then((t) => (out.textContent = t));
       } else {
-        const text = formatValue(f, v, this.row);
+        const loading = f.detailOnly === true && this.details !== undefined && !this.details.row;
+        const text = loading ? "…" : f.mono && typeof v === "string" ? prettyJSON(v) : formatValue(f, v, this.row);
+        if (f.mono && text && !loading) out.classList.add("rec-mono");
         const href = linkHref(f, v);
         if (href) {
           const a = document.createElement("a");
@@ -2099,10 +2143,10 @@ export class YawmsRecord extends HTMLElement {
         const c = changes[i]!;
         if (field !== "" && !c.items.some((x) => x.name === field)) return;
         const at = Date.parse(e.changedAt);
-        while (next < shown.length && Date.parse(shown[next]!.at) > at) list.append(eventItem(shown[next++]!));
+        while (next < shown.length && Date.parse(shown[next]!.at) > at) list.append(eventItem(shown[next++]!, this.cfg.openLog));
         list.append(this.historyItem(e, c, field));
       });
-      for (const ev of shown.slice(next)) list.append(eventItem(ev));
+      for (const ev of shown.slice(next)) list.append(eventItem(ev, this.cfg.openLog));
       box.replaceChildren(list.childElementCount > 0 ? list : note(strings.historyNone));
     };
     attachChoices(
@@ -2174,6 +2218,7 @@ export class YawmsRecord extends HTMLElement {
     ver.textContent = `v${e.version}`;
     ver.title = strings.versionN(e.version);
     head.append(ver);
+    appendLogLink(head, e.requestId, this.cfg.openLog);
     li.append(head);
     if (e.op === "delete") return li;
 
@@ -2289,6 +2334,16 @@ export class YawmsRecord extends HTMLElement {
   }
 }
 
+/** A technical text for reading: JSON indented, a query line ("?…") before it kept; anything else as it is. */
+function prettyJSON(text: string): string {
+  const cut = text.startsWith("?") ? text.indexOf("\n") + 1 : 0;
+  try {
+    return text.slice(0, cut) + JSON.stringify(JSON.parse(text.slice(cut)), null, 2);
+  } catch {
+    return text;
+  }
+}
+
 /** "Code · Name" of row; a name in several languages (Multi Language Text) in the content language. */
 export function recordName(row: Row | undefined, keyField: string, labelField: string): string {
   const key = row?.[keyField];
@@ -2329,7 +2384,7 @@ function actorName(actor: string): string {
 }
 
 /** An event of the history: something that belongs to the record was added or deleted. */
-function eventItem(ev: RecordEvent): HTMLElement {
+function eventItem(ev: RecordEvent, openLog: RecordConfig["openLog"]): HTMLElement {
   const li = document.createElement("li");
   li.className = `rec-hist rec-hist-${ev.op} rec-hist-event`;
   const head = document.createElement("div");
@@ -2345,6 +2400,7 @@ function eventItem(ev: RecordEvent): HTMLElement {
   who.textContent = actorName(ev.by);
   who.title = ev.by;
   head.append(op, when, who);
+  appendLogLink(head, ev.requestId, openLog);
   const body = document.createElement("p");
   body.className = "rec-hist-text";
   if (ev.href) {
@@ -2373,6 +2429,18 @@ interface HistoryChange {
 interface HistoryChanges {
   first: boolean;
   items: HistoryChange[];
+}
+
+/** Adds the link to the log entry of a change, if the role may see it and it can open. */
+function appendLogLink(head: HTMLElement, requestId: string | undefined, openLog: RecordConfig["openLog"]): void {
+  if (!requestId || !openLog) return;
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "link-button rec-hist-log";
+  b.textContent = strings.showLog;
+  b.title = strings.showLogTip;
+  b.addEventListener("click", () => openLog(requestId));
+  head.append(b);
 }
 
 /** Adds "title: before → now" (or "title: now") to a change list. */

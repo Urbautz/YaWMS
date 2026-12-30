@@ -92,6 +92,7 @@ var systemLists = map[string]*List{
 	store.CollWorkflowRunStep: workflowRunStepList(),
 	ListMyTasks:               myTaskList(),
 	store.CollNumberRange:     numberRangeList(),
+	store.CollLogs:            logsList(),
 	"base.devicetype": {
 		ID:         "base.devicetype",
 		Collection: "base.devicetype",

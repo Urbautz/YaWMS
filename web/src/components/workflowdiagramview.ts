@@ -27,6 +27,7 @@ const strings = {
     wip: "Work in progress",
     cancelled: "Cancelled",
     skipped: "Skipped",
+    failed: "Failed",
   } as Record<string, string>,
   inactive: "Inactive",
 } as const;

@@ -177,6 +177,7 @@ interface NoteChange {
   by: string;
   text?: string;
   name?: string;
+  requestId?: string;
 }
 
 /** The comments and documents added to and deleted from a record of list, for its history. */
@@ -194,6 +195,7 @@ export function noteEvents(list: string): NonNullable<RecordConfig["events"]> {
           by: c.by,
           title: (op === "delete" ? strings.deleted : strings.added)[c.kind],
           text: (c.kind === "comment" ? c.text : c.name) ?? "",
+          ...(c.requestId ? { requestId: c.requestId } : {}),
           ...(c.kind === "document" ? { href: `${base}/documents/${encodeURIComponent(c.id)}` } : {}),
         };
       }),
@@ -240,6 +242,7 @@ function draftOf(list: string, id: string): Draft {
 
 /** The tabs Comments and Documents for records of meta. */
 export function noteTabs(meta: ListMeta): RelatedTab[] {
+  if (meta.noNotes) return [];
   // Both tabs ask for their count at once: one request for both.
   let counting: { id: string; result: Promise<{ comments: number; documents: number } | undefined> } | undefined;
   const count = (what: "comments" | "documents") => async (row: Row) => {

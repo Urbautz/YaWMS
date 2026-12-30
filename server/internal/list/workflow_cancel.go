@@ -35,6 +35,8 @@ var (
 const (
 	// ReasonNotActive: the run is done or cancelled (at status).
 	ReasonNotActive = "notActive"
+	// ReasonJobRun: the run was started by time; a Child is doing it (at status).
+	ReasonJobRun = "jobRun"
 	// ReasonCancelForbidden: a step in progress or done forbids it (at steps).
 	ReasonCancelForbidden = "cancelForbidden"
 	// ReasonObjectGone: a restart needs the object (at record).
@@ -62,6 +64,17 @@ type cancelParams struct {
 	Confirmed bool `json:"confirmed"`
 }
 
+// refuseRun returns why the functions of a run are refused for r; "" if they are not.
+func refuseRun(r wfRunDoc) string {
+	switch {
+	case r.Status != store.RunActive:
+		return ReasonNotActive
+	case r.Event == store.EventCycle:
+		return ReasonJobRun
+	}
+	return ""
+}
+
 // cancelCheck returns the run id, if active, its steps by sequence, and what
 // its steps in progress or done say about cancelling it.
 func (en *Engine) cancelCheck(ctx context.Context, id bson.ObjectID) (wfRunDoc, []wfRunStepDoc, CancelData, error) {
@@ -73,8 +86,8 @@ func (en *Engine) cancelCheck(ctx context.Context, id bson.ObjectID) (wfRunDoc, 
 		}
 		return r, nil, CancelData{}, err
 	}
-	if r.Status != store.RunActive {
-		return r, nil, CancelData{}, &ValidationError{Fields: map[string]string{"status": ReasonNotActive}}
+	if reason := refuseRun(r); reason != "" {
+		return r, nil, CancelData{}, &ValidationError{Fields: map[string]string{"status": reason}}
 	}
 	var steps []wfRunStepDoc
 	cur, err := db.Collection(store.CollWorkflowRunStep).Find(ctx, bson.D{{Key: "run", Value: r.Code}},

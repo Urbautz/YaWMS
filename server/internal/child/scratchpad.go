@@ -124,12 +124,12 @@ func (h *handler) scratchpad(w http.ResponseWriter, r *http.Request) {
 		entries, err = db.RemoveFromScratchpad(ctx, st.userID, req.List, req.ID, st.actor())
 	}
 	if err != nil {
-		h.log.Error("cannot read or change the scratchpad", "user", st.username, "err", err)
+		h.log.ErrorContext(r.Context(), "cannot read or change the scratchpad", "user", st.username, "err", err)
 		writeJSONError(w, http.StatusServiceUnavailable, "unavailable")
 		return
 	}
 	if req.Op != "" {
-		h.log.Info("scratchpad changed", "user", st.username, "op", req.Op, "list", req.List, "id", req.ID)
+		h.log.InfoContext(r.Context(), "scratchpad changed", "user", st.username, "op", req.Op, "list", req.List, "id", req.ID)
 	}
 	writeJSON(w, http.StatusOK, scratchpadResponse{Entries: scratchpadEntries(entries, cat.Menu())})
 }

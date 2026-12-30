@@ -127,6 +127,14 @@ type Field struct {
 	Unit string `json:"unit,omitempty"`
 	// Hidden fields are not shown as columns until the user adds them.
 	Hidden bool `json:"hidden,omitempty"`
+	// DetailOnly fields are long texts that only the detail panel shows: the
+	// rows of a query come without them (a page of them could be too much for
+	// one MongoDB document), a single row (Engine.Row) with them. They can be
+	// filtered by, but not sorted, grouped or aggregated.
+	DetailOnly bool `json:"detailOnly,omitempty"`
+	// Mono: the text is technical (JSON, a stack trace): shown in a
+	// monospaced font, with its line breaks.
+	Mono bool `json:"mono,omitempty"`
 	// ReadOnly fields are managed by the store (createdAt, version …) and
 	// never written through the list.
 	ReadOnly bool `json:"readOnly,omitempty"`
@@ -282,7 +290,7 @@ func (f *Field) Ops() []string {
 
 // Groupable reports whether the list can be grouped by the field.
 func (f *Field) Groupable() bool {
-	return f.Type != TypeText && f.Type != TypeCodes && f.Type != TypeCondition && !isTable(f.Type)
+	return !f.DetailOnly && f.Type != TypeText && f.Type != TypeCodes && f.Type != TypeCondition && !isTable(f.Type)
 }
 
 // summable reports whether the field's aggregates include a sum: numbers,
@@ -326,6 +334,8 @@ type List struct {
 	// Derived: stages compute (some of) the fields. Such a list is read-only;
 	// its documents are changed elsewhere.
 	Derived bool
+	// NoNotes: its records take no comments and documents.
+	NoNotes bool
 	// ReadOnly: YaWMS writes the documents (the workflow runs); the list
 	// shows them, but nothing is created, changed or deleted through it.
 	ReadOnly bool
@@ -569,6 +579,8 @@ type Meta struct {
 	Unique []string `json:"unique"`
 	// Opens is List.Opens.
 	Opens *Opens `json:"opens,omitempty"`
+	// NoNotes is List.NoNotes.
+	NoNotes bool `json:"noNotes,omitempty"`
 }
 
 // Opens names the fields of a row that name another record: the list, the
@@ -597,7 +609,7 @@ var limits = Limits{
 // Meta returns the list's description for the client.
 func (l *List) Meta() Meta {
 	m := Meta{ID: l.ID, Title: l.Title, Key: l.Key, Label: l.Label, DefaultSort: l.DefaultSort, Search: l.Search, History: l.History, Limits: limits,
-		CompanyField: l.CompanyField, Unique: append([]string{}, l.Unique...), Opens: l.Opens}
+		CompanyField: l.CompanyField, Unique: append([]string{}, l.Unique...), Opens: l.Opens, NoNotes: l.NoNotes}
 	for _, f := range l.Fields {
 		m.Fields = append(m.Fields, metaField(f))
 	}

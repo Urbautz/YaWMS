@@ -5,6 +5,8 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"runtime/debug"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/Urbautz/YaWMS/server/internal/proc"
 	"github.com/Urbautz/YaWMS/server/internal/store"
+	"github.com/Urbautz/YaWMS/server/internal/translog"
 )
 
 // SessionCookie is the name of the cookie that carries the session token.
@@ -71,6 +74,7 @@ type front struct {
 	idle        time.Duration // YAWMS_SESSION_IDLE_TIMEOUT
 	log         *slog.Logger
 	stopping    atomic.Bool
+	logs        *translog.Writer // sys.logs; nil: not kept
 
 	// findUser reads a user for login (store.FindLoginUser in production).
 	findUser func(ctx context.Context, username string) (store.LoginUser, error)
@@ -112,6 +116,47 @@ func (f *front) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r) // no Child just for a browser's icon request
 		return
 	}
+	if strings.HasPrefix(r.URL.Path, "/assets/") {
+		f.serve(w, r, new(bool)) // static files are not worth an entry in the log
+		return
+	}
+
+	id := proc.NewID(8)
+	rec := translog.New(store.LogRequest, r.Method+" "+r.URL.Path, id, 0)
+	rec.Set(func(e *store.LogEntry) { e.RemoteAddr = clientAddr(r) })
+	lw, lr := translog.Capture(rec, w, r)
+	mine := true
+	defer func() {
+		v := recover()
+		started := lw.Started()
+		switch {
+		case v == nil:
+		case v == http.ErrAbortHandler: // from the proxy: the Child's answer broke off
+			if r.Context().Err() == nil {
+				rec.Fail("the Child's answer broke off", nil)
+			}
+		default:
+			stack := debug.Stack()
+			rec.Panic(v, stack)
+			f.log.Error("request panicked", "requestId", id, "panic", v, "stack", string(stack))
+			if !started {
+				http.Error(lw, "Something went wrong. Please try again.", http.StatusInternalServerError)
+			}
+		}
+		if mine || rec.Failed() {
+			f.logs.Write(rec.Finish())
+		}
+		if v != nil && (started || v == http.ErrAbortHandler) {
+			panic(http.ErrAbortHandler)
+		}
+	}()
+	f.serve(lw, lr, &mine)
+}
+
+// serve answers r, itself or by the session's Child. It sets *mine to false
+// when it leaves the entry in the transaction log to the Child.
+func (f *front) serve(w http.ResponseWriter, r *http.Request, mine *bool) {
+	rec := translog.From(r.Context())
 	if f.stopping.Load() {
 		w.Header().Set("Retry-After", "5")
 		http.Error(w, "The service is shutting down.", http.StatusServiceUnavailable)
@@ -138,12 +183,15 @@ func (f *front) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s, token = f.newSession(nil)
 		f.register(s)
 		setSessionCookie(w, r, token)
-		f.log.Info("new session", "session", s.id, "remote", r.RemoteAddr)
+		f.log.InfoContext(r.Context(), "new session", "session", s.id, "remote", r.RemoteAddr)
 	}
 	s.touch()
 	f.persistTouch(s)
+	rec.Set(func(e *store.LogEntry) { e.SessionID, e.User = s.id, s.username() })
 
+	asked := time.Now()
 	c, err := f.childOf(r.Context(), s)
+	rec.Waited(time.Since(asked))
 	if err != nil {
 		if errors.Is(err, errSessionExpired) {
 			// It ended while this request was on its way; the next request starts a new session.
@@ -153,18 +201,20 @@ func (f *front) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if errors.Is(err, errChildLimit) {
-			f.log.Warn("no Child for session: limit reached", "session", s.id, "maxChildren", f.maxChildren)
+			f.log.WarnContext(r.Context(), "no Child for session: limit reached", "session", s.id, "maxChildren", f.maxChildren)
 			w.Header().Set("Retry-After", "30")
 			http.Error(w, "The server has reached its maximum number of sessions. Please try again later.", http.StatusServiceUnavailable)
 			return
 		}
 		if r.Context().Err() == nil {
-			f.log.Error("cannot start a Child for session", "session", s.id, "err", err)
+			f.log.ErrorContext(r.Context(), "cannot start a Child for session", "session", s.id, "err", err)
 			w.Header().Set("Retry-After", "1")
 			http.Error(w, "The service is temporarily unavailable. Please try again.", http.StatusServiceUnavailable)
 		}
 		return
 	}
+	rec.Set(func(e *store.LogEntry) { e.Child = c.ID })
+	*mine = s.user == nil // the Child of a logged-in session has the database
 	c.proxy.ServeHTTP(w, r)
 }
 
@@ -207,15 +257,15 @@ func (f *front) lookup(r *http.Request) *session {
 	doc, err := f.persist.Find(ctx, hash)
 	if err != nil {
 		if !errors.Is(err, store.ErrNotFound) && r.Context().Err() == nil {
-			f.log.Warn("cannot read session", "err", err)
+			f.log.WarnContext(r.Context(), "cannot read session", "err", err)
 		}
 		return nil
 	}
 	u, err := f.findUser(ctx, doc.Username)
 	if err != nil || !u.Active || u.ID != doc.UserID {
-		f.log.Info("stored session dropped: user missing or inactive", "session", doc.SessionID, "user", doc.Username)
+		f.log.InfoContext(r.Context(), "stored session dropped: user missing or inactive", "session", doc.SessionID, "user", doc.Username)
 		if err := f.persist.Delete(ctx, hash); err != nil {
-			f.log.Warn("cannot delete session", "session", doc.SessionID, "err", err)
+			f.log.WarnContext(r.Context(), "cannot delete session", "session", doc.SessionID, "err", err)
 		}
 		return nil
 	}
@@ -231,7 +281,7 @@ func (f *front) lookup(r *http.Request) *session {
 		f.sessions[hash] = s
 	}
 	f.mu.Unlock()
-	f.log.Info("session restored", "session", s.id, "user", s.user.username)
+	f.log.InfoContext(r.Context(), "session restored", "session", s.id, "user", s.user.username)
 	return s
 }
 
@@ -278,9 +328,10 @@ func (f *front) expiry(lastSeen time.Time) time.Time { return lastSeen.Add(f.idl
 // request can restore it, then removes it from memory and stops its Child
 // in the background. Requests that already hold s get errSessionExpired
 // instead of a new Child.
-func (f *front) endSession(s *session, grace time.Duration) {
+func (f *front) endSession(ctx context.Context, s *session, grace time.Duration) {
 	if s.user != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), dbTimeout)
+		// Also if the client is gone; ctx is for the log: its device is released.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dbTimeout)
 		if err := f.persist.Delete(ctx, s.tokenHash); err != nil {
 			f.log.Warn("cannot delete session; MongoDB removes it when it expires", "session", s.id, "err", err)
 		}
@@ -297,7 +348,7 @@ func (f *front) endSession(s *session, grace time.Duration) {
 		s.child, s.expired = nil, true
 		s.mu.Unlock()
 		if c != nil {
-			c.shutdown(grace)
+			c.Shutdown(grace)
 		}
 	}()
 }
@@ -310,11 +361,11 @@ func (f *front) childOf(ctx context.Context, s *session) (*child, error) {
 	if s.expired {
 		return nil, errSessionExpired
 	}
-	if s.child != nil && s.child.alive() {
+	if s.child != nil && s.child.Alive() {
 		return s.child, nil
 	}
 	if s.child != nil {
-		f.log.Info("session's Child is gone; starting a new one", "session", s.id)
+		f.log.InfoContext(ctx, "session's Child is gone; starting a new one", "session", s.id)
 		s.child = nil
 	}
 
@@ -336,7 +387,7 @@ func (f *front) childOf(ctx context.Context, s *session) (*child, error) {
 	f.starting--
 	if err == nil {
 		f.children[c] = struct{}{}
-		if !c.alive() { // exited before it was registered
+		if !c.Alive() { // exited before it was registered
 			delete(f.children, c)
 		}
 	}
@@ -371,7 +422,7 @@ func (f *front) expireIdle(idle time.Duration, grace time.Duration) {
 
 	for _, s := range expired {
 		f.log.Info("session expired", "session", s.id, "user", s.username(), "idleTimeout", idle)
-		f.endSession(s, grace)
+		f.endSession(context.Background(), s, grace)
 	}
 }
 
@@ -405,7 +456,7 @@ func (f *front) dropEnded(ctx context.Context, grace time.Duration) {
 	for _, h := range ended {
 		s := byHash[h]
 		f.log.Info("session ended elsewhere", "session", s.id, "user", s.username())
-		f.endSession(s, grace)
+		f.endSession(context.Background(), s, grace)
 	}
 }
 
@@ -431,7 +482,7 @@ func (f *front) stopChildren(grace time.Duration) {
 	f.log.Info("stopping Children", "count", len(all), "grace", grace)
 	var wg sync.WaitGroup
 	for _, c := range all {
-		wg.Go(func() { c.shutdown(grace) })
+		wg.Go(func() { c.Shutdown(grace) })
 	}
 	wg.Wait()
 }

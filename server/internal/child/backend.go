@@ -10,6 +10,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo"
 
 	"github.com/Urbautz/YaWMS/server/internal/config"
+	"github.com/Urbautz/YaWMS/server/internal/jobs"
 	"github.com/Urbautz/YaWMS/server/internal/list"
 	"github.com/Urbautz/YaWMS/server/internal/store"
 	"github.com/Urbautz/YaWMS/server/schema"
@@ -100,6 +101,10 @@ type backend interface {
 	// DeleteNote deletes from coll: store.CollComment or store.CollDocument.
 	DeleteNote(ctx context.Context, coll string, r store.RecordRef, id bson.ObjectID, actor string) error
 	NoteHistory(ctx context.Context, r store.RecordRef) (cs []store.NoteChange, more bool, err error)
+	// InsertLogs writes entries of the transaction log (store.InsertLogs).
+	InsertLogs(ctx context.Context, entries []store.LogEntry) (lost int, err error)
+	// RunJobs does the run (workflow.run) of a cyclic trigger (jobs.Run).
+	RunJobs(ctx context.Context, log *slog.Logger, run string) (string, error)
 	Close()
 }
 
@@ -409,6 +414,14 @@ func (b *dbBackend) DeleteNote(ctx context.Context, coll string, r store.RecordR
 
 func (b *dbBackend) NoteHistory(ctx context.Context, r store.RecordRef) ([]store.NoteChange, bool, error) {
 	return b.s.NoteHistory(ctx, r)
+}
+
+func (b *dbBackend) InsertLogs(ctx context.Context, entries []store.LogEntry) (int, error) {
+	return store.InsertLogs(ctx, b.db, entries)
+}
+
+func (b *dbBackend) RunJobs(ctx context.Context, log *slog.Logger, run string) (string, error) {
+	return jobs.Run(ctx, b.s, log, run)
 }
 
 func (b *dbBackend) Close() {
