@@ -854,7 +854,7 @@ export class YawmsRecord extends HTMLElement {
     bar.className = "rec-reltabs";
     bar.setAttribute("role", "group");
     bar.setAttribute("aria-label", strings.related);
-    const uid = Math.random().toString(36).slice(2, 7);
+    const uid = globalThis.crypto.getRandomValues(new Uint32Array(1))[0]!.toString(36).slice(0, 5);
     related.forEach((rel, i) => {
       // A disclosure styled as a tab: none is open at the start.
       const tab = document.createElement("button");

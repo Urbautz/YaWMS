@@ -147,7 +147,7 @@ func (f *front) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		if errors.Is(err, errSessionExpired) {
 			// It ended while this request was on its way; the next request starts a new session.
-			clearSessionCookie(w)
+			clearSessionCookie(w, r)
 			w.Header().Set("Retry-After", "1")
 			http.Error(w, "Your session has ended. Please reload the page.", http.StatusServiceUnavailable)
 			return
@@ -179,8 +179,11 @@ func setSessionCookie(w http.ResponseWriter, r *http.Request, token string) {
 	})
 }
 
-func clearSessionCookie(w http.ResponseWriter) {
-	http.SetCookie(w, &http.Cookie{Name: SessionCookie, Path: "/", MaxAge: -1})
+// clearSessionCookie deletes the session cookie. Secure must follow the request,
+// as in setSessionCookie: over plain HTTP, browsers ignore a Secure cookie, and
+// the old one would stay.
+func clearSessionCookie(w http.ResponseWriter, r *http.Request) {
+	http.SetCookie(w, &http.Cookie{Name: SessionCookie, Path: "/", MaxAge: -1, HttpOnly: true, Secure: r.TLS != nil, SameSite: http.SameSiteLaxMode})
 }
 
 // lookup returns the request's session, or nil if it has no valid session
