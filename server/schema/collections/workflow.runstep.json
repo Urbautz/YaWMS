@@ -1,10 +1,11 @@
 {
   "name": "workflow.runstep",
-  "version": 3,
+  "version": 4,
   "changelog": [
     "v1: initial",
     "v2: status cancelled (with the run), cancelledAt",
-    "v3: status skipped (onlyIf); parent, the loop the step is in; decision, decidedBy, decidedAt and params of an approval; loopDone and loopTotal of a loop"
+    "v3: status skipped (onlyIf); parent, the loop the step is in; decision, decidedBy, decidedAt and params of an approval; loopDone and loopTotal of a loop",
+    "v4: steps of runs of cyclic triggers: type job, without a list (optional), job, result; status failed, failedAt"
   ],
   "history": true,
   "statuses": {
@@ -15,16 +16,17 @@
         { "value": "wip", "title": "Work in progress" },
         { "value": "done", "title": "Done" },
         { "value": "cancelled", "title": "Cancelled" },
-        { "value": "skipped", "title": "Skipped" }
+        { "value": "skipped", "title": "Skipped" },
+        { "value": "failed", "title": "Failed" }
       ],
       "initial": ["waiting", "active"],
-      "transitions": { "waiting": ["active", "done", "cancelled", "skipped"], "active": ["wip", "done", "cancelled", "skipped"], "wip": ["done", "cancelled"] }
+      "transitions": { "waiting": ["active", "done", "cancelled", "skipped"], "active": ["wip", "done", "cancelled", "skipped", "failed"], "wip": ["done", "cancelled"] }
     }
   },
   "jsonSchema": {
     "bsonType": "object",
     "description": "Step of a workflow run: a copy of a step of the workflow (base.workflowstep) and how far it is. Written by YaWMS only",
-    "required": ["_id", "run", "workflow", "step", "seq", "title", "type", "list", "status", "createdAt", "updatedAt", "version"],
+    "required": ["_id", "run", "workflow", "step", "seq", "title", "type", "status", "createdAt", "updatedAt", "version"],
     "additionalProperties": false,
     "properties": {
       "_id": { "bsonType": "objectId", "description": "Primary key" },
@@ -33,10 +35,12 @@
       "step": { "bsonType": "string", "description": "Code of the step (base.workflowstep)", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
       "seq": { "bsonType": ["int", "long"], "description": "Sequence of the step when the run started", "minimum": 1, "maximum": 999999 },
       "title": { "bsonType": "string", "description": "Title of the step when the run started", "minLength": 1, "maxLength": 100 },
-      "type": { "enum": ["clientTask", "systemAction", "approval", "loop", "copy", "upsert"], "description": "Type of the step when the run started" },
+      "type": { "enum": ["clientTask", "systemAction", "approval", "loop", "copy", "upsert", "job"], "description": "Type of the step when the run started" },
+      "job": { "enum": ["cleanupLogs"], "description": "Job: what it does (base.workflowstep job)" },
+      "result": { "bsonType": "string", "description": "Job: what it did", "minLength": 1, "maxLength": 1000 },
       "parent": { "bsonType": "string", "description": "Code of the loop step the step is in, when the run started", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
-      "list": { "bsonType": "string", "description": "List of the step when the run started", "pattern": "^(ind\\.[a-zA-Z][a-zA-Z0-9_-]{0,39}|(base|mas|sys)\\.[a-z][a-z0-9]*)$" },
-      "status": { "enum": ["waiting", "active", "wip", "done", "cancelled", "skipped"], "description": "waiting: an earlier step is not done; active: it is checked at every change of the object; wip: work in progress (not used yet); done; cancelled: the run was cancelled before it was done; skipped: its onlyIf was no" },
+      "list": { "bsonType": "string", "description": "List of the step when the run started; missing for a job", "pattern": "^(ind\\.[a-zA-Z][a-zA-Z0-9_-]{0,39}|(base|mas|sys)\\.[a-z][a-z0-9]*)$" },
+      "status": { "enum": ["waiting", "active", "wip", "done", "cancelled", "skipped", "failed"], "description": "waiting: an earlier step is not done; active: it is checked at every change of the object; wip: work in progress (not used yet); done; cancelled: the run was cancelled before it was done; skipped: its onlyIf was no; failed: a job that failed, the steps after it are cancelled" },
       "decision": { "enum": ["approved", "rejected"], "description": "Approval: what the user decided" },
       "decidedBy": { "bsonType": "string", "description": "Approval: who decided, e.g. user:anna", "minLength": 1, "maxLength": 200 },
       "decidedAt": { "bsonType": "date", "description": "Approval: when it was decided" },
@@ -46,6 +50,7 @@
       "activatedAt": { "bsonType": "date", "description": "When the step became active" },
       "doneAt": { "bsonType": "date", "description": "When the step was done" },
       "cancelledAt": { "bsonType": "date", "description": "When the step was cancelled" },
+      "failedAt": { "bsonType": "date", "description": "When the job failed" },
       "message": { "bsonType": "string", "description": "Why the last check or action failed", "minLength": 1, "maxLength": 1000 },
       "workflowRuns": { "yawmsType": "workflowRuns" },
       "createdAt": { "bsonType": "date", "description": "When the document was created" },

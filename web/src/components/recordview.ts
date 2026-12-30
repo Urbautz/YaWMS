@@ -35,6 +35,7 @@ import { type CompletedStep, DataError, type Row } from "../grid/types.ts";
 import { announceChange, forwardMessages, loadListMeta, onRecordChange, remoteSource, reportListError, sessionCodes } from "./listview.ts";
 import { loadMenu } from "./menuload.ts";
 import { type MessageAction, messageBar } from "./messagebar.ts";
+import { logOpener, logTabs } from "./logs.ts";
 import type { View } from "./newtab.ts";
 import { actionDialogs } from "./actiondialogs.ts";
 import { conditionFields, listFields } from "./conditions.ts";
@@ -195,6 +196,7 @@ export function renderRecordTab(panel: HTMLElement, template: HTMLTemplateElemen
         : {
             related: [
               ...workflowTabs(meta, host.openRecord ? { openRecord: host.openRecord } : {}),
+              ...logTabs(meta, host.openRecord ? { openRecord: host.openRecord } : {}),
               ...diagramTabs(meta, host.openRecord ? { openRecord: host.openRecord } : {}),
               ...noteTabs(meta),
               ...relatedTabs(meta, {
@@ -204,6 +206,7 @@ export function renderRecordTab(panel: HTMLElement, template: HTMLTemplateElemen
             ],
           }),
       events: noteEvents(meta.id),
+      ...logOpener(host.openRecord ? { openRecord: host.openRecord } : {}),
       conditions: conditionFields,
       listFields,
       locks: meta.locks ?? [],

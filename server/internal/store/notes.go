@@ -81,6 +81,7 @@ type NoteChange struct {
 	ChangedBy  string
 	Text       string
 	Name       string
+	RequestID  string // the request that made the change (sys.logs), if known
 }
 
 // recordExists returns ErrNotFound if there is no such record. Like the
@@ -246,6 +247,7 @@ func (s *Store) NoteHistory(ctx context.Context, r RecordRef) (changes []NoteCha
 			Op        string        `bson:"op"`
 			ChangedAt time.Time     `bson:"changedAt"`
 			ChangedBy string        `bson:"changedBy"`
+			RequestID string        `bson:"requestId"`
 			Data      struct {
 				Text string `bson:"text"`
 				Name string `bson:"name"`
@@ -257,7 +259,7 @@ func (s *Store) NoteHistory(ctx context.Context, r RecordRef) (changes []NoteCha
 		}
 		for _, x := range entries {
 			changes = append(changes, NoteChange{Collection: coll, ID: x.DocID, Op: x.Op, ChangedAt: x.ChangedAt, ChangedBy: x.ChangedBy,
-				Text: x.Data.Text, Name: x.Data.Name})
+				Text: x.Data.Text, Name: x.Data.Name, RequestID: x.RequestID})
 		}
 	}
 	slices.SortStableFunc(changes, func(a, b NoteChange) int { return b.ChangedAt.Compare(a.ChangedAt) })
@@ -305,7 +307,7 @@ func (s *Store) deleteNotes(ctx context.Context, coll string, r RecordRef, now t
 	}
 	entries := make([]any, len(docs))
 	for i, doc := range docs {
-		entries[i] = historyEntry(lookup(doc, "_id"), versionOf(doc)+1, "delete", now, actor, doc, def.HistoryExclude, nil)
+		entries[i] = addRequestID(ctx, historyEntry(lookup(doc, "_id"), versionOf(doc)+1, "delete", now, actor, doc, def.HistoryExclude, nil))
 	}
 	if _, err := s.db.Collection(HistoryOf(coll)).InsertMany(ctx, entries); err != nil {
 		return fmt.Errorf("write history: %w", err)

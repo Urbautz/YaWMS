@@ -11,7 +11,13 @@
 //     required) and choosing warehouse, role and device, then serves the app
 //     (session.go).
 //
-// Still to come: GraphQL, job Children.
+// A job Child (started by Dad) does the system jobs of a cyclic workflow
+// trigger when Dad sends run (package jobs).
+//
+// Every request of a logged-in session and every job gets an entry in the
+// transaction log (translog.go).
+//
+// Still to come: GraphQL.
 package child
 
 import (
@@ -38,6 +44,7 @@ import (
 
 	"github.com/Urbautz/YaWMS/server/internal/config"
 	"github.com/Urbautz/YaWMS/server/internal/proc"
+	"github.com/Urbautz/YaWMS/server/internal/translog"
 	"github.com/Urbautz/YaWMS/web"
 )
 
@@ -73,9 +80,21 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger, id string, i
 	}
 	log.Debug("Child ready", "socket", socket)
 
+	// The job, if one runs (job Child). It ends with the Child.
+	jobCtx, stopJob := context.WithCancel(ctx)
+	defer stopJob()
+	var jobDone chan proc.Message
+
 	msgs := readMessages(in, log)
 	for {
 		select {
+		case m := <-jobDone:
+			jobDone = nil
+			if err := enc.Encode(m); err != nil {
+				_ = srv.Close()
+				return fmt.Errorf("control channel: %w", err)
+			}
+
 		case <-ctx.Done():
 			return shutdown(srv, 5*time.Second, log)
 
@@ -99,8 +118,25 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger, id string, i
 					_ = srv.Close()
 					return fmt.Errorf("control channel: %w", err)
 				}
+			case proc.MsgRun:
+				if h.boundTo() != proc.KindJob || jobDone != nil {
+					log.Warn("run ignored: not a job Child, or it is busy", "trigger", m.Trigger)
+					continue
+				}
+				jobDone = make(chan proc.Message, 1)
+				go func(done chan<- proc.Message) { done <- h.runJob(jobCtx, m) }(jobDone)
 			case proc.MsgShutdown:
-				return shutdown(srv, time.Duration(m.GraceMs)*time.Millisecond, log)
+				grace := time.Duration(m.GraceMs) * time.Millisecond
+				if jobDone != nil {
+					stopJob()
+					select {
+					case m := <-jobDone: // it has written its log entry
+						_ = enc.Encode(m)
+					case <-time.After(grace):
+						log.Warn("the job did not stop in time")
+					}
+				}
+				return shutdown(srv, grace, log)
 			default:
 				log.Warn("unknown control message ignored", "type", m.Type)
 			}
@@ -150,22 +186,30 @@ type handler struct {
 	kind      string
 	principal string
 	token     string
-	db        backend       // nil unless logged in
-	state     *sessionState // nil unless logged in
+	db        backend          // nil unless logged in or for jobs
+	state     *sessionState    // nil unless logged in
+	logs      *translog.Writer // nil unless db is set
 
 	requests atomic.Int64
 }
 
+// boundTo returns the kind the Child is bound as; "": not bound yet.
+func (h *handler) boundTo() string {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.kind
+}
+
 // bind binds the Child to its principal. For a logged-in session it
-// connects to MongoDB and loads the session.
+// connects to MongoDB and loads the session; for a job it only connects.
 func (h *handler) bind(ctx context.Context, m proc.Message) error {
 	if m.PrincipalID == "" || m.Token == "" {
 		return errors.New("bind without principal or token")
 	}
-	if m.Kind != proc.KindSession {
+	if m.Kind != proc.KindSession && m.Kind != proc.KindJob {
 		return fmt.Errorf("kind %q is not supported yet", m.Kind)
 	}
-	if (m.UserID == "") != (m.Username == "") {
+	if (m.UserID == "") != (m.Username == "") || m.Kind == proc.KindJob && m.UserID != "" {
 		return errors.New("bind with an incomplete user")
 	}
 	h.mu.RLock()
@@ -178,32 +222,37 @@ func (h *handler) bind(ctx context.Context, m proc.Message) error {
 	var (
 		db    backend
 		state *sessionState
+		logs  *translog.Writer
 	)
-	if m.UserID != "" {
+	if m.UserID != "" || m.Kind == proc.KindJob {
 		ctx, cancel := context.WithTimeout(ctx, bindTimeout)
 		defer cancel()
 		var err error
 		if db, err = openBackend(ctx, h.cfg); err != nil {
 			return err
 		}
-		if state, err = loadSessionState(ctx, db, m); err != nil {
-			db.Close()
-			return err
+		if m.Kind == proc.KindSession {
+			if state, err = loadSessionState(ctx, db, m); err != nil {
+				db.Close()
+				return err
+			}
 		}
+		logs = translog.NewWriter(db.InsertLogs, h.log)
 	}
 
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.kind, h.principal, h.token = m.Kind, m.PrincipalID, m.Token
-	h.db, h.state = db, state
+	h.db, h.state, h.logs = db, state, logs
 	return nil
 }
 
 func (h *handler) close() {
 	h.mu.Lock()
-	db := h.db
+	db, logs := h.db, h.logs
 	h.db = nil
 	h.mu.Unlock()
+	logs.Close(logFlushTimeout)
 	if db != nil {
 		db.Close()
 	}
@@ -222,13 +271,22 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	gotToken := r.Header.Get(proc.HeaderToken)
 	if r.Header.Get(proc.HeaderPrincipal) != principal ||
 		subtle.ConstantTimeCompare([]byte(gotToken), []byte(token)) != 1 {
-		h.log.Warn("request for another principal rejected", "principal", r.Header.Get(proc.HeaderPrincipal))
+		h.log.WarnContext(r.Context(), "request for another principal rejected", "principal", r.Header.Get(proc.HeaderPrincipal))
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
 
+	if loggedIn && !strings.HasPrefix(r.URL.Path, assetPrefix) {
+		h.serveLogged(w, r)
+		return
+	}
+	h.serve(w, r, loggedIn)
+}
+
+// serve serves a request of the bound principal.
+func (h *handler) serve(w http.ResponseWriter, r *http.Request, loggedIn bool) {
 	n := h.requests.Add(1)
-	h.log.Debug("request", "method", r.Method, "path", r.URL.Path, "n", n)
+	h.log.DebugContext(r.Context(), "request", "method", r.Method, "path", r.URL.Path, "n", n)
 	setSecurityHeaders(w)
 
 	switch {

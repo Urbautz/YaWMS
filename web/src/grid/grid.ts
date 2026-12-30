@@ -193,8 +193,8 @@ export class YawmsGrid extends HTMLElement {
 
   /** Sets the grid up; call once. */
   configure(cfg: GridConfig): void {
-    this.fields = cfg.fields;
-    this.byName = new Map(cfg.fields.map((f) => [f.name, f]));
+    this.fields = cfg.fields.filter((f) => !f.detailOnly);
+    this.byName = new Map(this.fields.map((f) => [f.name, f]));
     this.defaultSort = cfg.defaultSort ?? [];
     this.maxGroup = cfg.maxGroup ?? 3;
     this.rowMenu = cfg.rowMenu === true;

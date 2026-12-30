@@ -31,6 +31,9 @@ func TestSeedWorkflows(t *testing.T) {
 	for _, d := range triggers {
 		var td wfTriggerDoc
 		decode(d, &td)
+		if td.Event == store.EventCycle {
+			continue // started by Dad
+		}
 		if _, ok := cat.parseTrigger(td); !ok {
 			t.Errorf("trigger %s does not fit %s", td.Code, td.List)
 		}
@@ -40,6 +43,9 @@ func TestSeedWorkflows(t *testing.T) {
 	for _, d := range docs {
 		var sd wfStepDoc
 		decode(d, &sd)
+		if sd.Type == store.StepJob {
+			continue // done by a job Child
+		}
 		sd.Active = true
 		st, ok := cat.parseStep(sd)
 		if !ok {

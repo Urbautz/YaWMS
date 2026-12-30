@@ -11,6 +11,8 @@ const (
 	MsgBind     = "bind"     // parent → Child: serve only PrincipalID, authenticated by Token
 	MsgBound    = "bound"    // Child → parent: bind done, ready for requests
 	MsgShutdown = "shutdown" // parent → Child: finish open requests within GraceMs, then exit
+	MsgRun      = "run"      // Dad → job Child: do the run Run (workflow.run) of the cyclic trigger Trigger
+	MsgDone     = "done"     // job Child → Dad: Trigger is done, with Error if it failed
 )
 
 // Child kinds.
@@ -28,6 +30,11 @@ type Message struct {
 	PrincipalID string `json:"principalId,omitempty"` // bind, bound
 	Token       string `json:"token,omitempty"`       // bind; secret, never log it
 	GraceMs     int64  `json:"graceMs,omitempty"`     // shutdown
+	Trigger     string `json:"trigger,omitempty"`     // run, done: code of the trigger (base.workflowtrigger)
+	Run         string `json:"run,omitempty"`         // run: code of the run (workflow.run)
+	RequestID   string `json:"requestId,omitempty"`   // run: its id in the logs
+	WaitMs      int64  `json:"waitMs,omitempty"`      // run: how long it waited since it was due
+	Error       string `json:"error,omitempty"`       // done: why it failed; empty: it did not
 
 	// bind of a logged-in session: the user. All empty for a session that
 	// is not logged in, whose Child serves only the login page.
@@ -42,4 +49,8 @@ const (
 	HeaderPrefix    = "X-Yawms-" // canonical form
 	HeaderPrincipal = "X-Yawms-Principal"
 	HeaderToken     = "X-Yawms-Token"
+	// For the transaction log (package translog): the id of the request, and
+	// the milliseconds it waited for the Child.
+	HeaderRequestID = "X-Yawms-Request-Id"
+	HeaderWait      = "X-Yawms-Wait"
 )

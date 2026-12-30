@@ -78,7 +78,9 @@ func NewCatalog(defs []store.Collection, custom []store.CustomCollection) *Catal
 		}
 	}
 	for _, l := range c.lists {
-		l.addWorkflowRuns()
+		if byName[l.Collection].History || byName[l.Collection].Versioned {
+			l.addWorkflowRuns()
+		}
 	}
 	c.addReferences()
 	c.addLanguageReferences()
@@ -139,7 +141,8 @@ var workflowRunsField = Field{Name: store.WorkflowRunsField, Title: "Workflow ru
 	Pattern: codePattern, MaxLength: 32, NumberRange: store.WorkflowRunRange}
 
 // addWorkflowRuns adds workflowRunsField before the fields managed by the
-// store (createdAt …), as every versioned collection has it.
+// store (createdAt …), as every versioned collection has it (the logs are
+// not versioned: no record of theirs starts a run).
 func (l *List) addWorkflowRuns() {
 	if _, ok := l.Field(workflowRunsField.Name); ok {
 		return

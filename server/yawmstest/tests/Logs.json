@@ -1,0 +1,17 @@
+{
+  "name": "Logs",
+  "description": "The transaction log (sys.logs): requests, rights, and the cyclic cleanup by a job Child of Dad",
+  "dropOnSuccess": true,
+  "roles": [{ "code": "MASTERDATA", "name": "Master data", "permissions": ["mas.*:*", "base.warehouse:history"], "allowedDeviceTypes": ["WEB"] }],
+  "users": [
+    { "username": "admin", "password": "Test-admin-1" },
+    { "username": "clerk", "password": "Test-clerk-1", "roles": ["MASTERDATA"] }
+  ],
+  "steps": [
+    { "name": "requests", "title": "Successful, refused and failed requests are logged, without passwords", "action": "logs.requests", "user": "admin", "role": "ADMIN" },
+    { "name": "rights", "title": "The menu point Logs, and that it needs its right", "action": "logs.rights", "user": "clerk", "role": "MASTERDATA" },
+    { "name": "changes", "title": "A change and its log entry lead to each other; who may not read the log gets no link", "action": "logs.changes", "user": "admin", "role": "ADMIN" },
+    { "name": "jobRun", "title": "A scheduled run is nobody's task, and cannot be cancelled or restarted while it runs", "action": "logs.jobRun", "user": "admin", "role": "ADMIN" },
+    { "name": "cleanup", "title": "The cleanup runs in its cycle, follows a change of it, and deletes what is too old", "action": "logs.cleanup", "user": "admin", "role": "ADMIN" }
+  ]
+}

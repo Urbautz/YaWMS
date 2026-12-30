@@ -96,6 +96,10 @@ var Menu = []Area{
 		{ID: "workflow.run", Title: "Runs", Icon: "play_circle"},
 		{ID: "workflow.runstep", Title: "Run steps", Icon: "checklist"},
 	}},
+	{ID: "sys", Title: "System", Icon: "settings", Items: []Item{
+		// Holds what all users of all companies did.
+		{ID: "sys.logs", Title: "Logs", Icon: "receipt_long"},
+	}},
 }
 
 // Rights returns all rights of the menu point: the standard ones, then its

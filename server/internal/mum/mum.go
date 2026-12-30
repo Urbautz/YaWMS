@@ -35,6 +35,7 @@ import (
 	"github.com/Urbautz/YaWMS/server/internal/config"
 	"github.com/Urbautz/YaWMS/server/internal/proc"
 	"github.com/Urbautz/YaWMS/server/internal/store"
+	"github.com/Urbautz/YaWMS/server/internal/translog"
 	"github.com/Urbautz/YaWMS/server/schema"
 )
 
@@ -43,6 +44,8 @@ const (
 	startTimeout = 30 * time.Second // schema check, lease, configuration
 	drainTimeout = 30 * time.Second // open requests at shutdown
 	childGrace   = 10 * time.Second // a Child's own shutdown
+
+	logFlushTimeout = 3 * time.Second // the last entries of the transaction log
 )
 
 // Options control a Mum run.
@@ -135,6 +138,10 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger, opts Options
 	f.findUser = func(ctx context.Context, username string) (store.LoginUser, error) {
 		return store.FindLoginUser(ctx, db, username)
 	}
+	f.logs = translog.NewWriter(func(ctx context.Context, entries []store.LogEntry) (int, error) {
+		return store.InsertLogs(ctx, db, entries)
+	}, log)
+	defer f.logs.Close(logFlushTimeout)
 	f.persist = dbSessions{db: db, live: store.NewLive(db, defs)}
 	srv := &http.Server{
 		Handler:           f,

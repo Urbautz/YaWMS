@@ -61,6 +61,31 @@
       "action": "store.configUpgradeV3"
     },
     {
+      "name": "configUpgradeV5",
+      "title": "a base.config of v4 gets how long the logs are kept, through one versioned update",
+      "action": "store.configUpgradeV5"
+    },
+    {
+      "name": "logCleanup",
+      "title": "exactly the log entries past the limit of their result are deleted",
+      "action": "store.logCleanup"
+    },
+    {
+      "name": "cycleTriggers",
+      "title": "an older database gets the log cleanup workflow; its cycle, schedule and job",
+      "action": "store.cycleTriggers"
+    },
+    {
+      "name": "jobRuns",
+      "title": "a run of a cyclic trigger is recorded step by step, also if it fails or Dad dies",
+      "action": "store.jobRuns"
+    },
+    {
+      "name": "logObjects",
+      "title": "a change names its request in the history, and the request the records it changed; nothing of a failed write",
+      "action": "store.logObjects"
+    },
+    {
       "name": "claimDevice",
       "title": "choosing a device claims it, and whose session keeps it from whom",
       "action": "store.claimDevice"

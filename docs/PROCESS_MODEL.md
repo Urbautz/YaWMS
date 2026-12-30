@@ -1,6 +1,6 @@
 # YaWMS – Process Model
 
-> Status: **Draft v0.2** · Last updated: 2026-12-19 · Related: [TECH_STACK.md](TECH_STACK.md)
+> Status: **Draft v0.2** · Last updated: 2026-12-30 · Related: [TECH_STACK.md](TECH_STACK.md)
 
 YaWMS ships as **one Go binary**, but at runtime it runs as a small family of OS processes with fixed roles:
 
@@ -53,7 +53,7 @@ The cost is more memory and more database connections than a single process woul
 
 At startup the Launcher starts **Dad**. Dad finds no Mum and starts one. From then on the two keep each other alive.
 
-**Implemented so far:** Dad ⇄ Mum supervision with heartbeats and leases (§6), `yawms stop`, and Mum's HTTP front door with one session Child per browser session, reached through the reverse proxy. Login with local accounts (password, argon2id) and logout (§4). Not yet implemented: the Launcher (`yawms start`), OIDC and API keys, the warm pool, job Children, `/readyz`, `/metrics`.
+**Implemented so far:** Dad ⇄ Mum supervision with heartbeats and leases (§6), `yawms stop`, and Mum's HTTP front door with one session Child per browser session, reached through the reverse proxy. Login with local accounts (password, argon2id) and logout (§4). Cyclic workflow triggers with job Children (§7.2), and the transaction log (§8.4). Not yet implemented: the Launcher (`yawms start`), OIDC and API keys, the warm pool, the job queue (§7.1), `/readyz`, `/metrics`.
 
 ---
 
@@ -69,7 +69,7 @@ At startup the Launcher starts **Dad**. Dad finds no Mum and starts one. From th
 **Responsibilities while running**
 
 1. **Watch Mum.** Start Mum after startup; if Mum is gone, start a new one (§6). *(implemented)*
-2. **Recurring jobs.** Turn due entries in `schedules` into job documents in `jobs` (§7.2).
+2. **Recurring jobs.** Start the cyclic workflow triggers that are due, each in a job Child (§7.2). *(implemented)*
 3. **Background job queue.** Watch `jobs` for queued work. For each queue, spawn Job Children up to that queue's limit, assign jobs to sleeping Children, and terminate Children that have been idle too long (§7.1).
 4. **Housekeeping.** Purge expired sessions, finished jobs past retention, and stale process records.
 
@@ -136,7 +136,7 @@ The Child contains all domain logic: GraphQL resolvers, domain rules, MongoDB ac
 - **A Child never outlives its parent.** If the control channel (stdin) reaches EOF, the Child stops at once. Children are disposable: all state lives in MongoDB.
 - **A bound Child serves only its principal.** It loads the user/key and permissions itself from MongoDB using the ID it was bound to. It rejects any request whose forwarded session/key ID does not match.
 
-**Current state** (`server/internal/child`): only `session` Children exist. The `bind` message says whether the session is logged in.
+**Current state** (`server/internal/child`): `session` and `job` Children exist. A **job** Child is started by Dad for one run of a cyclic workflow trigger (§7.2), connects to MongoDB at bind, does the steps when `run` arrives, answers `done` and is shut down. For a `session` Child the `bind` message says whether the session is logged in:
 - **Anonymous:** `/` is the login page; `/api/*` answers `401`. The Child does not connect to MongoDB.
 - **Logged in:** at bind the Child connects to MongoDB and loads its session from `sys.session` by the `sessionId` it was bound to, checking that the session belongs to the bound `userId`. If that fails (no database, session gone, other user), the Child exits with an error and Mum answers `503`; the next request starts a new Child. The Child then walks the user through two steps before the app:
   1. **Change the password**, while `mustChangePassword` is set: `/` is the password page. The user enters the current password and a new one of at least `passwordMinLength` characters (`base.config`, default 5) that differs from the current one. On success the user's `passwordHash` is replaced, `mustChangePassword` is cleared in the user and the session (versioned, actor `user:<username>`). After 5 wrong current passwords the session refuses further attempts; only a new login helps.
@@ -182,10 +182,19 @@ The Child contains all domain logic: GraphQL resolvers, domain rules, MongoDB ac
 
 ### 7.2 Recurring jobs
 
-- **Collection `schedules`**: `name`, `cron` (5-field, parsed in-house), `timezone`, `jobType`, `params`, `enabled`, `nextRunAt`, `lastRunAt`, `overlap` (`skip` | `queue`), `catchUp` (`skip` | `once`).
-- **Creating jobs**: on each tick, Dad inserts a job for every due schedule. A unique index on `(scheduleId, dueAt)` stops a restarted Dad from creating the same run twice.
-- **Overlap `skip`**: no new run is created while the previous run is still queued or running.
-- **Catch-up after downtime**: missed runs are either dropped (`skip`) or run once (`once`).
+*(implemented: `dad/scheduler.go`, `internal/jobs`)*
+
+- **What**: a workflow trigger with the event `cycle` and `everyMinutes` (DATA_MODEL.md, *base.workflowtrigger*). Its workflow has only steps of the type *System job*, which name a job built into YaWMS. Admins change them in Base › Workflow triggers.
+- **When**: Dad reads the active triggers every 5 s, in a goroutine of its own, so a job never delays the heartbeat and a change needs no restart. `sys.schedule` holds the next start of each. A changed interval counts from the last start.
+- **How**: Dad records the start, creates the run (`workflow.run`) with its steps, starts a job Child, and sends `run{trigger, run}`. The Child does the steps of the run in order, records each, stops at the first failure, and answers `done`.
+- **Runs always end**: Dad ends a run as `failed` if its Child could not be started, died or was killed, or if Dad stops meanwhile. Runs that a Dad which died left active are ended the same way at the next start.
+- **Overlap**: a trigger never runs twice at once. At most `maxChildren.dad` jobs run at once; the others wait, the longest due first.
+- **Catch-up after downtime**: missed runs are made up by one run at Dad's start.
+- **Limit**: after 5 minutes Dad kills the Child. When Dad stops, it stops running jobs (5 s, then kill).
+- **Log**: each run has an entry in `sys.logs`, written by its Child, or by Dad if the Child could not be started, died or was killed.
+- **Without the binary** (`cmd/testreset`) Dad runs no triggers.
+
+Later: cron expressions with time zones, and jobs that go through the queue (§7.1).
 
 ---
 
@@ -197,10 +206,10 @@ The Child's **stdin/stdout** pipes carry newline-delimited JSON (stdlib `encodin
 
 | Direction | Messages |
 |-----------|----------|
-| parent → Child | `bind{kind, principalId, token, userId?, username?, displayName?}` · `run{jobId}` · `ping` · `shutdown{graceMs}` |
-| Child → parent | `ready{socket}` · `bound{principalId}` · `busy` · `sleeping` · `pong{rssBytes, goroutines, inFlight}` · `done{jobId, ok}` |
+| parent → Child | `bind{kind, principalId, token, userId?, username?, displayName?}` · `run{trigger, run, requestId, waitMs}` · `ping` · `shutdown{graceMs}` |
+| Child → parent | `ready{socket}` · `bound{principalId}` · `busy` · `sleeping` · `pong{rssBytes, goroutines, inFlight}` · `done{trigger, error?}` |
 
-Implemented: `ready`, `bind`, `bound`, `shutdown`. The start sequence is: spawn → `ready{socket}` (serving, unbound) → `bind` → `bound` → Mum forwards requests. The `token` travels only over the pipe, never on the command line, where other users could read it.
+Implemented: `ready`, `bind`, `bound`, `run`, `done`, `shutdown`. `internal/proc` has the parent's side, for Mum and Dad. The start sequence is: spawn → `ready{socket}` (serving, unbound) → `bind` → `bound` → Mum forwards requests. The `token` travels only over the pipe, never on the command line, where other users could read it.
 
 This works the same on Linux, macOS and Windows: it needs no signals and no extra ports.
 
@@ -208,12 +217,24 @@ This works the same on Linux, macOS and Windows: it needs no signals and no extr
 
 - **Socket**: each Child serves HTTP (GraphQL over POST and WebSocket) on a **Unix domain socket** in a private runtime directory (`0700`). Go supports these on Windows 10+ as well.
 - **Proxy**: Mum proxies to the socket with `httputil.ReverseProxy` and a custom `DialContext`. WebSocket upgrades are supported by the stdlib proxy.
-- **Request headers**: on every request Mum adds `X-YaWMS-Principal` and `X-YaWMS-Token` (the `token` from the `bind` message), after removing any `X-YaWMS-*` header the client sent. The Child rejects any request where either does not match. Mum also removes its session cookie, which the Child does not need.
+- **Request headers**: on every request Mum adds `X-YaWMS-Principal` and `X-YaWMS-Token` (the `token` from the `bind` message), after removing any `X-YaWMS-*` header the client sent. The Child rejects any request where either does not match. Mum also removes its session cookie, which the Child does not need. For the transaction log, `X-YaWMS-Request-Id` and `X-YaWMS-Wait` (milliseconds) go along.
 
 ### 8.3 Retries and idempotency
 
 If a Child dies mid-request, Mum returns `503` with `Retry-After`, unless it can safely retry the request itself (queries only).
 Every **mutation** carries a client-generated `idempotencyKey`. Mutations record it, so a retried mutation (for example a scanner resending a booking after a timeout) is applied only once.
+
+### 8.4 Transaction log
+
+Every request and job has one entry in `sys.logs` (fields and what is never stored: [DATA_MODEL.md](DATA_MODEL.md#syslogs)). `internal/translog` collects it: a recorder in the context of the request takes its body, answer and everything logged with that context (`slog`'s `…Context` functions), so **log with the context of the request**, or the line is missing in its entry. The same context tells the store which request makes a change: the history entry gets its `requestId`, and the log entry the changed records once the transaction is committed (`store/logobjects.go`). Who writes it:
+
+| Process | Entries |
+|---------|---------|
+| Child | requests of its logged-in session; jobs. A panic is answered with `500` and logged with its stack |
+| Mum | login, logout, requests without a login, no Child available, and a Child that failed during a request. If the Child had written its entry before it failed, there are two with the same `requestId` |
+| Dad | a job whose Child could not be started, died or took too long |
+
+Entries are written in the background in batches. If 1,000 wait, or MongoDB cannot be reached, entries are dropped and the terminal log says how many. At shutdown the rest is written before the connection closes.
 
 ---
 
@@ -288,12 +309,13 @@ The design avoids anything that would block a multi-host setup:
 server/
   cmd/yawms/          main: dispatches on subcommand (start | stop | dad | mum | child)
   internal/proc/      process records in sys.process (heartbeat, lease, stop), detached spawning,
-                      peer watcher, main loop of Dad and Mum, control-channel messages
+                      peer watcher, main loop of Dad and Mum, control channel and start of Children
   internal/mum/       HTTP front door, auth, session ↔ Child routing, reverse proxy, warm pool
-  internal/dad/       Mum supervision, scheduler, cron parser, queue manager, Job Child pools
+  internal/dad/       Mum supervision, scheduler of the cyclic triggers, queue manager, Job Child pools
   internal/child/     Child runtime: bind, serve GraphQL on the socket, run jobs
   internal/auth/      access rights: permissions, the main menu and the menu filtered by a role
-  internal/jobs/      job type registry and job handlers
+  internal/jobs/      system jobs, and running the steps of a cyclic workflow
+  internal/translog/  transaction log (sys.logs): recorder, redaction, background writer
 ```
 
 No new dependencies are needed. Everything uses the stdlib (`os/exec`, `net`, `net/http/httputil`, `encoding/json`) plus the MongoDB driver.

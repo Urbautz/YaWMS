@@ -312,6 +312,8 @@ func upgradeItem(ctx context.Context, s *Store, from int) error {
 //	v2: add createdAt (taken from updatedAt), remove updatedBy. (Written
 //	    before history existed for base.config, hence not versioned.)
 //	v3: add passwordMinLength (DefaultPasswordMinLength).
+//	v5: add logKeepGoodMinutes and logKeepErrorMinutes (their defaults).
+//	v6: add logKeepChangeMinutes (its default).
 func upgradeConfig(ctx context.Context, s *Store, from int) error {
 	if from < 2 {
 		_, err := s.db.Collection(CollConfig).UpdateMany(ctx, bson.D{}, mongo.Pipeline{
@@ -322,23 +324,34 @@ func upgradeConfig(ctx context.Context, s *Store, from int) error {
 			return err
 		}
 	}
-	if from < 3 {
-		var c bson.D
-		err := s.db.Collection(CollConfig).FindOne(ctx, bson.D{
-			e("_id", SystemConfigID), e("passwordMinLength", bson.D{e("$exists", false)}),
-		}, options.FindOne().SetProjection(bson.D{e("version", 1)})).Decode(&c)
-		if errors.Is(err, mongo.ErrNoDocuments) {
-			return nil // already set, or no base.config yet (Bootstrap creates it)
-		}
-		if err != nil {
-			return err
-		}
-		if _, err := s.UpdateVersioned(ctx, CollConfig, SystemConfigID, versionOf(c),
-			bson.D{e("passwordMinLength", DefaultPasswordMinLength)}, ActorDad); err != nil {
-			return err
+	if from >= 6 {
+		return nil
+	}
+	// In one update: the validator requires all of them.
+	var c bson.D
+	err := s.db.Collection(CollConfig).FindOne(ctx, bson.D{e("_id", SystemConfigID)}).Decode(&c)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return nil // no base.config yet (Bootstrap creates it)
+	}
+	if err != nil {
+		return err
+	}
+	var set bson.D
+	for _, f := range []bson.E{
+		e("passwordMinLength", DefaultPasswordMinLength),
+		e("logKeepGoodMinutes", DefaultLogKeepGoodMinutes),
+		e("logKeepErrorMinutes", DefaultLogKeepErrorMinutes),
+		e("logKeepChangeMinutes", DefaultLogKeepChangeMinutes),
+	} {
+		if lookup(c, f.Key) == nil {
+			set = append(set, f)
 		}
 	}
-	return nil
+	if len(set) == 0 {
+		return nil
+	}
+	_, err = s.UpdateVersioned(ctx, CollConfig, SystemConfigID, versionOf(c), set, ActorDad)
+	return err
 }
 
 // upgradeUser v4: add the required warehouses and companies lists. Users with

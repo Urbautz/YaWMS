@@ -83,7 +83,7 @@ func (h *handler) commandHistory(w http.ResponseWriter, r *http.Request) {
 		entries, err = db.CommandHistory(ctx, st.userID)
 	}
 	if err != nil {
-		h.log.Error("cannot read or change the command history", "user", st.username, "err", err)
+		h.log.ErrorContext(r.Context(), "cannot read or change the command history", "user", st.username, "err", err)
 		writeJSONError(w, http.StatusServiceUnavailable, "unavailable")
 		return
 	}

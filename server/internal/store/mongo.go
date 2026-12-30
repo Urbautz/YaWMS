@@ -23,6 +23,10 @@ func Connect(ctx context.Context, uri, appName string, timeout time.Duration) (*
 		SetConnectTimeout(timeout).
 		SetServerSelectionTimeout(timeout)
 
+	if slog.Default().Enabled(ctx, slog.LevelDebug) {
+		opts.SetMonitor(commandMonitor())
+	}
+
 	client, err := mongo.Connect(opts)
 	if err != nil {
 		return nil, scrub(fmt.Errorf("invalid MongoDB URI or options: %w", err), uri)

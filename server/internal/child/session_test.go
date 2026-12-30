@@ -45,6 +45,8 @@ type fakeBackend struct {
 	history     []store.CommandEntry     // command bar history
 	notes       []fakeNote               // comments and documents (notes_test.go)
 	custom      []store.CustomCollection // base.collection (collections_test.go)
+	logs        []store.LogEntry         // transaction log (translog_test.go)
+	job         func(ctx context.Context, log *slog.Logger) (string, error)
 }
 
 func (f *fakeBackend) Catalog(context.Context) (*list.Catalog, error) {
@@ -219,6 +221,17 @@ func (f *fakeBackend) RemoveFromScratchpad(_ context.Context, userID bson.Object
 	f.user.Scratchpad = slices.DeleteFunc(slices.Clone(f.user.Scratchpad), func(x store.ScratchpadEntry) bool { return x.List == list && x.ID == id })
 	f.actor = actor
 	return slices.Clone(f.user.Scratchpad), nil
+}
+
+func (f *fakeBackend) InsertLogs(_ context.Context, entries []store.LogEntry) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.logs = append(f.logs, entries...)
+	return 0, nil
+}
+
+func (f *fakeBackend) RunJobs(ctx context.Context, log *slog.Logger, _ string) (string, error) {
+	return f.job(ctx, log)
 }
 
 func (f *fakeBackend) Close() {
@@ -712,8 +725,8 @@ func TestMenuAPI(t *testing.T) {
 	// The chosen role counts, not all roles of the user.
 	c.expect("POST", "/api/session/selection", `{"warehouse":"WH1","role":"ADMIN"}`, http.StatusNoContent)
 	body := c.expect("GET", "/api/menu", "", http.StatusOK, `"role":"ADMIN"`, `"id":"base.config"`, `"write.permissions"`)
-	if strings.Count(body, `"name":"write"`) != 24 {
-		t.Errorf("ADMIN should have write on all 17 Base, 5 Masterdata and 2 Workflow items: %s", body)
+	if strings.Count(body, `"name":"write"`) != 25 {
+		t.Errorf("ADMIN should have write on all 17 Base, 5 Masterdata, 2 Workflow and 1 System items: %s", body)
 	}
 
 	// A role taken away from the user, or deleted, grants nothing.

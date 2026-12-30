@@ -1,11 +1,12 @@
 {
   "name": "workflow.run",
-  "version": 4,
+  "version": 5,
   "changelog": [
     "v1: initial",
     "v2: status cancelled, cancelledAt; restartOf, the run a restart cancelled",
     "v3: a cancelled run is taken out of its object's workflowRuns; the upgrade does so for those cancelled before",
-    "v4: optional changes, the fields of the trigger that the change changed, before and after; optional queue and queuedAt, the queue of the run (base.workflowtrigger queueBy) and its place in it"
+    "v4: optional changes, the fields of the trigger that the change changed, before and after; optional queue and queuedAt, the queue of the run (base.workflowtrigger queueBy) and its place in it",
+    "v5: runs of cyclic triggers: event cycle, without an object (list and record are optional); status failed, failedAt, message; index event_status"
   ],
   "history": true,
   "statuses": {
@@ -13,29 +14,32 @@
       "values": [
         { "value": "active", "title": "Active" },
         { "value": "done", "title": "Done" },
-        { "value": "cancelled", "title": "Cancelled" }
+        { "value": "cancelled", "title": "Cancelled" },
+        { "value": "failed", "title": "Failed" }
       ],
       "initial": ["active", "done"],
-      "transitions": { "active": ["done", "cancelled"] }
+      "transitions": { "active": ["done", "cancelled", "failed"] }
     }
   },
   "jsonSchema": {
     "bsonType": "object",
-    "description": "Workflow run: a trigger started the workflow for a record (the object); its steps are the run steps (workflow.runstep). Written by YaWMS only",
-    "required": ["_id", "code", "workflow", "trigger", "event", "list", "record", "status", "createdAt", "updatedAt", "version"],
+    "description": "Workflow run: a trigger started the workflow for a record (the object), or a cyclic trigger by time, without an object; its steps are the run steps (workflow.runstep). Written by YaWMS only",
+    "required": ["_id", "code", "workflow", "trigger", "event", "status", "createdAt", "updatedAt", "version"],
     "additionalProperties": false,
     "properties": {
       "_id": { "bsonType": "objectId", "description": "Primary key" },
       "code": { "bsonType": "string", "description": "Unique: the number of the number range WORKFLOW_RUN", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
       "workflow": { "bsonType": "string", "description": "Code of the workflow (base.workflowdefinition)", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
       "trigger": { "bsonType": "string", "description": "Code of the trigger that started it (base.workflowtrigger)", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
-      "event": { "enum": ["create", "change", "delete"], "description": "What happened to the object" },
-      "list": { "bsonType": "string", "description": "The list of the object, e.g. mas.item", "pattern": "^(ind\\.[a-zA-Z][a-zA-Z0-9_-]{0,39}|(base|mas|sys)\\.[a-z][a-z0-9]*)$" },
-      "record": { "bsonType": "objectId", "description": "_id of the object" },
+      "event": { "enum": ["create", "change", "delete", "cycle"], "description": "What happened to the object; cycle: started by time, there is no object" },
+      "list": { "bsonType": "string", "description": "The list of the object, e.g. mas.item; missing: there is no object (event cycle)", "pattern": "^(ind\\.[a-zA-Z][a-zA-Z0-9_-]{0,39}|(base|mas|sys)\\.[a-z][a-z0-9]*)$" },
+      "record": { "bsonType": "objectId", "description": "_id of the object; missing: there is none (event cycle)" },
       "key": { "bsonType": "string", "description": "The key of the object when the run started, e.g. its SKU", "maxLength": 200 },
-      "status": { "enum": ["active", "done", "cancelled"], "description": "active: steps are left; done: all steps are done; cancelled: by a user, the steps left were not done" },
+      "status": { "enum": ["active", "done", "cancelled", "failed"], "description": "active: steps are left; done: all steps are done; cancelled: by a user, the steps left were not done; failed: event cycle only, a step failed or YaWMS stopped" },
       "doneAt": { "bsonType": "date", "description": "When the last step was done" },
       "cancelledAt": { "bsonType": "date", "description": "When the run was cancelled" },
+      "failedAt": { "bsonType": "date", "description": "When the run failed" },
+      "message": { "bsonType": "string", "description": "Why the run failed", "minLength": 1, "maxLength": 1000 },
       "changes": {
         "bsonType": "array",
         "description": "Change trigger: the fields of the trigger that the change changed, with their values before and after it",
@@ -67,6 +71,7 @@
     { "name": "list_status", "keys": { "list": 1, "status": 1 } },
     { "name": "workflow", "keys": { "workflow": 1 } },
     { "name": "restartOf", "keys": { "restartOf": 1 }, "sparse": true },
-    { "name": "queue_status", "keys": { "queue": 1, "status": 1, "queuedAt": 1 }, "sparse": true }
+    { "name": "queue_status", "keys": { "queue": 1, "status": 1, "queuedAt": 1 }, "sparse": true },
+    { "name": "event_status", "keys": { "event": 1, "status": 1 } }
   ]
 }

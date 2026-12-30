@@ -127,7 +127,7 @@ export function mltextShown(v: unknown, lang = contentLanguage()): string {
  * end: "600 × 400 × 300 mm".
  */
 export function tableText(f: FieldDef, v: unknown): string {
-  const subs = f.fields ?? [];
+  const subs = (f.fields ?? []).filter((sf) => !sf.hidden);
   const units = new Set(subs.map((sf) => sf.unit ?? ""));
   const shared = units.size === 1 && subs.every(isNumeric) ? (subs[0]?.unit ?? "") : "";
   return tableRows(v)

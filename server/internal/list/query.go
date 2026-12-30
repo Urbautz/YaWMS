@@ -145,6 +145,11 @@ func (l *List) Compile(q Query) (*Compiled, error) {
 	limit = min(limit, maxLimit)
 
 	out.Pipeline = append(append(asOf, l.stages...), bson.D{{Key: "$match", Value: and(append([]bson.D{q.scope, match, search}, path...)...)}})
+	// Dropped before the rows are sorted: not only are they not wanted, a
+	// sort would hold all of them in memory.
+	if drop := l.detailOnly(); len(drop) > 0 {
+		out.Pipeline = append(out.Pipeline, bson.D{{Key: "$unset", Value: drop}})
+	}
 
 	var facet bson.D
 	if q.GroupMode() {
@@ -232,7 +237,7 @@ func (l *List) sortDoc(sorts []Sort, lang string) (sort, keys bson.D, err error)
 	d := bson.D{}
 	for _, s := range sorts {
 		f, ok := l.Field(s.Field)
-		if !ok || hasKey(d, s.Field) {
+		if !ok || f.DetailOnly || hasKey(d, s.Field) {
 			return nil, nil, &FilterError{Path: []int{}, Field: s.Field, Reason: ReasonSort}
 		}
 		dir := 1
@@ -327,7 +332,7 @@ func (fn AggFn) prefix() string {
 // allowsAgg reports whether fn applies to the field's type. Lists of codes
 // have none.
 func (f *Field) allowsAgg(fn AggFn) bool {
-	if f.Type == TypeCodes || isTable(f.Type) {
+	if f.DetailOnly || f.Type == TypeCodes || isTable(f.Type) {
 		return false
 	}
 	switch fn {
@@ -345,7 +350,7 @@ func (f *Field) allowsAgg(fn AggFn) bool {
 
 // defaultAggs are the functions of a field named without one.
 func (f *Field) defaultAggs() []AggFn {
-	if f.Type == TypeCodes || isTable(f.Type) {
+	if f.DetailOnly || f.Type == TypeCodes || isTable(f.Type) {
 		return nil
 	}
 	if f.summable() {
@@ -449,6 +454,17 @@ func sizes(aggs []Agg) bson.D {
 		}
 	}
 	return d
+}
+
+// detailOnly are the names of the fields that a query leaves out (Field.DetailOnly).
+func (l *List) detailOnly() bson.A {
+	var out bson.A
+	for _, f := range l.Fields {
+		if f.DetailOnly {
+			out = append(out, f.Name)
+		}
+	}
+	return out
 }
 
 // projection returns the list's fields (plus _id, which is always there).

@@ -18,6 +18,7 @@ import (
 	"github.com/Urbautz/YaWMS/server/internal/config"
 	"github.com/Urbautz/YaWMS/server/internal/dad"
 	"github.com/Urbautz/YaWMS/server/internal/mum"
+	"github.com/Urbautz/YaWMS/server/internal/translog"
 )
 
 // version is set at build time: go build -ldflags "-X main.version=1.2.3"
@@ -86,7 +87,8 @@ Commands:
   version        print the version
   help           show this help
 
-Planned: start (see docs/PROCESS_MODEL.md). "child" is internal: Mum runs it.
+Planned: start (see docs/PROCESS_MODEL.md). "child" is internal: Mum and
+Dad run it.
 
 Configuration comes from environment variables, optionally from a .env file
 (see .env.example).
@@ -165,13 +167,13 @@ func runMum(args []string) int {
 	return exitOK
 }
 
-// runChild runs a Child. Only Mum starts Children: the control channel is
+// runChild runs a Child. Only Mum and Dad start Children: the control channel is
 // stdin/stdout, and the Child stops as soon as stdin closes.
 func runChild(args []string) int {
 	fs := flag.NewFlagSet("child", flag.ContinueOnError)
 	id := fs.String("id", "", "Child id, chosen by the parent")
 	if err := fs.Parse(args); err != nil || *id == "" {
-		fmt.Fprintln(os.Stderr, "yawms child is started by Mum, not by hand")
+		fmt.Fprintln(os.Stderr, "yawms child is started by Mum or Dad, not by hand")
 		return exitUsage
 	}
 	cfg, err := config.Load()
@@ -180,6 +182,7 @@ func runChild(args []string) int {
 		return exitUsage
 	}
 	log := newLogger(cfg).With("role", "child", "child", *id, "pid", os.Getpid())
+	slog.SetDefault(log)
 
 	// Ctrl+C is for the parent: it shuts its Children down over the control channel.
 	signal.Ignore(os.Interrupt)
@@ -202,6 +205,7 @@ func loadConfig(role string) (*config.Config, *slog.Logger, bool) {
 		return nil, nil, false
 	}
 	log := newLogger(cfg).With("role", role, "pid", os.Getpid())
+	slog.SetDefault(log)
 	if cfg.EnvFile != "" {
 		log.Info("configuration loaded", "envFile", cfg.EnvFile, "env", cfg.Env)
 	} else {
@@ -213,10 +217,13 @@ func loadConfig(role string) (*config.Config, *slog.Logger, bool) {
 	return cfg, log, true
 }
 
+// newLogger logs to stderr; what is logged for a request or job also goes
+// into its entry in the transaction log (package translog).
 func newLogger(cfg *config.Config) *slog.Logger {
 	opts := &slog.HandlerOptions{Level: cfg.LogLevel}
+	var h slog.Handler = slog.NewTextHandler(os.Stderr, opts)
 	if cfg.LogFormat == "json" {
-		return slog.New(slog.NewJSONHandler(os.Stderr, opts))
+		h = slog.NewJSONHandler(os.Stderr, opts)
 	}
-	return slog.New(slog.NewTextHandler(os.Stderr, opts))
+	return slog.New(translog.NewHandler(h))
 }

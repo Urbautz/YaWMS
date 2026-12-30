@@ -139,9 +139,9 @@ func TestMenuFor(t *testing.T) {
 			t.Errorf("menu contains %s:\n%s", unwanted, got)
 		}
 	}
-	// Nothing granted: Base and Masterdata are left out, the planned areas
+	// Nothing granted: Base, Masterdata and System are left out, the planned areas
 	// stay, and Workflow has only My tasks, with read.
-	if m := MenuFor(NewPermissions(nil)); len(m) != len(Menu)-2 || m[0].ID != "topology" ||
+	if m := MenuFor(NewPermissions(nil)); len(m) != len(Menu)-3 || m[0].ID != "topology" ||
 		m[len(m)-1].ID != "workflow" || len(m[len(m)-1].Items) != 1 || m[len(m)-1].Items[0].ID != "workflow.mytask" ||
 		fmt.Sprint(m[len(m)-1].Items[0].Rights) != "[{read Read}]" {
 		t.Errorf("empty permissions: %+v", m)

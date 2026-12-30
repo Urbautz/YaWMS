@@ -22,6 +22,8 @@ const (
 	EventCreate = "create"
 	EventChange = "change"
 	EventDelete = "delete"
+	// EventCycle: by time, every everyMinutes minutes (schedule.go).
+	EventCycle = "cycle"
 	// WorkflowStep type
 	StepClientTask   = "clientTask"
 	StepSystemAction = "systemAction"
@@ -29,6 +31,10 @@ const (
 	StepLoop         = "loop"
 	StepCopy         = "copy"
 	StepUpsert       = "upsert"
+	// StepJob: a system job, only in the workflows of cyclic triggers.
+	StepJob = "job"
+	// WorkflowStep job (package jobs)
+	JobCleanupLogs = "cleanupLogs"
 	// WorkflowStep of, set from: the run's object
 	ScopeObject = "object"
 	// ScopeParent: a loop goes through the records of the record of the loop it is in.
@@ -42,6 +48,8 @@ const (
 	RunActive    = "active"
 	RunDone      = "done"
 	RunCancelled = "cancelled"
+	// RunFailed: a run of a cyclic trigger, or its step, that failed (jobruns.go).
+	RunFailed = "failed"
 	// WorkflowRunStep status (RunActive, RunDone, RunCancelled, and these)
 	RunStepWaiting = "waiting"
 	RunStepWIP     = "wip"
@@ -57,6 +65,9 @@ const MaintainItemWorkflow = "MAINTAIN_ITEM"
 // MaintainFamilyWorkflow passes a change of the measures and weights of an
 // item on to the other items of its family, once a user approved it.
 const MaintainFamilyWorkflow = "MAINTAIN_FAMILY"
+
+// LogCleanupWorkflow deletes old entries of the transaction log (sys.logs).
+const LogCleanupWorkflow = "LOG_CLEANUP"
 
 // familyFields are the fields that MaintainFamilyWorkflow passes on: the
 // weights and the net and gross measures (fields of the list of the items).
@@ -74,7 +85,8 @@ type seedTrigger struct {
 	code, description, list, event string
 	fields, queueBy                []string
 	onePerObject                   bool
-	when                           any // a condition (rules.go); nil: always
+	everyMinutes                   int64 // cycle
+	when                           any   // a condition (rules.go); nil: always
 }
 
 type seedWorkflowStep struct {
@@ -82,7 +94,8 @@ type seedWorkflowStep struct {
 	seq       int64
 	title     string
 	typ, list string
-	condition any // client task: a condition (rules.go)
+	job       string // job: what it does
+	condition any    // client task: a condition (rules.go)
 	// parent is the loop the step is in; onlyIf an answer of an approval.
 	parent, onlyIf string
 	params         []seedParam  // approval
@@ -98,7 +111,7 @@ type seedParam struct{ name, title string }
 type seedSetRow struct{ field, from string }
 
 // optional fields of a seeded step: those it does not have are unset.
-var seedStepOptional = []string{"condition", "set", "parent", "onlyIf", "params", "of", "fields", "match"}
+var seedStepOptional = []string{"condition", "set", "parent", "onlyIf", "params", "of", "fields", "match", "list", "job"}
 
 // itemMeasures: the measures of prefix (gross …) are all there and above 0.
 func itemMeasures(prefix string) any {
@@ -144,7 +157,19 @@ func seedWorkflows() []seedWorkflow {
 					{field: "pattern", from: "FAMILY_HUTS:pattern"}, {field: "active", from: "FAMILY_HUTS:active"},
 				}},
 		},
+	}, {
+		code: LogCleanupWorkflow, description: "Clean up the logs",
+		triggers: []seedTrigger{{code: "LOG_CLEANUP_CYCLE", description: "Every 10 minutes, the log entries kept long enough are deleted",
+			event: EventCycle, everyMinutes: 10}},
+		steps: []seedWorkflowStep{
+			{code: "LOG_CLEANUP_DELETE", seq: 10, title: "Delete old log entries", typ: StepJob, job: JobCleanupLogs},
+		},
 	}}
+}
+
+// seedWorkflowsOf returns the seeded workflow with the given code.
+func seedWorkflowsOf(code string) []seedWorkflow {
+	return slices.DeleteFunc(seedWorkflows(), func(w seedWorkflow) bool { return w.code != code })
 }
 
 // SeedWorkflowConditions returns the conditions of the seeded triggers (when)
@@ -227,7 +252,11 @@ func workflowSeedSteps(ws []seedWorkflow) []seedStep {
 		for _, t := range w.triggers {
 			st := seedStep{coll: CollWorkflowTrigger, filter: bson.D{e("code", t.code)}, label: CollWorkflowTrigger + " " + t.code, keep: keep,
 				doc: func() (bson.D, error) {
-					d := bson.D{e("code", t.code), e("description", t.description), e("workflow", w.code), e("list", t.list), e("event", t.event)}
+					d := bson.D{e("code", t.code), e("description", t.description), e("workflow", w.code), e("event", t.event)}
+					if t.event == EventCycle {
+						return append(d, e("everyMinutes", t.everyMinutes), e("active", true)), nil
+					}
+					d = append(d, e("list", t.list))
 					if len(t.fields) > 0 {
 						d = append(d, e("fields", toA(t.fields)))
 					}
@@ -253,6 +282,11 @@ func workflowSeedSteps(ws []seedWorkflow) []seedStep {
 			if t.when == nil {
 				st.unset = append(st.unset, "when")
 			}
+			if t.event == EventCycle {
+				st.unset = append(st.unset, "list", "onePerObject")
+			} else {
+				st.unset = append(st.unset, "everyMinutes")
+			}
 			steps = append(steps, st)
 		}
 	}
@@ -262,7 +296,13 @@ func workflowSeedSteps(ws []seedWorkflow) []seedStep {
 // seedStepDoc is the document of the seeded step st of workflow, without
 // cancel and active.
 func seedStepDoc(workflow string, st seedWorkflowStep) (bson.D, error) {
-	d := bson.D{e("code", st.code), e("workflow", workflow), e("seq", st.seq), e("title", st.title), e("type", st.typ), e("list", st.list)}
+	d := bson.D{e("code", st.code), e("workflow", workflow), e("seq", st.seq), e("title", st.title), e("type", st.typ)}
+	if st.list != "" {
+		d = append(d, e("list", st.list))
+	}
+	if st.job != "" {
+		d = append(d, e("job", st.job))
+	}
 	cond, err := ruleJSON(st.condition)
 	if err != nil {
 		return nil, err
@@ -336,13 +376,7 @@ func upgradeWorkflowStep(ctx context.Context, s *Store, from int) error {
 		return nil
 	}
 	if from < 4 {
-		var family []seedWorkflow
-		for _, w := range seedWorkflows() {
-			if w.code == MaintainFamilyWorkflow {
-				family = append(family, w)
-			}
-		}
-		if err := seedAll(ctx, s, workflowSeedSteps(family)); err != nil {
+		if err := seedAll(ctx, s, workflowSeedSteps(seedWorkflowsOf(MaintainFamilyWorkflow))); err != nil {
 			return err
 		}
 	}
@@ -368,8 +402,15 @@ func upgradeWorkflowStep(ctx context.Context, s *Store, from int) error {
 // upgradeWorkflowTrigger
 //
 //	v2: fields replaces field: a trigger's field becomes its one field.
+//	v3: cycles: Clean up the logs, which uses one, is created.
 func upgradeWorkflowTrigger(ctx context.Context, s *Store, from int) error {
-	if from == 0 || from >= 2 {
+	if from == 0 || from >= 3 {
+		return nil // from 0: upgradeWorkflow creates all workflows
+	}
+	if err := seedAll(ctx, s, workflowSeedSteps(seedWorkflowsOf(LogCleanupWorkflow))); err != nil {
+		return err
+	}
+	if from >= 2 {
 		return nil
 	}
 	var docs []struct {

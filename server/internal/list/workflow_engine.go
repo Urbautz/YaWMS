@@ -263,7 +263,11 @@ func (cfg *wfConfig) inUse(st wfStep) bool {
 const maxLoopDepth = 10
 
 // parseTrigger returns the trigger of d, if it fits its list (verifyTrigger).
+// Not a cycle: Dad starts those, and they have no runs (package dad).
 func (c *Catalog) parseTrigger(d wfTriggerDoc) (wfTrigger, bool) {
+	if d.Event == store.EventCycle {
+		return wfTrigger{}, false
+	}
 	r := Row{"list": d.List, "event": d.Event, "fields": toAnys(d.Fields), "queueBy": toAnys(d.QueueBy), "when": d.When}
 	if len(verifyTrigger(c, r)) > 0 {
 		return wfTrigger{}, false
@@ -279,8 +283,12 @@ func (c *Catalog) parseTrigger(d wfTriggerDoc) (wfTrigger, bool) {
 	return t, true
 }
 
-// parseStep returns the step of d, if it fits its list (verifyStep).
+// parseStep returns the step of d, if it fits its list (verifyStep). Not a
+// system job: a job Child does those (package jobs).
 func (c *Catalog) parseStep(d wfStepDoc) (wfStep, bool) {
+	if d.Type == store.StepJob {
+		return wfStep{}, false
+	}
 	set := []any{}
 	for _, a := range d.Set {
 		m := map[string]any{"field": a.Field, "value": a.Value}
@@ -581,19 +589,19 @@ func (en *Engine) afterWrite(ctx context.Context, l *List, id bson.ObjectID, sta
 	records := []bson.ObjectID{id}
 	owners, err := en.relationOwners(ctx, l, state)
 	if err != nil {
-		slog.Warn("workflow: records related to a change", "list", l.ID, "id", id.Hex(), "err", err)
+		slog.WarnContext(ctx, "workflow: records related to a change", "list", l.ID, "id", id.Hex(), "err", err)
 	}
 	records = append(records, owners...)
 	cur, err := en.s.DB().Collection(store.CollWorkflowRun).Find(ctx,
 		bson.D{{Key: "record", Value: bson.D{{Key: "$in", Value: records}}}, {Key: "status", Value: store.RunActive}},
 		options.Find().SetSort(bson.D{{Key: "_id", Value: 1}}))
 	if err != nil {
-		slog.Warn("workflow: runs of a change", "list", l.ID, "id", id.Hex(), "err", err)
+		slog.WarnContext(ctx, "workflow: runs of a change", "list", l.ID, "id", id.Hex(), "err", err)
 		return
 	}
 	var runs []wfRunDoc
 	if err := cur.All(ctx, &runs); err != nil {
-		slog.Warn("workflow: runs of a change", "list", l.ID, "id", id.Hex(), "err", err)
+		slog.WarnContext(ctx, "workflow: runs of a change", "list", l.ID, "id", id.Hex(), "err", err)
 		return
 	}
 	for _, r := range runs {
@@ -601,7 +609,7 @@ func (en *Engine) afterWrite(ctx context.Context, l *List, id bson.ObjectID, sta
 			continue
 		}
 		if err := en.advance(ctx, r, call); err != nil {
-			slog.Warn("workflow: advance run", "run", r.Code, "workflow", r.Workflow, "err", err)
+			slog.WarnContext(ctx, "workflow: advance run", "run", r.Code, "workflow", r.Workflow, "err", err)
 		}
 	}
 }
@@ -810,14 +818,14 @@ func (en *Engine) advanceQueue(ctx context.Context, queue string, call *wfCall) 
 		return
 	}
 	if err != nil {
-		slog.Warn("workflow: next run of a queue", "queue", queue, "err", err)
+		slog.WarnContext(ctx, "workflow: next run of a queue", "queue", queue, "err", err)
 		return
 	}
 	if call.busy[r.Code] {
 		return
 	}
 	if err := en.advance(ctx, r, call); err != nil {
-		slog.Warn("workflow: advance run", "run", r.Code, "workflow", r.Workflow, "err", err)
+		slog.WarnContext(ctx, "workflow: advance run", "run", r.Code, "workflow", r.Workflow, "err", err)
 	}
 }
 

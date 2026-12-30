@@ -26,7 +26,9 @@ import (
 //     write the records of their loop;
 //   - the fields that set takes values from are fields of the run's object
 //     or of a loop the step is in;
-//   - onlyIf names a question of an approval that comes before.
+//   - onlyIf names a question of an approval that comes before;
+//   - a system job is only in workflows of cyclic triggers, and other steps
+//     are not.
 func verifyStepTree(ctx context.Context, en *Engine, id bson.ObjectID, r Row) (map[string]string, error) {
 	errs, err := verifyStepSeq(ctx, en.s.DB(), id, r)
 	if err != nil {
@@ -51,9 +53,10 @@ func verifyStepTree(ctx context.Context, en *Engine, id bson.ObjectID, r Row) (m
 		others[d.Code] = d
 	}
 	var triggers []struct {
-		List string `bson:"list"`
+		List  string `bson:"list"`
+		Event string `bson:"event"`
 	}
-	cur, err = db.Collection(store.CollWorkflowTrigger).Find(ctx, bson.D{{Key: "workflow", Value: wf}}, options.Find().SetProjection(bson.D{{Key: "list", Value: 1}}))
+	cur, err = db.Collection(store.CollWorkflowTrigger).Find(ctx, bson.D{{Key: "workflow", Value: wf}}, options.Find().SetProjection(bson.D{{Key: "list", Value: 1}, {Key: "event", Value: 1}}))
 	if err != nil {
 		return nil, fmt.Errorf("triggers of %s: %w", wf, err)
 	}
@@ -68,6 +71,17 @@ func verifyStepTree(ctx context.Context, en *Engine, id bson.ObjectID, r Row) (m
 	}
 
 	typ, _ := r["type"].(string)
+	for _, t := range triggers {
+		if (t.Event == store.EventCycle) != (typ == store.StepJob) {
+			errs["type"] = ReasonInvalid
+		}
+	}
+	if typ == store.StepJob {
+		if slices.ContainsFunc(docs, func(d wfStepDoc) bool { return code != "" && d.Parent == code }) {
+			errs["type"] = ReasonInUse
+		}
+		return errs, nil
+	}
 	parent, _ := r["parent"].(string)
 	list, _ := r["list"].(string)
 	seq, _ := r["seq"].(int64)

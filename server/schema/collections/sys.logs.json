@@ -1,0 +1,66 @@
+{
+  "name": "sys.logs",
+  "version": 2,
+  "changelog": [
+    "v1: initial: every request and job, successful or failed, with its times and, for errors, the details",
+    "v2: optional objects (the records it changed or failed to change) and changes (how many changes); indexes for them and for requestId"
+  ],
+  "history": false,
+  "jsonSchema": {
+    "bsonType": "object",
+    "description": "Transaction log: one document per request (all but static files and health checks) or run of a cyclic workflow trigger. Written by Mum, Dad and the Children (internal/translog); never changed; the job cleanupLogs deletes it after base.config logKeepGoodMinutes, logKeepErrorMinutes or, with changes, logKeepChangeMinutes. Holds no passwords, tokens or file contents.",
+    "required": ["_id", "at", "result", "kind", "action", "waitMs", "processMs"],
+    "additionalProperties": false,
+    "properties": {
+      "_id": { "bsonType": "objectId", "description": "Primary key" },
+      "at": { "bsonType": "date", "description": "When the request arrived, or the job was started" },
+      "result": { "enum": ["ok", "error"], "description": "error: refused or failed (HTTP status 400 and above, a panic, a failed job)" },
+      "kind": { "enum": ["request", "job"], "description": "request: an HTTP request; job: a run of a cyclic workflow trigger" },
+      "action": { "bsonType": "string", "description": "Method and path of the request, or the code of the trigger", "maxLength": 1000 },
+      "requestId": { "bsonType": "string", "description": "Id of the request or job, also in the processes' own log", "maxLength": 64 },
+      "sessionId": { "bsonType": "string", "description": "Public id of the session (sys.session sessionId)", "maxLength": 64 },
+      "user": { "bsonType": "string", "description": "Username; missing if not logged in", "maxLength": 64 },
+      "role": { "bsonType": "string", "description": "Code of the role the user worked in", "maxLength": 32 },
+      "child": { "bsonType": "string", "description": "Id of the Child that did the work", "maxLength": 64 },
+      "remoteAddr": { "bsonType": "string", "description": "Client address", "maxLength": 100 },
+      "status": { "bsonType": ["int", "long"], "description": "HTTP status of the answer" },
+      "waitMs": { "bsonType": ["int", "long"], "description": "Milliseconds until a Child was available, including starting one", "minimum": 0 },
+      "processMs": { "bsonType": ["int", "long"], "description": "Milliseconds of the work itself", "minimum": 0 },
+      "requestSize": { "bsonType": ["int", "long"], "description": "Bytes of the request body that were read", "minimum": 0 },
+      "responseSize": { "bsonType": ["int", "long"], "description": "Bytes of the response body", "minimum": 0 },
+      "truncated": { "bsonType": "bool", "description": "request, response or debug is not complete" },
+      "error": { "bsonType": "string", "description": "What failed, in short", "maxLength": 1000 },
+      "objects": {
+        "bsonType": "array",
+        "description": "The records it changed, at most 1000, and the one it failed to change",
+        "maxItems": 1001,
+        "items": {
+          "bsonType": "object",
+          "required": ["list", "op"],
+          "additionalProperties": false,
+          "properties": {
+            "list": { "bsonType": "string", "description": "Collection of the record", "maxLength": 1000 },
+            "key": { "bsonType": "string", "description": "What named the record then, e.g. its code", "maxLength": 1000 },
+            "op": { "enum": ["create", "update", "delete", "note", "failed"], "description": "note: a comment or document of the record was added or deleted; failed: the record was not changed" },
+            "version": { "bsonType": ["int", "long"], "description": "Version of the record after the change", "minimum": 0 },
+            "record": { "bsonType": "string", "description": "_id of the record; missing if it was not created", "maxLength": 1000 }
+          }
+        }
+      },
+      "changes": { "bsonType": ["int", "long"], "description": "How many changes of records it made; missing: none", "minimum": 1 },
+      "request": { "bsonType": "string", "description": "Query and body, without secrets" },
+      "response": { "bsonType": "string", "description": "Response body, without secrets" },
+      "errorDetail": { "bsonType": "string", "description": "The full error messages" },
+      "stack": { "bsonType": "string", "description": "Stack trace: of the panic, else of where the error was reported" },
+      "debug": { "bsonType": "string", "description": "What was logged for the request, as detailed as YAWMS_LOG_LEVEL says, one line each" }
+    }
+  },
+  "indexes": [
+    { "name": "at", "keys": { "at": -1 } },
+    { "name": "result_at", "keys": { "result": 1, "at": 1 } },
+    { "name": "user_at", "keys": { "user": 1, "at": -1 } },
+    { "name": "requestId", "keys": { "requestId": 1 } },
+    { "name": "objects_record", "keys": { "objects.record": 1, "at": -1 } },
+    { "name": "changes_at", "keys": { "changes": 1, "at": 1 }, "sparse": true }
+  ]
+}

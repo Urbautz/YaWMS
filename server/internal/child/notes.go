@@ -16,6 +16,7 @@ import (
 	"github.com/Urbautz/YaWMS/server/internal/document"
 	"github.com/Urbautz/YaWMS/server/internal/list"
 	"github.com/Urbautz/YaWMS/server/internal/store"
+	"github.com/Urbautz/YaWMS/server/internal/translog"
 )
 
 // Comments and documents (attached files) on the records of the object lists
@@ -77,6 +78,8 @@ type noteChangeJSON struct {
 	By   string    `json:"by"`
 	Text string    `json:"text,omitempty"`
 	Name string    `json:"name,omitempty"`
+	// RequestID is set for roles that may read the log (sys.logs).
+	RequestID string `json:"requestId,omitempty"`
 }
 
 func commentOf(c store.Comment) commentJSON {
@@ -151,7 +154,7 @@ func (h *handler) serveNotes(w http.ResponseWriter, r *http.Request, rest string
 		if perms.Allows(l.ID, right) {
 			return true
 		}
-		h.log.Warn("notes request refused", "user", st.username, "role", st.selection.Role.Code, "list", l.ID, "right", right)
+		h.log.WarnContext(r.Context(), "notes request refused", "user", st.username, "role", st.selection.Role.Code, "list", l.ID, "right", right)
 		writeJSONError(w, http.StatusForbidden, "forbidden")
 		return false
 	}
@@ -169,6 +172,10 @@ func (h *handler) serveNotes(w http.ResponseWriter, r *http.Request, rest string
 	}
 	rec := store.RecordRef{List: l.ID, Collection: l.Collection, ID: recordID}
 
+	if action == "add" || action == "delete" {
+		translog.From(r.Context()).Attempt(l.Collection, recordID.Hex(), "")
+	}
+
 	timeout := apiTimeout
 	if what == "documents" && (action == "add" || action == "open") {
 		timeout = transferTimeout
@@ -176,14 +183,14 @@ func (h *handler) serveNotes(w http.ResponseWriter, r *http.Request, rest string
 	ctx, cancel := context.WithTimeout(list.WithCompanies(r.Context(), companies), timeout)
 	defer cancel()
 	// Only of records the user may see (a company of the user's).
-	if h.noteError(w, st, rec, db.ListVisible(ctx, l, rec.ID.Hex())) {
+	if h.noteError(w, r, st, rec, db.ListVisible(ctx, l, rec.ID.Hex())) {
 		return
 	}
 
 	switch action {
 	case "count":
 		comments, documents, err := db.CountNotes(ctx, rec)
-		if h.noteError(w, st, rec, err) {
+		if h.noteError(w, r, st, rec, err) {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]int64{"comments": comments, "documents": documents})
@@ -191,7 +198,7 @@ func (h *handler) serveNotes(w http.ResponseWriter, r *http.Request, rest string
 	case "list":
 		if what == "comments" {
 			cs, more, err := db.Comments(ctx, rec)
-			if h.noteError(w, st, rec, err) {
+			if h.noteError(w, r, st, rec, err) {
 				return
 			}
 			out := make([]commentJSON, 0, len(cs))
@@ -202,7 +209,7 @@ func (h *handler) serveNotes(w http.ResponseWriter, r *http.Request, rest string
 			return
 		}
 		ds, more, err := db.Documents(ctx, rec)
-		if h.noteError(w, st, rec, err) {
+		if h.noteError(w, r, st, rec, err) {
 			return
 		}
 		out := make([]documentJSON, 0, len(ds))
@@ -223,15 +230,15 @@ func (h *handler) serveNotes(w http.ResponseWriter, r *http.Request, rest string
 			return
 		}
 		c, err := db.AddComment(ctx, rec, req.Text, st.username, st.actor())
-		if h.noteError(w, st, rec, err) {
+		if h.noteError(w, r, st, rec, err) {
 			return
 		}
-		h.log.Info("comment added", "user", st.username, "list", l.ID, "record", rec.ID.Hex(), "id", c.ID.Hex())
+		h.log.InfoContext(r.Context(), "comment added", "user", st.username, "list", l.ID, "record", rec.ID.Hex(), "id", c.ID.Hex())
 		writeJSON(w, http.StatusCreated, map[string]any{"comment": commentOf(c)})
 
 	case "open":
 		d, deleted, err := db.FindDocument(ctx, rec, id)
-		if h.noteError(w, st, rec, err) {
+		if h.noteError(w, r, st, rec, err) {
 			return
 		}
 		if deleted && !allowed(auth.History) {
@@ -244,15 +251,15 @@ func (h *handler) serveNotes(w http.ResponseWriter, r *http.Request, rest string
 		if what == "documents" {
 			coll = store.CollDocument
 		}
-		if h.noteError(w, st, rec, db.DeleteNote(ctx, coll, rec, id, st.actor())) {
+		if h.noteError(w, r, st, rec, db.DeleteNote(ctx, coll, rec, id, st.actor())) {
 			return
 		}
-		h.log.Info("deleted from record", "user", st.username, "what", what, "list", l.ID, "record", rec.ID.Hex(), "id", noteID)
+		h.log.InfoContext(r.Context(), "deleted from record", "user", st.username, "what", what, "list", l.ID, "record", rec.ID.Hex(), "id", noteID)
 		w.WriteHeader(http.StatusNoContent)
 
 	case "history":
 		cs, more, err := db.NoteHistory(ctx, rec)
-		if h.noteError(w, st, rec, err) {
+		if h.noteError(w, r, st, rec, err) {
 			return
 		}
 		out := make([]noteChangeJSON, 0, len(cs))
@@ -261,7 +268,11 @@ func (h *handler) serveNotes(w http.ResponseWriter, r *http.Request, rest string
 			if c.Collection == store.CollDocument {
 				kind = "document"
 			}
-			out = append(out, noteChangeJSON{Kind: kind, ID: c.ID.Hex(), Op: c.Op, At: c.ChangedAt, By: c.ChangedBy, Text: c.Text, Name: c.Name})
+			x := noteChangeJSON{Kind: kind, ID: c.ID.Hex(), Op: c.Op, At: c.ChangedAt, By: c.ChangedBy, Text: c.Text, Name: c.Name}
+			if perms.Allows(store.CollLogs, auth.Read) {
+				x.RequestID = c.RequestID
+			}
+			out = append(out, x)
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"changes": out, "more": more})
 	}
@@ -272,7 +283,7 @@ func (h *handler) addDocument(ctx context.Context, w http.ResponseWriter, r *htt
 	// The name first: no need to read a file that is refused anyway.
 	name := r.URL.Query().Get("name")
 	_, typ, err := document.CheckName(name)
-	if h.noteError(w, st, rec, err) {
+	if h.noteError(w, r, st, rec, err) {
 		return
 	}
 	switch {
@@ -281,9 +292,10 @@ func (h *handler) addDocument(ctx context.Context, w http.ResponseWriter, r *htt
 	case typ.Image && r.ContentLength > document.MaxImageSize:
 		err = document.ErrImageSize
 	}
-	if h.noteError(w, st, rec, err) {
+	if h.noteError(w, r, st, rec, err) {
 		return
 	}
+	translog.From(r.Context()).OmitRequest()
 	// ctx does not end a read that is waiting for a slow client.
 	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(transferTimeout))
 	var buf bytes.Buffer
@@ -293,22 +305,22 @@ func (h *handler) addDocument(ctx context.Context, w http.ResponseWriter, r *htt
 	if _, err := io.Copy(&buf, http.MaxBytesReader(w, r.Body, document.MaxSize)); err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
-			h.noteError(w, st, rec, document.ErrTooLarge)
+			h.noteError(w, r, st, rec, document.ErrTooLarge)
 			return
 		}
-		h.log.Info("upload broken off", "user", st.username, "err", err)
+		h.log.InfoContext(r.Context(), "upload broken off", "user", st.username, "err", err)
 		writeJSONError(w, http.StatusBadRequest, "malformed")
 		return
 	}
 	name, typ, err = document.Check(name, buf.Bytes())
-	if h.noteError(w, st, rec, err) {
+	if h.noteError(w, r, st, rec, err) {
 		return
 	}
 	d, err := db.AddDocument(ctx, rec, name, typ.Name, buf.Bytes(), st.username, st.actor())
-	if h.noteError(w, st, rec, err) {
+	if h.noteError(w, r, st, rec, err) {
 		return
 	}
-	h.log.Info("document added", "user", st.username, "list", rec.List, "record", rec.ID.Hex(), "id", d.ID.Hex(), "type", d.Type, "size", d.Size)
+	h.log.InfoContext(r.Context(), "document added", "user", st.username, "list", rec.List, "record", rec.ID.Hex(), "id", d.ID.Hex(), "type", d.Type, "size", d.Size)
 	writeJSON(w, http.StatusCreated, map[string]any{"document": documentOf(d)})
 }
 
@@ -330,7 +342,7 @@ func (h *handler) sendDocument(ctx context.Context, w http.ResponseWriter, r *ht
 	data, err := db.DocumentContent(ctx, d)
 	if err != nil {
 		hd.Del("ETag")
-		h.noteError(w, st, rec, err)
+		h.noteError(w, r, st, rec, err)
 		return
 	}
 	disposition := "attachment"
@@ -341,6 +353,7 @@ func (h *handler) sendDocument(ctx context.Context, w http.ResponseWriter, r *ht
 			disposition = "inline"
 		}
 	}
+	translog.From(r.Context()).OmitResponse()
 	hd.Set("Content-Type", contentType)
 	hd.Set("Content-Disposition", mime.FormatMediaType(disposition, map[string]string{"filename": d.Name}))
 	hd.Set("Content-Security-Policy", documentCSP)
@@ -348,7 +361,7 @@ func (h *handler) sendDocument(ctx context.Context, w http.ResponseWriter, r *ht
 }
 
 // noteError answers err, if there is one, and reports whether it did.
-func (h *handler) noteError(w http.ResponseWriter, st sessionState, rec store.RecordRef, err error) bool {
+func (h *handler) noteError(w http.ResponseWriter, r *http.Request, st sessionState, rec store.RecordRef, err error) bool {
 	refuse := func(code string, extra ...any) { writeJSONError(w, http.StatusUnprocessableEntity, code, extra...) }
 	switch {
 	case err == nil:
@@ -372,7 +385,7 @@ func (h *handler) noteError(w http.ResponseWriter, st sessionState, rec store.Re
 	case errors.Is(err, document.ErrName):
 		refuse("invalidName")
 	default:
-		h.log.Error("notes request failed", "user", st.username, "list", rec.List, "record", rec.ID.Hex(), "err", err)
+		h.log.ErrorContext(r.Context(), "notes request failed", "user", st.username, "list", rec.List, "record", rec.ID.Hex(), "err", err)
 		writeJSONError(w, http.StatusServiceUnavailable, "unavailable")
 	}
 	return true

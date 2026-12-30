@@ -17,12 +17,14 @@ export const strings = {
     trigger: "Trigger",
     clientTask: "Client task",
     systemAction: "Update object",
+    job: "System job",
     approval: "Approval",
     loop: "Loop",
     copy: "Copy changed fields",
     upsert: "Create or update record",
   } as Record<string, string>,
-  event: { create: "Created", change: "Changed", delete: "Deleted" } as Record<string, string>,
+  event: { create: "Created", change: "Changed", delete: "Deleted", cycle: "Scheduled" } as Record<string, string>,
+  every: (minutes: number) => (minutes === 1 ? "Every minute" : `Every ${minutes} minutes`),
   changeOf: (fields: string) => `Change of ${fields}`,
   ofObject: (list: string) => `${list} of the object`,
   ofLoop: (list: string) => `${list} of the loop's record`,
@@ -102,7 +104,9 @@ export function definitionModel(triggerRows: Row[], stepRows: Row[], names: Name
   }
   const triggers = triggerRows.map((t): DiagramTrigger => {
     const list = str(t.list);
-    const notes = [`${names.list(list)} · ${strings.event[str(t.event)] ?? str(t.event)}`];
+    const notes = [
+      str(t.event) === "cycle" ? strings.every(num(t.everyMinutes) ?? 0) : `${names.list(list)} · ${strings.event[str(t.event)] ?? str(t.event)}`,
+    ];
     const fields = codes(t.fields);
     if (str(t.event) === "change" && fields.length > 0) notes.push(strings.changeOf(fields.map((f) => names.field(list, f)).join(", ")));
     return {
@@ -119,7 +123,7 @@ export function definitionModel(triggerRows: Row[], stepRows: Row[], names: Name
     const notes: string[] = [];
     if (type === "loop") notes.push(str(s.of) === "parent" ? strings.ofLoop(names.list(list)) : strings.ofObject(names.list(list)));
     else if (type === "copy") notes.push(strings.copies(codes(s.fields).map((f) => names.field(list, f)).join(", ")));
-    else if (type !== "approval") notes.push(names.list(list));
+    else if (type !== "approval" && type !== "job") notes.push(names.list(list));
     if (type === "approval") {
       for (const p of Array.isArray(s.params) ? s.params : []) notes.push(strings.question(str((p as Row).title) || str((p as Row).name)));
     }
@@ -149,12 +153,14 @@ export function runModel(run: Row, stepRows: Row[], names: Names): DiagramModel 
   const trigger: DiagramTrigger = {
     code: str(run.trigger),
     title: str(run.trigger),
-    notes: [`${names.list(list)} · ${strings.event[str(run.event)] ?? str(run.event)}`],
+    // A run started by time has no object.
+    notes: [[list ? names.list(list) : "", strings.event[str(run.event)] ?? str(run.event)].filter((x) => x).join(" · ")],
   };
   const steps = stepRows.map((s): DiagramStep => {
     const type = str(s.type);
     const notes: string[] = [];
-    if (type !== "approval") notes.push(names.list(str(s.list)));
+    if (type === "job") notes.push(...[str(s.result), str(s.message)].filter((x) => x));
+    else if (type !== "approval") notes.push(names.list(str(s.list)));
     const decision = str(s.decision);
     if (decision) notes.push(strings.decided(strings.decision[decision] ?? decision, decidedBy(str(s.decidedBy))));
     const done = num(s.loopDone);

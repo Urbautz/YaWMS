@@ -43,7 +43,7 @@ func myTaskList() *List {
 				{Name: "assignTo", Title: "Assigned to", Type: TypeCodes, Pattern: codePattern, MaxLength: 32, Hidden: true},
 				{Name: "record", Title: "Record", Type: TypeString, Hidden: true},
 				// An approval is done with the function Approve.
-				{Name: "type", Title: "Type", Type: TypeChoice, Options: stepTypes, Hidden: true},
+				{Name: "type", Title: "Type", Type: TypeChoice, Options: allStepTypes, Hidden: true},
 			},
 			standardFields,
 		)),
@@ -51,7 +51,7 @@ func myTaskList() *List {
 		Search:      []string{"key", "title", "run", "workflow"},
 		Opens:       &Opens{List: "list", Record: "record", Key: "key"},
 		Omitted: []string{"step", "seq", "doneAt", "cancelledAt", "parent", "decision", "decidedBy", "decidedAt", "params",
-			"loopDone", "loopTotal"},
+			"loopDone", "loopTotal", "job", "result", "failedAt"},
 		stages:      myTaskStages(),
 		scope:       &rowScope{filter: assignedFilter, holds: assignedHolds},
 		Actions:     []Action{approveTaskAction},
@@ -63,7 +63,9 @@ func myTaskList() *List {
 func myTaskStages() bson.A {
 	first := func(path string) bson.D { return bson.D{{Key: "$first", Value: path}} }
 	return bson.A{
-		bson.D{{Key: "$match", Value: bson.D{{Key: "status", Value: bson.D{{Key: "$in", Value: openTasks}}}}}},
+		bson.D{{Key: "$match", Value: bson.D{{Key: "status", Value: bson.D{{Key: "$in", Value: openTasks}}},
+			// Nobody does a system job.
+			{Key: "type", Value: bson.D{{Key: "$ne", Value: store.StepJob}}}}}},
 		bson.D{{Key: "$lookup", Value: bson.D{
 			{Key: "from", Value: store.CollWorkflowStep}, {Key: "localField", Value: "step"}, {Key: "foreignField", Value: "code"},
 			{Key: "pipeline", Value: bson.A{bson.D{{Key: "$project", Value: bson.D{{Key: "assignTo", Value: 1}}}}}},

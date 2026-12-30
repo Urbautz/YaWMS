@@ -45,6 +45,9 @@ type HistoryEntry struct {
 	// the change, or whose cancel or restart changed the object's runs
 	// (store.HistoryWorkflowRun).
 	WorkflowRun string `json:"workflowRun,omitempty"`
+	// RequestID is the request that made the change (sys.logs, which may
+	// have deleted it). Only for roles that may read the log.
+	RequestID string `json:"requestId,omitempty"`
 }
 
 // HistoryResult answers a history request.
@@ -174,6 +177,7 @@ func (l *List) historyEntry(d bson.D) HistoryEntry {
 	}
 	e.Op, _ = lookup(d, "op").(string)
 	e.WorkflowRun, _ = lookup(d, store.HistoryWorkflowRun).(string)
+	e.RequestID, _ = lookup(d, store.HistoryRequestID).(string)
 	switch t := lookup(d, "changedAt").(type) {
 	case bson.DateTime:
 		e.ChangedAt = formatTime(t.Time())

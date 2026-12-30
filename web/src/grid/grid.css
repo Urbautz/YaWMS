@@ -1333,6 +1333,13 @@ yawms-filterbar {
   white-space: pre-wrap;
 }
 
+.rec-value.rec-mono {
+  max-height: 24em;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+}
+
 .fb-value {
   display: flex;
   flex: 1;
@@ -2059,6 +2066,15 @@ yawms-record {
 
 .rec-hist-who {
   color: var(--c-text-muted);
+}
+
+.rec-hist-log {
+  font-size: var(--fs-xs);
+}
+
+/* without a version before it (comments, documents) */
+.rec-hist-event .rec-hist-log {
+  margin-left: auto;
 }
 
 .rec-hist-ver {

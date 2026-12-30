@@ -15,6 +15,7 @@ import (
 	"github.com/Urbautz/YaWMS/server/internal/password"
 	"github.com/Urbautz/YaWMS/server/internal/proc"
 	"github.com/Urbautz/YaWMS/server/internal/store"
+	"github.com/Urbautz/YaWMS/server/internal/translog"
 )
 
 // Login (docs/PROCESS_MODEL.md §4): POST /login with a JSON body
@@ -81,8 +82,9 @@ func (f *front) login(w http.ResponseWriter, r *http.Request) {
 		username = "" // not a username: don't let it into the limiter or the logs
 	}
 
+	translog.From(r.Context()).Set(func(e *store.LogEntry) { e.User = username })
 	if wait := f.attempts.retryAfter(client, username); wait > 0 {
-		f.log.Warn("login refused: too many failed attempts", "user", username, "remote", client, "retryAfter", wait)
+		f.log.WarnContext(r.Context(), "login refused: too many failed attempts", "user", username, "remote", client, "retryAfter", wait)
 		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
 		writeJSONError(w, http.StatusTooManyRequests, "too many failed attempts")
 		return
@@ -93,13 +95,13 @@ func (f *front) login(w http.ResponseWriter, r *http.Request) {
 	u, mustChange, err := f.authenticate(ctx, username, req.Password)
 	if errors.Is(err, errBadCredentials) {
 		f.attempts.fail(client, username)
-		f.log.Warn("login failed", "user", username, "remote", client)
+		f.log.WarnContext(r.Context(), "login failed", "user", username, "remote", client)
 		writeJSONError(w, http.StatusUnauthorized, "wrong username or password")
 		return
 	}
 	if err != nil {
 		if r.Context().Err() == nil {
-			f.log.Error("login: cannot check the user", "user", username, "err", err)
+			f.log.ErrorContext(r.Context(), "login: cannot check the user", "user", username, "err", err)
 			w.Header().Set("Retry-After", "5")
 			writeJSONError(w, http.StatusServiceUnavailable, "service unavailable")
 		}
@@ -117,18 +119,19 @@ func (f *front) login(w http.ResponseWriter, r *http.Request) {
 		CreatedAt: now, LastSeenAt: now, ExpiresAt: f.expiry(now),
 	})
 	if err != nil {
-		f.log.Error("login: cannot store the session", "user", u.username, "err", err)
+		f.log.ErrorContext(r.Context(), "login: cannot store the session", "user", u.username, "err", err)
 		w.Header().Set("Retry-After", "5")
 		writeJSONError(w, http.StatusServiceUnavailable, "service unavailable")
 		return
 	}
+	translog.From(r.Context()).Set(func(e *store.LogEntry) { e.SessionID = s.id })
 	old := f.lookup(r)
 	f.register(s)
 	setSessionCookie(w, r, token)
 	if old != nil {
-		f.endSession(old, childGrace)
+		f.endSession(r.Context(), old, childGrace)
 	}
-	f.log.Info("login", "user", u.username, "session", s.id, "remote", client)
+	f.log.InfoContext(r.Context(), "login", "user", u.username, "session", s.id, "remote", client)
 
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
@@ -143,8 +146,9 @@ func (f *front) logout(w http.ResponseWriter, r *http.Request) {
 	}
 	clearSessionCookie(w, r)
 	if s := f.lookup(r); s != nil {
-		f.endSession(s, childGrace)
-		f.log.Info("logout", "user", s.username(), "session", s.id)
+		translog.From(r.Context()).Set(func(e *store.LogEntry) { e.SessionID, e.User = s.id, s.username() })
+		f.endSession(r.Context(), s, childGrace)
+		f.log.InfoContext(r.Context(), "logout", "user", s.username(), "session", s.id)
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusNoContent)

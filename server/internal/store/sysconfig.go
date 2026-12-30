@@ -21,6 +21,12 @@ const (
 	DefaultMaxChildrenMum = 500
 	// DefaultPasswordMinLength is the minimum length of a new password.
 	DefaultPasswordMinLength = 5
+	// How long sys.logs keeps its entries, in minutes: of successful and of
+	// failed transactions.
+	DefaultLogKeepGoodMinutes  = 30
+	DefaultLogKeepErrorMinutes = 9999
+	// DefaultLogKeepChangeMinutes are 30 days.
+	DefaultLogKeepChangeMinutes = 30 * 24 * 60
 )
 
 // SystemConfig is the document in base.config. Who changed it, and when, is
@@ -29,10 +35,17 @@ type SystemConfig struct {
 	PurgeAllowed bool        `bson:"purgeAllowed"`
 	MaxChildren  MaxChildren `bson:"maxChildren"`
 	// PasswordMinLength is the minimum length of a new password, in characters.
-	PasswordMinLength int       `bson:"passwordMinLength"`
-	CreatedAt         time.Time `bson:"createdAt"`
-	UpdatedAt         time.Time `bson:"updatedAt"`
-	Version           int64     `bson:"version"`
+	PasswordMinLength int `bson:"passwordMinLength"`
+	// LogKeepGoodMinutes and LogKeepErrorMinutes are how long sys.logs keeps
+	// the entries of successful and of failed transactions.
+	LogKeepGoodMinutes  int64 `bson:"logKeepGoodMinutes"`
+	LogKeepErrorMinutes int64 `bson:"logKeepErrorMinutes"`
+	// LogKeepChangeMinutes is the same for transactions that changed records,
+	// successful or not: the history of the records leads to them.
+	LogKeepChangeMinutes int64     `bson:"logKeepChangeMinutes"`
+	CreatedAt            time.Time `bson:"createdAt"`
+	UpdatedAt            time.Time `bson:"updatedAt"`
+	Version              int64     `bson:"version"`
 }
 
 // MaxChildren holds the upper limits for Child processes.
@@ -91,7 +104,8 @@ func PurgeDatabase(ctx context.Context, db *mongo.Database) (purged bool, err er
 // configuration (base.*), with their history: the master data, the workflow
 // runs, the individual collections, comments, documents, files, views and the
 // command history. The configuration, its history and the runtime state of
-// the processes and sessions (sys.process, sys.session) stay, so a running
+// the processes and sessions (sys.process, sys.session, sys.schedule) and the
+// transaction log (sys.logs), which it writes all the time, stay, so a running
 // instance goes on with the same users and logins. The collections, their
 // validators and indexes stay too. Like PurgeDatabase it needs purgeAllowed:
 // true, and callers must refuse when YAWMS_ENV=production. It returns the
@@ -126,7 +140,7 @@ func PurgeObjects(ctx context.Context, db *mongo.Database) (map[string]int64, er
 func PurgedByObjects(name string) bool {
 	switch {
 	case strings.HasPrefix(name, "base."), strings.HasPrefix(name, "system."),
-		name == CollProcess, name == CollSession:
+		name == CollProcess, name == CollSession, name == CollLogs, name == CollSchedule:
 		return false
 	}
 	return true

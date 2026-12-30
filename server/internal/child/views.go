@@ -123,7 +123,7 @@ func (h *handler) serveViews(w http.ResponseWriter, r *http.Request, rest string
 		if !shared || canShare {
 			return true
 		}
-		h.log.Warn("shared view change refused", "user", st.username, "role", st.selection.Role.Code, "list", l.ID)
+		h.log.WarnContext(r.Context(), "shared view change refused", "user", st.username, "role", st.selection.Role.Code, "list", l.ID)
 		writeJSONError(w, http.StatusForbidden, "forbidden")
 		return false
 	}
@@ -149,7 +149,7 @@ func (h *handler) serveViews(w http.ResponseWriter, r *http.Request, rest string
 			return
 		}
 		state, verr := l.ValidateSaved(req.Kind, req.State)
-		if h.stateError(w, verr) {
+		if h.stateError(w, r, verr) {
 			return
 		}
 		v := store.SavedView{List: l.ID, Kind: req.Kind, Name: req.Name, State: state}
@@ -165,7 +165,7 @@ func (h *handler) serveViews(w http.ResponseWriter, r *http.Request, rest string
 		if err == nil {
 			out := savedViewOf(sv)
 			saved = &out
-			h.log.Info("view saved", "user", st.username, "list", l.ID, "kind", sv.Kind, "name", sv.Name, "shared", sv.Shared(), "version", sv.Version)
+			h.log.InfoContext(r.Context(), "view saved", "user", st.username, "list", l.ID, "kind", sv.Kind, "name", sv.Name, "shared", sv.Shared(), "version", sv.Version)
 		}
 
 	case "delete":
@@ -190,7 +190,7 @@ func (h *handler) serveViews(w http.ResponseWriter, r *http.Request, rest string
 			err = db.DeleteView(ctx, oid, req.Version, st.actor())
 		}
 		if err == nil {
-			h.log.Info("view deleted", "user", st.username, "list", l.ID, "kind", v.Kind, "name", v.Name, "shared", v.Shared())
+			h.log.InfoContext(r.Context(), "view deleted", "user", st.username, "list", l.ID, "kind", v.Kind, "name", v.Name, "shared", v.Shared())
 		}
 
 	case "default":
@@ -224,14 +224,14 @@ func (h *handler) serveViews(w http.ResponseWriter, r *http.Request, rest string
 			return
 		}
 		if err == nil {
-			h.log.Info("view default set", "user", st.username, "list", l.ID, "kind", req.Kind, "shared", req.Shared, "standard", req.Standard)
+			h.log.InfoContext(r.Context(), "view default set", "user", st.username, "list", l.ID, "kind", req.Kind, "shared", req.Shared, "standard", req.Standard)
 		}
 	}
-	if h.viewError(w, st, l, err) {
+	if h.viewError(w, r, st, l, err) {
 		return
 	}
 	res, err := h.viewsOf(ctx, db, st, l, canShare)
-	if h.viewError(w, st, l, err) {
+	if h.viewError(w, r, st, l, err) {
 		return
 	}
 	res.Saved = saved
@@ -266,7 +266,7 @@ func (h *handler) viewsOf(ctx context.Context, db backend, st sessionState, l *l
 }
 
 // stateError answers an invalid saved state, if err is one, and reports whether it did.
-func (h *handler) stateError(w http.ResponseWriter, err error) bool {
+func (h *handler) stateError(w http.ResponseWriter, r *http.Request, err error) bool {
 	var (
 		se *list.StateError
 		fe *list.FilterError
@@ -285,7 +285,7 @@ func (h *handler) stateError(w http.ResponseWriter, err error) bool {
 }
 
 // viewError answers err, if there is one, and reports whether it did.
-func (h *handler) viewError(w http.ResponseWriter, st sessionState, l *list.List, err error) bool {
+func (h *handler) viewError(w http.ResponseWriter, r *http.Request, st sessionState, l *list.List, err error) bool {
 	switch {
 	case err == nil:
 		return false
@@ -296,7 +296,7 @@ func (h *handler) viewError(w http.ResponseWriter, st sessionState, l *list.List
 	case errors.Is(err, store.ErrInvalidView):
 		writeJSONError(w, http.StatusUnprocessableEntity, "invalid")
 	default:
-		h.log.Error("views request failed", "user", st.username, "list", l.ID, "err", err)
+		h.log.ErrorContext(r.Context(), "views request failed", "user", st.username, "list", l.ID, "err", err)
 		writeJSONError(w, http.StatusServiceUnavailable, "unavailable")
 	}
 	return true

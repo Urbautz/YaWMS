@@ -140,7 +140,7 @@ func (en *Engine) afterDelete(ctx context.Context, l *List, id bson.ObjectID, la
 		err = en.s.WriteVersioned(ctx, ops, actor)
 	}
 	if err != nil {
-		slog.Warn("workflow: runs of a delete", "list", l.ID, "id", id.Hex(), "err", err)
+		slog.WarnContext(ctx, "workflow: runs of a delete", "list", l.ID, "id", id.Hex(), "err", err)
 	}
 	en.afterWrite(ctx, l, id, last, newCall())
 }

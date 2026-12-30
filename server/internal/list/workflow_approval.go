@@ -228,7 +228,7 @@ func approveTask(ctx context.Context, en *Engine, id bson.ObjectID, version int6
 		}
 		// The decision is made: what fails after it is the run's to say.
 		if err := en.advance(ctx, r, newCall()); err != nil {
-			slog.Warn("workflow: advance run", "run", r.Code, "workflow", r.Workflow, "err", err)
+			slog.WarnContext(ctx, "workflow: advance run", "run", r.Code, "workflow", r.Workflow, "err", err)
 		}
 		return "", nil
 	}
@@ -267,8 +267,8 @@ func retryRun(ctx context.Context, en *Engine, id bson.ObjectID, version int64, 
 		}
 		return "", err
 	}
-	if r.Status != store.RunActive {
-		return "", &ValidationError{Fields: map[string]string{"status": ReasonNotActive}}
+	if reason := refuseRun(r); reason != "" {
+		return "", &ValidationError{Fields: map[string]string{"status": reason}}
 	}
 	if r.Version != version {
 		return "", store.ErrVersionConflict

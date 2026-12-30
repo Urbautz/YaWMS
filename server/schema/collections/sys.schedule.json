@@ -1,0 +1,23 @@
+{
+  "name": "sys.schedule",
+  "version": 1,
+  "changelog": [
+    "v1: initial: when each cyclic workflow trigger ran and runs next"
+  ],
+  "history": false,
+  "jsonSchema": {
+    "bsonType": "object",
+    "description": "Runtime state of a cyclic workflow trigger (base.workflowtrigger with event cycle). Written by Dad only (docs/PROCESS_MODEL.md §7.2).",
+    "required": ["_id", "nextAt", "everyMinutes"],
+    "additionalProperties": false,
+    "properties": {
+      "_id": { "bsonType": "string", "description": "Code of the trigger", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
+      "everyMinutes": { "bsonType": ["int", "long"], "description": "The interval nextAt was computed with", "minimum": 1 },
+      "nextAt": { "bsonType": "date", "description": "When it runs next" },
+      "startedAt": { "bsonType": "date", "description": "When it last started" },
+      "endedAt": { "bsonType": "date", "description": "When the last run ended; missing while the first one runs" },
+      "result": { "enum": ["ok", "error"], "description": "How the last run ended" }
+    }
+  },
+  "indexes": []
+}

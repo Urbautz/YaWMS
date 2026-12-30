@@ -152,6 +152,34 @@
   }
 }
 
+/* The objects of a log entry (logs.ts) */
+.log-objects {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+
+  & li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--sp-2);
+    overflow-wrap: anywhere;
+  }
+}
+
+.log-op {
+  color: var(--c-text-muted);
+  font-size: var(--fs-sm);
+
+  &.log-failed {
+    color: var(--c-danger);
+  }
+}
+
 .wf-runs {
   display: flex;
   flex-direction: column;
@@ -366,7 +394,8 @@
   stroke-width: 2.5;
 }
 
-.wfd-cancelled > :is(rect, polygon) {
+.wfd-cancelled > :is(rect, polygon),
+.wfd-failed > :is(rect, polygon) {
   stroke: var(--c-danger);
 }
 

@@ -9,9 +9,10 @@
 //  6. with Init: write the initial data (store.Bootstrap, versioned); without:
 //     refuse a database that has none
 //  7. load and log the system configuration
-//  8. loop until stopped: heartbeat; start Mum, and restart it when it is gone
+//  8. loop until stopped: heartbeat; start Mum, and restart it when it is
+//     gone; start the cyclic workflow triggers when they are due (scheduler.go)
 //
-// Still to come: the scheduler for recurring jobs and the Job Child pools.
+// Still to come: a pool of waiting Job Children.
 package dad
 
 import (
@@ -51,8 +52,9 @@ type Options struct {
 	// purging a database that was purgeable, so it stays purgeable. Refused
 	// when YAWMS_ENV=production.
 	InitialPurgeAllowed bool
-	// Executable is the yawms binary, used to start Mum. Empty: Dad does not
-	// start or watch Mum (cmd/testreset, whose binary has no Mum).
+	// Executable is the yawms binary, used to start Mum and job Children.
+	// Empty: Dad does not start or watch Mum and runs no cyclic triggers
+	// (cmd/testreset, whose binary has neither).
 	Executable string
 	// Spawned is set when Mum started this Dad. Then a pending stop request
 	// is respected; otherwise (an operator started Dad) it is cleared, for
@@ -112,7 +114,7 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger, opts Options
 		if err := checkSchema(sctx, db, defs, log); err != nil {
 			return err
 		}
-		if err := logSystemConfig(sctx, db, cfg, log); errors.Is(err, mongo.ErrNoDocuments) {
+		if _, err := logSystemConfig(sctx, db, cfg, log); errors.Is(err, mongo.ErrNoDocuments) {
 			log.Warn("the database has no initial data yet; start Dad once with -init (yawms dad -init)")
 		} else if err != nil {
 			return err
@@ -156,7 +158,8 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger, opts Options
 	if err := bootstrap(sctx, store.New(db, defs), cfg, opts, log); err != nil {
 		return err
 	}
-	if err := logSystemConfig(sctx, db, cfg, log); err != nil {
+	sc, err := logSystemConfig(sctx, db, cfg, log)
+	if err != nil {
 		return err
 	}
 
@@ -174,10 +177,16 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger, opts Options
 			Host: host, Timeout: cfg.HeartbeatTimeout, Log: log,
 		}
 	} else {
-		log.Info("Mum supervision disabled")
+		log.Info("Mum supervision and cyclic triggers disabled")
 	}
 	cancel()   // the startup timeout no longer applies
 	stopBeat() // the loop writes the heartbeat from here on
+
+	stopJobs := func() {}
+	if opts.Executable != "" {
+		stopJobs = startScheduler(store.New(db, defs), opts.Executable, int(sc.MaxChildren.Dad), log)
+	}
+	defer stopJobs()
 
 	log.Info("Dad running; Ctrl+C or `yawms stop` stops all YaWMS processes", "heartbeat", cfg.HeartbeatInterval)
 	err = proc.Loop{
@@ -188,6 +197,9 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger, opts Options
 		Watcher:   watcher,
 		Log:       log,
 	}.Run(ctx)
+	stopBeat = lease.KeepBeating(cfg.HeartbeatInterval, cfg.MongoConnectTimeout, proc.StateStopping)
+	stopJobs()
+	stopBeat()
 	log.Info("Dad stopped")
 	return err
 }
@@ -274,21 +286,24 @@ func warnInitialData(res store.DataStatus, cfg *config.Config, log *slog.Logger)
 	}
 }
 
-func logSystemConfig(ctx context.Context, db *mongo.Database, cfg *config.Config, log *slog.Logger) error {
+func logSystemConfig(ctx context.Context, db *mongo.Database, cfg *config.Config, log *slog.Logger) (store.SystemConfig, error) {
 	sc, err := store.LoadSystemConfig(ctx, db)
 	if err != nil {
-		return err
+		return sc, err
 	}
 	log.Info("system configuration",
 		"purgeAllowed", sc.PurgeAllowed,
 		"maxChildren.dad", sc.MaxChildren.Dad,
 		"maxChildren.mum", sc.MaxChildren.Mum,
+		"logKeepGoodMinutes", sc.LogKeepGoodMinutes,
+		"logKeepErrorMinutes", sc.LogKeepErrorMinutes,
+		"logKeepChangeMinutes", sc.LogKeepChangeMinutes,
 		"version", sc.Version,
 		"updatedAt", sc.UpdatedAt.Format(time.RFC3339))
 	if sc.PurgeAllowed && cfg.Env == config.EnvProduction {
 		log.Warn("purgeAllowed is TRUE on a database used with YAWMS_ENV=production; test tooling could wipe it. Set it to false.")
 	}
-	return nil
+	return sc, nil
 }
 
 // report logs what Dad found. Problems found here are warnings, not errors:

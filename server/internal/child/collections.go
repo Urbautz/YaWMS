@@ -79,7 +79,7 @@ func (h *handler) collections(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	st, _, perms, ok := h.rolePermissions(w, r)
-	if !ok || !h.allowCollections(w, st, perms.Allows(collectionsItem, auth.Read), auth.Read) {
+	if !ok || !h.allowCollections(w, r, st, perms.Allows(collectionsItem, auth.Read), auth.Read) {
 		return
 	}
 	cat, ok := h.catalog(w, r)
@@ -149,9 +149,9 @@ func systemTransitions(f list.Field) map[string][]string {
 	return out
 }
 
-func (h *handler) allowCollections(w http.ResponseWriter, st sessionState, ok bool, right string) bool {
+func (h *handler) allowCollections(w http.ResponseWriter, r *http.Request, st sessionState, ok bool, right string) bool {
 	if !ok {
-		h.log.Warn("collections request refused", "user", st.username, "role", st.selection.Role.Code, "right", right)
+		h.log.WarnContext(r.Context(), "collections request refused", "user", st.username, "role", st.selection.Role.Code, "right", right)
 		writeJSONError(w, http.StatusForbidden, "forbidden")
 	}
 	return ok
@@ -174,7 +174,7 @@ func (h *handler) serveCollection(w http.ResponseWriter, r *http.Request, rest s
 // (store.PrepareImport), checked just the same.
 func (h *handler) saveCollection(w http.ResponseWriter, r *http.Request, imported bool) {
 	st, db, perms, ok := h.rolePermissions(w, r)
-	if !ok || !h.allowCollections(w, st, perms.Allows(collectionsItem, auth.Write), auth.Write) {
+	if !ok || !h.allowCollections(w, r, st, perms.Allows(collectionsItem, auth.Write), auth.Write) {
 		return
 	}
 	var req store.CustomCollection
@@ -201,13 +201,13 @@ func (h *handler) saveCollection(w http.ResponseWriter, r *http.Request, importe
 	case errors.Is(err, store.ErrNotFound):
 		writeJSONError(w, http.StatusNotFound, "notFound")
 	case errors.Is(err, store.ErrNotApplied):
-		h.log.Error("collection definition not applied", "user", st.username, "collection", saved.Collection, "err", err)
+		h.log.ErrorContext(r.Context(), "collection definition not applied", "user", st.username, "collection", saved.Collection, "err", err)
 		writeJSONError(w, http.StatusInternalServerError, "notApplied")
 	case err != nil:
-		h.log.Error("cannot save the collection definition", "user", st.username, "collection", req.Collection, "err", err)
+		h.log.ErrorContext(r.Context(), "cannot save the collection definition", "user", st.username, "collection", req.Collection, "err", err)
 		writeJSONError(w, http.StatusServiceUnavailable, "unavailable")
 	default:
-		h.log.Info("collection definition saved", "user", st.username, "collection", saved.Collection, "version", saved.Version,
+		h.log.InfoContext(r.Context(), "collection definition saved", "user", st.username, "collection", saved.Collection, "version", saved.Version,
 			"active", saved.Active, "imported", imported)
 		writeJSON(w, http.StatusOK, map[string]any{"custom": saved, "created": created})
 	}
@@ -227,10 +227,10 @@ func (h *handler) collectionRights(w http.ResponseWriter, r *http.Request, coll 
 	}
 	var req rightsBody
 	if r.Method == http.MethodPost {
-		if !h.allowCollections(w, st, canChangeRights(perms), "write.permissions") || !decodeJSONPostMax(w, r, &req, maxListBody) {
+		if !h.allowCollections(w, r, st, canChangeRights(perms), "write.permissions") || !decodeJSONPostMax(w, r, &req, maxListBody) {
 			return
 		}
-	} else if !h.allowCollections(w, st, perms.Allows(collectionsItem, auth.Read), auth.Read) {
+	} else if !h.allowCollections(w, r, st, perms.Allows(collectionsItem, auth.Read), auth.Read) {
 		return
 	}
 	cat, ok := h.catalog(w, r)
@@ -261,11 +261,11 @@ func (h *handler) collectionRights(w http.ResponseWriter, r *http.Request, coll 
 	case errors.Is(err, store.ErrLockedRole):
 		writeJSONError(w, http.StatusConflict, "locked")
 	case err != nil:
-		h.log.Error("cannot read or change the rights", "user", st.username, "collection", coll, "err", err)
+		h.log.ErrorContext(r.Context(), "cannot read or change the rights", "user", st.username, "collection", coll, "err", err)
 		writeJSONError(w, http.StatusServiceUnavailable, "unavailable")
 	default:
 		if r.Method == http.MethodPost {
-			h.log.Info("collection rights changed", "user", st.username, "collection", coll)
+			h.log.InfoContext(r.Context(), "collection rights changed", "user", st.username, "collection", coll)
 		}
 		writeJSON(w, http.StatusOK, res)
 	}

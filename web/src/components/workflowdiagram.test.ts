@@ -161,3 +161,23 @@ test("the layout: notes beyond the last line shown end in …", () => {
   assert.equal(t.notes.length, sizes.maxNoteLines);
   assert.ok(t.notes[t.notes.length - 1]!.endsWith("…"));
 });
+
+test("a run started by time: no object, what its job did", () => {
+  const m = runModel({ code: "7", trigger: "C", event: "cycle", status: "failed" }, [
+    { step: "A", seq: 1, title: "Clean", type: "job", status: "done", result: "deleted 3" },
+    { step: "B", seq: 2, title: "More", type: "job", status: "failed", message: "no space" },
+  ], names);
+  assert.deepEqual(m.triggers[0]!.notes, ["Scheduled"]);
+  assert.deepEqual(m.items.map((i) => i.step.notes), [["deleted 3"], ["no space"]]);
+  assert.equal(node(layout(m, measure), "B").status, "failed");
+});
+
+test("a cycle and its system job", () => {
+  const m = definitionModel(
+    [{ id: "c", code: "C", event: "cycle", everyMinutes: 10 }],
+    [{ id: "j", code: "J", seq: 10, title: "Clean", type: "job", job: "cleanupLogs" }],
+    names,
+  );
+  assert.deepEqual(m.triggers[0]?.notes, ["Every 10 minutes"]);
+  assert.deepEqual(node(layout(m, measure), "J").notes, []);
+});
