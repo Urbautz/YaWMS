@@ -397,3 +397,15 @@ func TestForwardedCrossOrigin(t *testing.T) {
 		t.Error("a refused request created a session")
 	}
 }
+
+// Over plain HTTP, browsers ignore a Secure cookie, so a Secure deletion would
+// leave the session cookie in place.
+func TestClearSessionCookieSecure(t *testing.T) {
+	for url, secure := range map[string]bool{"http://yawms.test/": false, "https://yawms.test/": true} {
+		rec := httptest.NewRecorder()
+		clearSessionCookie(rec, httptest.NewRequest(http.MethodGet, url, nil))
+		if c := sessionCookie(rec); c == nil || c.MaxAge >= 0 || !c.HttpOnly || c.Secure != secure {
+			t.Errorf("%s: cookie = %+v; want it deleted, HttpOnly, Secure %v", url, c, secure)
+		}
+	}
+}

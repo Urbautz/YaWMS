@@ -99,7 +99,8 @@ test("units: exact conversion in, rounded display out", () => {
   assert.equal(formatMeasure(1, "m", { ...de, lengthUnit: "yd" }), "1,094");
   assert.equal(formatMeasure(1.5, "l", { ...de, volumeUnit: "ml" }), "1.500");
   assert.equal(formatMeasure(2000, "l", { ...de, volumeUnit: "m³" }), "2");
-  assert.equal(formatMeasure(1, "l", { ...de, volumeUnit: "" }), "1");
+  // No unit chosen: the one of the locale, which differs between machines.
+  assert.equal(formatMeasure(1, "l", { ...de, volumeUnit: "" }), defaultPreferences().volumeUnit === "gal" ? "0,264" : "1");
   // Typed in the preferred unit, stored exactly in the field's unit.
   assert.equal(parseMeasure("5000", "kg", us), "2267.96185");
   assert.equal(parseMeasure("10", "m", us), "0.254");

@@ -240,7 +240,7 @@ export class YawmsFilterBar extends HTMLElement {
   private static makeUid(): string {
     const bytes = new Uint32Array(1);
     globalThis.crypto.getRandomValues(bytes);
-    return `fb${bytes[0].toString(36).slice(0, 6)}`;
+    return `fb${bytes[0]!.toString(36).slice(0, 6)}`;
   }
 
   configure(cfg: FilterBarConfig): void {

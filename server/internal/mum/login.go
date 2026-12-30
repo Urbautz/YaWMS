@@ -141,7 +141,7 @@ func (f *front) logout(w http.ResponseWriter, r *http.Request) {
 	if !checkPostJSON(w, r) {
 		return
 	}
-	clearSessionCookie(w)
+	clearSessionCookie(w, r)
 	if s := f.lookup(r); s != nil {
 		f.endSession(s, childGrace)
 		f.log.Info("logout", "user", s.username(), "session", s.id)
