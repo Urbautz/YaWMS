@@ -180,7 +180,7 @@ func setSessionCookie(w http.ResponseWriter, r *http.Request, token string) {
 }
 
 func clearSessionCookie(w http.ResponseWriter) {
-	http.SetCookie(w, &http.Cookie{Name: SessionCookie, Path: "/", MaxAge: -1, HttpOnly: true})
+	http.SetCookie(w, &http.Cookie{Name: SessionCookie, Path: "/", MaxAge: -1, HttpOnly: true, Secure: true})
 }
 
 // lookup returns the request's session, or nil if it has no valid session
