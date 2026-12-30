@@ -5,33 +5,35 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>yawmstest {{if .Passed}}passed{{else}}FAILED{{end}} · {{time .Started}}</title>
 <style>
-  :root { --ok: #1a7f37; --fail: #cf222e; --muted: #59636e; --line: #d1d9e0; --bg: #f6f8fa; }
+  /* The colours of the app (web/src/styles/tokens.css). */
+  :root { color-scheme: dark; --ok: #8be59a; --fail: #f28b82; --fail-soft: rgb(242 139 130 / 0.12); --fail-line: rgb(242 139 130 / 0.35);
+    --text: #e4e8eb; --muted: #98a2ab; --line: #2c333a; --page: #0e1113; --surface: #161a1e; --bg: #1d2227; --link: #86bdf2; }
   * { box-sizing: border-box; }
-  body { font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; margin: 0; color: #1f2328; background: #fff; }
+  body { font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; margin: 0; color: var(--text); background: var(--page); }
+  a { color: var(--link); }
   header { padding: 20px 28px; border-bottom: 1px solid var(--line); background: var(--bg); }
   h1 { margin: 0 0 4px; font-size: 22px; }
   h2 { font-size: 18px; margin: 0; }
   main { padding: 8px 28px 40px; max-width: 1200px; }
   .muted { color: var(--muted); }
-  .badge { display: inline-block; padding: 1px 9px; border-radius: 10px; font-size: 12px; font-weight: 600; color: #fff; vertical-align: middle; }
-  .passed { background: var(--ok); } .failed, .aborted { background: var(--fail); } .notrun { background: #8c959f; }
-  section.test { margin-top: 24px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .badge { display: inline-block; white-space: nowrap; padding: 1px 9px; border-radius: 10px; font-size: 12px; font-weight: 600; color: var(--page); vertical-align: middle; }
+  .passed { background: var(--ok); } .failed, .aborted { background: var(--fail); } .notrun { background: var(--muted); }
+  section.test { background: var(--surface); margin-top: 24px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
   .test > .head { padding: 14px 18px; background: var(--bg); border-bottom: 1px solid var(--line); }
   dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 16px; margin: 10px 0 0; }
   dt { color: var(--muted); } dd { margin: 0; font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
   table { border-collapse: collapse; width: 100%; }
   th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
   th { font-weight: 600; color: var(--muted); font-size: 12px; }
-  .steps > tbody > tr.step > td { background: #fff; }
   .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .bar { height: 6px; background: #ddf4ff; border-radius: 3px; min-width: 2px; }
-  .bar > span { display: block; height: 100%; background: #0969da; border-radius: 3px; }
+  .bar { height: 6px; background: var(--line); border-radius: 3px; min-width: 2px; }
+  .bar > span { display: block; height: 100%; background: var(--link); border-radius: 3px; }
   details { margin: 4px 0; } summary { cursor: pointer; color: var(--muted); }
   .checks td, .checks th { font-size: 13px; padding: 3px 8px; }
   .checks td.v { font-family: ui-monospace, Consolas, monospace; font-size: 12px; word-break: break-word; }
   .ok { color: var(--ok); font-weight: 700; } .no { color: var(--fail); font-weight: 700; }
-  tr.bad td { background: #ffebe9; }
-  pre { white-space: pre-wrap; word-break: break-word; background: #ffebe9; border: 1px solid #ffcecb; padding: 8px 10px; border-radius: 6px; margin: 6px 0; font-size: 12px; }
+  tr.bad > td { background: var(--fail-soft); }
+  pre { white-space: pre-wrap; word-break: break-word; background: var(--fail-soft); border: 1px solid var(--fail-line); padding: 8px 10px; border-radius: 6px; margin: 6px 0; font-size: 12px; }
   pre.log { background: var(--bg); border-color: var(--line); }
   .metrics { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 4px 0; font-size: 13px; }
   .metrics b { font-variant-numeric: tabular-nums; }
