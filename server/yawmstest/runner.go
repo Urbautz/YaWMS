@@ -403,7 +403,7 @@ func (r *testRun) setup(ctx context.Context, t *T) error {
 			return err
 		}
 	}
-	if err := s.Select(ctx, store.FirstWarehouseCode, store.AdminRole, store.AnyCompany); err != nil {
+	if err := selectWarehouse(ctx, s, admin.warehouse(), store.AdminRole); err != nil {
 		return err
 	}
 	s.setRecorder(t.rec)
@@ -422,6 +422,10 @@ func (r *testRun) setup(ctx context.Context, t *T) error {
 	}
 	if len(r.test.Records) > 0 {
 		t.Logf("%d records created", len(r.test.Records))
+		// Of the warehouses created too.
+		if err := selectWarehouse(ctx, s, admin.warehouse(), store.AdminRole); err != nil {
+			return err
+		}
 	}
 	for _, role := range r.test.Roles {
 		devices := role.AllowedDeviceTypes
@@ -505,7 +509,7 @@ func (r *testRun) sessions(ctx context.Context, user, role string, n int) ([]*Se
 		if must {
 			return nil, fmt.Errorf("login %s: the user must still change the password", user)
 		}
-		if err := s.Select(ctx, u.warehouse(), role, store.AnyCompany); err != nil {
+		if err := selectWarehouse(ctx, s, u.warehouse(), role); err != nil {
 			return nil, fmt.Errorf("login %s as %s: %w", user, role, err)
 		}
 		r.addSession(user, role, s)
@@ -701,3 +705,16 @@ func collectionCounts(ctx context.Context, db *mongo.Database, keep func(string)
 
 // sortedKeys returns the keys of m in order.
 func sortedKeys[V any](m map[string]V) []string { return slices.Sorted(maps.Keys(m)) }
+
+// selectWarehouse chooses warehouse and role (any company) for s. All
+// warehouses (store.AllWarehouses) can only be chosen while there are more
+// than one; with just the first, s works in that.
+func selectWarehouse(ctx context.Context, s *Session, warehouse, role string) error {
+	err := s.Select(ctx, warehouse, role, store.AnyCompany)
+	if err != nil && warehouse == store.AllWarehouses {
+		if s.Select(ctx, store.FirstWarehouseCode, role, store.AnyCompany) == nil {
+			return nil
+		}
+	}
+	return err
+}

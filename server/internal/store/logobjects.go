@@ -93,7 +93,7 @@ func idText(id any) string {
 
 // logKeys are the fields that name a document, the first it has counts. They
 // are the keys of the lists (package list, TestLogKeys).
-var logKeys = []string{"code", "username", "sku", "collection", "upper", "run", "name"}
+var logKeys = []string{"code", "username", "sku", "collection", "upper", "run", "name", "definition"}
 
 // LogKeys returns the fields that can name a document in the log.
 func LogKeys() []string { return slices.Clone(logKeys) }

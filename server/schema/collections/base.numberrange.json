@@ -1,12 +1,13 @@
 {
   "name": "base.numberrange",
-  "version": 5,
+  "version": 6,
   "changelog": [
     "v1: initial; just the last number given out for now",
     "v2: type (UUID random or date sorted, SSCC, flexible) with the SSCC extension digit and company prefix, and the flexible prefix, date part, time zone, counter and length; number optional, period (the date part of the last number). The upgrade makes the existing ranges flexible with a numeric counter",
     "v3: separator between the prefix, the date part and the counter; timeZone goes (the date part is in the server's time zone), the upgrade removes it",
     "v4: last, the last counter value in the counter's characters, replaces number; fixedLength: the counter is padded to length. The upgrade writes number as last and gives the ranges with a length fixedLength",
-    "v5: the safe counter has 0 and 1 too (0-9 and A-Z without I, L, O, Q)"
+    "v5: the safe counter has 0 and 1 too (0-9 and A-Z without I, L, O, Q)",
+    "v6: date parts YYYY-MM and YYYY-MM-DD, so period can have dashes; WORKFLOW_RUN gives YYYY-MM-xxxxxx (alphanumeric, 6). The upgrade changes it if it is still as YaWMS created it (numeric, nothing else)"
   ],
   "history": true,
   "jsonSchema": {
@@ -23,12 +24,12 @@
       "ssccCompanyPrefix": { "bsonType": "string", "description": "SSCC: the GS1 company prefix", "pattern": "^[0-9]{7,10}$" },
       "prefix": { "bsonType": "string", "description": "Flexible: optional text in front", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,11}$" },
       "separator": { "enum": ["-", "_", ".", "/"], "description": "Flexible: optional character between the prefix, the date part and the counter" },
-      "datePart": { "enum": ["YYYY", "YYYYMM", "YYYYMMDD"], "description": "Flexible: optional date after the prefix, in the server's time zone; the counter starts again at 1 when it changes" },
+      "datePart": { "enum": ["YYYY", "YYYYMM", "YYYYMMDD", "YYYY-MM", "YYYY-MM-DD"], "description": "Flexible: optional date after the prefix, in the server's time zone; the counter starts again at 1 when it changes" },
       "counter": { "enum": ["numeric", "hex", "alphanumeric", "safe"], "description": "Flexible: the characters of the counter: 0-9; 0-9 A-F; 0-9 A-Z; safe: 0-9 and A-Z without I, L, O, Q" },
       "fixedLength": { "bsonType": "bool", "description": "Flexible: the counter has length characters, padded in front" },
       "length": { "bsonType": ["int", "long"], "description": "Flexible with a fixed length: the characters of the counter", "minimum": 1, "maximum": 12 },
       "last": { "bsonType": "string", "description": "SSCC, flexible: the counter of the last number given out, in the counter's characters; none: none yet", "pattern": "^[0-9A-Z]{1,32}$" },
-      "period": { "bsonType": "string", "description": "Flexible: the date part of the last number given out", "pattern": "^[0-9]{4,8}$" },
+      "period": { "bsonType": "string", "description": "Flexible: the date part of the last number given out", "pattern": "^[0-9]{4}(-?[0-9]{2}){0,2}$" },
       "workflowRuns": { "yawmsType": "workflowRuns" },
       "createdAt": { "bsonType": "date", "description": "When the document was created" },
       "updatedAt": { "bsonType": "date", "description": "When the document was last changed" },

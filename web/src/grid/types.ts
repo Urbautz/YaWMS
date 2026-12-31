@@ -216,6 +216,8 @@ export interface RecordAction {
   dialog?: string;
   /** The list runs it on each selected record, with its progress and result in the message bar. */
   multi?: boolean;
+  /** It gives a report of what it did (ActionResult.report), shown in the message bar. */
+  reports?: boolean;
 }
 
 /** What an action's dialog shows: the data of the record, and what the user gave before with the errors the server found. */
@@ -390,6 +392,8 @@ export interface SaveResult {
 /** What an action gives: as a save, but row is null when the record left the list with it (an approved task leaves My tasks). */
 export interface ActionResult extends Omit<SaveResult, "row"> {
   row: Row | null;
+  /** What the action did, e.g. how many locations it created (RecordAction.reports). */
+  report?: string;
 }
 
 /** A workflow run step that a save or an action completed; runDone: it was the last one. */

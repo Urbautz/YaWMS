@@ -44,7 +44,10 @@ var (
 	// recordSteps: the values of stepTypes.
 	recordSteps = []string{store.StepClientTask, store.StepSystemAction, store.StepApproval, store.StepLoop, store.StepCopy, store.StepUpsert}
 	// systemJobs: what a system job can do (package jobs).
-	systemJobs = []store.StatusValue{{Value: store.JobCleanupLogs, Title: "Delete old log entries"}}
+	systemJobs = []store.StatusValue{
+		{Value: store.JobCleanupLogs, Title: "Delete old log entries"},
+		{Value: store.JobUpsertLocations, Title: "Create and update locations"},
+	}
 	// loopScopes: whose records a loop goes through.
 	loopScopes = []store.StatusValue{
 		{Value: store.ScopeObject, Title: "The run's object"},
@@ -195,17 +198,14 @@ func listReason(r Row) string {
 }
 
 // verifyTriggerSteps checks a trigger against the steps of its workflow: a
-// cycle only does system jobs, and only a cycle does them (verifyStepTree
-// checks the same for a step).
+// cycle only does system jobs (verifyStepTree checks the same for a step).
+// The workflow of a list may have system jobs too: Dad has them done.
 func verifyTriggerSteps(ctx context.Context, en *Engine, _ bson.ObjectID, r Row) (map[string]string, error) {
 	wf, _ := r["workflow"].(string)
-	if wf == "" {
+	if wf == "" || r["event"] != store.EventCycle {
 		return nil, nil // required: Validate reports it
 	}
-	misfit := bson.D{{Key: "workflow", Value: wf}, {Key: "type", Value: store.StepJob}}
-	if r["event"] == store.EventCycle {
-		misfit[1].Value = bson.D{{Key: "$ne", Value: store.StepJob}}
-	}
+	misfit := bson.D{{Key: "workflow", Value: wf}, {Key: "type", Value: bson.D{{Key: "$ne", Value: store.StepJob}}}}
 	n, err := en.s.DB().Collection(store.CollWorkflowStep).CountDocuments(ctx, misfit)
 	if err != nil {
 		return nil, fmt.Errorf("steps of %s: %w", wf, err)

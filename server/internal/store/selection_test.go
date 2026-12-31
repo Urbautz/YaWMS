@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -130,5 +131,37 @@ func TestSelectionCompany(t *testing.T) {
 	var se *SelectionError
 	if _, err := o.Company("BETA"); !errors.As(err, &se) || se.Field != "company" || se.Reason != "invalid" {
 		t.Errorf("Company(BETA): %v", err)
+	}
+}
+
+// "All" is a choice only with two or more warehouses; a session works in the
+// chosen one while the user may, else in none, and with "All" in the user's.
+func TestSelectionWarehouses(t *testing.T) {
+	two := SelectionOptions{Warehouses: []CodeName{{"WH1", "One"}, {"WH2", "Two"}}, Roles: []RoleOption{{Code: "CLERK", Name: "Clerk"}}}
+	sel, err := two.Resolve(AllWarehouses, "CLERK", "")
+	if err != nil || sel.Warehouse != (CodeName{Code: AllWarehouses}) {
+		t.Errorf("all of two: %+v, %v", sel.Warehouse, err)
+	}
+	one := SelectionOptions{Warehouses: two.Warehouses[:1], Roles: two.Roles}
+	var se *SelectionError
+	if _, err := one.Resolve(AllWarehouses, "CLERK", ""); !errors.As(err, &se) || se.Field != "warehouse" || se.Reason != "invalid" {
+		t.Errorf("all of one: %v", err)
+	}
+	for _, c := range []struct {
+		chosen string
+		user   []string
+		want   string
+	}{
+		{"WH1", []string{"WH1", "WH2"}, "[WH1]"},
+		{"WH1", []string{AccessAll}, "[WH1]"},
+		{"WH1", []string{"WH2"}, "[]"}, // no longer the user's
+		{AllWarehouses, []string{"WH1", "WH2"}, "[WH1 WH2]"},
+		{AllWarehouses, []string{AccessAll}, "[*]"},
+		{AllWarehouses, nil, "[]"},
+	} {
+		got := Selection{Warehouse: CodeName{Code: c.chosen}}.Warehouses(c.user)
+		if fmt.Sprint(got) != c.want || got == nil {
+			t.Errorf("%s of %v: %v, want %s", c.chosen, c.user, got, c.want)
+		}
 	}
 }

@@ -21,6 +21,8 @@ func init() {
 	register("store.upgradeHUType", tbAction(storeUpgradeHUType))
 	register("store.upgradeWorkflowRun", tbAction(storeUpgradeWorkflowRun))
 	register("store.upgradeWorkflowFamily", tbAction(storeUpgradeWorkflowFamily))
+	register("store.upgradeLocationDefinition", tbAction(storeUpgradeLocationDefinition))
+	register("store.upgradeLocationRanking", tbAction(storeUpgradeLocationRanking))
 	register("store.roleUpgradeV3", tbAction(storeRoleUpgradeV3))
 }
 
@@ -481,5 +483,80 @@ func storeRoleUpgradeV3(t *TB) {
 	}
 	if _, err := store.RolePermissions(ctx, db, "NOPE"); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("unknown role: %v", err)
+	}
+}
+
+// storeUpgradeLocationDefinition: v2 makes the trigger LOCDEF_CHANGED of
+// MAINTAIN_LOCATIONS watch the derived dimensions too, once.
+func storeUpgradeLocationDefinition(t *TB) {
+	ctx, db := testDB(t)
+	defs := loadDefs(t)
+	ensure(t, ctx, db, defs)
+	s := store.New(db, defs)
+	coll := db.Collection(store.CollWorkflowTrigger)
+	filter := bson.D{e("code", "LOCDEF_CHANGED")}
+	var before struct {
+		Fields  []string `bson:"fields"`
+		Version int64    `bson:"version"`
+	}
+	if err := coll.FindOne(ctx, filter).Decode(&before); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(before.Fields, "derivedDimensions") {
+		t.Errorf("seeded fields %v: without derivedDimensions", before.Fields)
+	}
+	old := slices.DeleteFunc(slices.Clone(before.Fields), func(f string) bool { return f == "derivedDimensions" })
+	if _, err := coll.UpdateOne(ctx, filter, bson.D{e("$set", bson.D{e("fields", old)})}); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := runUpgrade(ctx, s, store.CollLocationDefinition, 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var after struct {
+		Fields  []string `bson:"fields"`
+		Version int64    `bson:"version"`
+	}
+	if err := coll.FindOne(ctx, filter).Decode(&after); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(after.Fields, append(old, "derivedDimensions")) || after.Version != before.Version+1 {
+		t.Errorf("upgraded: fields %v, version %d (was %d)", after.Fields, after.Version, before.Version)
+	}
+}
+
+// storeUpgradeLocationRanking: v3 gives each ranking the warehouse of its
+// definition, once.
+func storeUpgradeLocationRanking(t *TB) {
+	ctx, db := testDB(t)
+	defs := loadDefs(t)
+	ensure(t, ctx, db, defs)
+	s := store.New(db, defs)
+	at := time.Date(2026, 12, 27, 8, 0, 0, 0, time.UTC)
+	std := bson.D{e("createdAt", at), e("updatedAt", at), e("version", int64(1))}
+	// As v2 wrote them: without a warehouse.
+	if _, err := db.Collection(store.CollLocationDefinition).InsertOne(ctx, append(bson.D{e("code", "WH1-OLD"), e("warehouse", "WH1")}, std...),
+		options.InsertOne().SetBypassDocumentValidation(true)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Collection(store.CollLocationRanking).InsertOne(ctx, append(bson.D{e("definition", "WH1-OLD"), e("rankingType", "pick"),
+		e("method", "sorting"), e("active", true)}, std...), options.InsertOne().SetBypassDocumentValidation(true)); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := runUpgrade(ctx, s, store.CollLocationRanking, 2); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var got struct {
+		Warehouse string `bson:"warehouse"`
+		Version   int64  `bson:"version"`
+	}
+	if err := db.Collection(store.CollLocationRanking).FindOne(ctx, bson.D{e("definition", "WH1-OLD")}).Decode(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Warehouse != "WH1" || got.Version != 2 {
+		t.Errorf("upgraded: warehouse %q, version %d", got.Warehouse, got.Version)
 	}
 }

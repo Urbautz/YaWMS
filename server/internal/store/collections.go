@@ -26,11 +26,17 @@ const (
 	CollItemType   = "mas.itemtype"  // the tree of item types (goods, handling unit types …)
 	CollItem       = "mas.item"      // the items: master data of the goods of a company (SKU)
 	CollItemHUT    = "mas.itemhut"   // the handling unit types of an item, with how many pieces fit
-	CollView       = "sys.view"      // saved views and filters of the lists (views.go)
-	CollComment    = "sys.comment"   // comments on records (notes.go)
-	CollDocument   = "sys.document"  // files attached to records (notes.go)
-	CollProcess    = "sys.process"   // runtime state of Dad and Mum (internal/proc)
-	CollSession    = "sys.session"   // logged-in browser sessions (sessions.go)
+	// The locations (internal/location): their definitions and rankings,
+	// and the groups and locations created from them.
+	CollLocationDefinition = "base.locationdefinition"
+	CollLocationRanking    = "base.locationranking"
+	CollLocationGroup      = "mas.locationgroup"
+	CollLocation           = "mas.location"
+	CollView               = "sys.view"     // saved views and filters of the lists (views.go)
+	CollComment            = "sys.comment"  // comments on records (notes.go)
+	CollDocument           = "sys.document" // files attached to records (notes.go)
+	CollProcess            = "sys.process"  // runtime state of Dad and Mum (internal/proc)
+	CollSession            = "sys.session"  // logged-in browser sessions (sessions.go)
 	// CollCommandHistory is the command bar history of each user (commandhistory.go).
 	CollCommandHistory = "sys.commandhistory"
 	// CollLogs is the transaction log (internal/translog), CollSchedule when
@@ -56,8 +62,9 @@ const (
 // selector come on top. The lists define them (list.selectorField), a test
 // keeps both in step.
 var SelectorFields = map[string][]string{
-	CollHUType:   {"storeInSelector"},
-	CollItemType: {"storeInSelector", "replenishmentSelector", "outboundSelector"},
+	CollHUType:             {"storeInSelector"},
+	CollItemType:           {"storeInSelector", "replenishmentSelector", "outboundSelector"},
+	CollLocationDefinition: {"storeInSelector"},
 }
 
 // SelectorUse is how base.selector usableOn names the selector field of a

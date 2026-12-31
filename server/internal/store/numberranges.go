@@ -42,9 +42,11 @@ const (
 
 // Date parts of a flexible number range (datePart).
 const (
-	DateYear  = "YYYY"
-	DateMonth = "YYYYMM"
-	DateDay   = "YYYYMMDD"
+	DateYear      = "YYYY"
+	DateMonth     = "YYYYMM"
+	DateDay       = "YYYYMMDD"
+	DateMonthDash = "YYYY-MM"
+	DateDayDash   = "YYYY-MM-DD"
 )
 
 // Counters of a flexible number range (counter).
@@ -175,7 +177,7 @@ func (r *NumberRange) LastNumber() (int64, error) {
 // PeriodAt is the date part of a number given out at t, in the time zone
 // of t ("" without a date part). NextNumber takes the server's time zone.
 func (r *NumberRange) PeriodAt(t time.Time) string {
-	layout := map[string]string{DateYear: "2006", DateMonth: "200601", DateDay: "20060102"}[r.DatePart]
+	layout := map[string]string{DateYear: "2006", DateMonth: "200601", DateDay: "20060102", DateMonthDash: "2006-01", DateDayDash: "2006-01-02"}[r.DatePart]
 	if layout == "" {
 		return ""
 	}
@@ -399,15 +401,19 @@ func (s *Store) NextNumber(ctx context.Context, code, actor string) (string, err
 }
 
 // numberRangeSteps are the seed steps of the number ranges. A range is only
-// created: its number is never set back. The workflow runs are numbered 1,
-// 2, …
+// created: its number is never set back. The workflow runs are numbered by
+// month: 2026-12-000001, 2026-12-000002, … 2026-12-00000Z, 2026-12-000010, …
 func numberRangeSteps() []seedStep {
 	return []seedStep{{coll: CollNumberRange, filter: bson.D{e("code", WorkflowRunRange)}, label: "base.numberrange " + WorkflowRunRange, createOnly: true,
 		doc: func() (bson.D, error) {
-			return bson.D{e("code", WorkflowRunRange), e("description", "Codes of the workflow runs"),
-				e("type", RangeFlexible), e("counter", CounterNumeric)}, nil
+			return append(bson.D{e("code", WorkflowRunRange), e("description", "Codes of the workflow runs")}, workflowRunFormat...), nil
 		}}}
 }
+
+// workflowRunFormat is how WORKFLOW_RUN numbers: YYYY-MM-xxxxxx, the counter
+// alphanumeric (0-9, A-Z) with 6 characters, starting again each month.
+var workflowRunFormat = bson.D{e("type", RangeFlexible), e("separator", "-"), e("datePart", DateMonthDash),
+	e("counter", CounterAlphanumeric), e("fixedLength", true), e("length", int32(6))}
 
 // upgradeNumberRange
 //
@@ -420,15 +426,49 @@ func numberRangeSteps() []seedStep {
 //	    number; a range with a length gets fixedLength.
 //	v5: the safe counter has 0 and 1 too; nothing to change: the counter
 //	    goes on from its last value, in the same order.
+//	v6: WORKFLOW_RUN numbers YYYY-MM-xxxxxx, if it still numbers as YaWMS
+//	    created it (1, 2, …: numeric, nothing else); its counter starts
+//	    again. The codes so far have no date: none can come again.
 //
 // From v1 to v3 all at once: the v4 validator is in place.
 func upgradeNumberRange(ctx context.Context, s *Store, from int) error {
-	if from >= 4 {
-		return nil // v5
-	}
 	if from == 0 {
 		return seedAll(ctx, s, numberRangeSteps())
 	}
+	if from < 4 {
+		if err := upgradeNumberRangeV4(ctx, s); err != nil {
+			return err
+		}
+	}
+	if from < 6 {
+		return upgradeWorkflowRunRange(ctx, s)
+	}
+	return nil
+}
+
+// upgradeWorkflowRunRange gives WORKFLOW_RUN workflowRunFormat if it is as
+// YaWMS created it before v6.
+func upgradeWorkflowRunRange(ctx context.Context, s *Store) error {
+	none := func(f string) bson.E { return e(f, bson.D{e("$exists", false)}) }
+	var r NumberRange
+	err := s.db.Collection(CollNumberRange).FindOne(ctx, bson.D{e("code", WorkflowRunRange), e("type", RangeFlexible),
+		e("counter", CounterNumeric), none("prefix"), none("separator"), none("datePart"), none("length"),
+		e("fixedLength", bson.D{e("$ne", true)})}).Decode(&r)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return nil // changed by an admin, or done
+	}
+	if err != nil {
+		return fmt.Errorf("number range %s: %w", WorkflowRunRange, err)
+	}
+	if _, err := s.UpdateVersionedUnset(ctx, CollNumberRange, r.ID, r.Version, workflowRunFormat, []string{"last", "period"}, ActorDad); err != nil {
+		return fmt.Errorf("number range %s: %w", WorkflowRunRange, err)
+	}
+	return nil
+}
+
+// upgradeNumberRangeV4 brings the ranges from v1 to v3 to v4 (all at once:
+// the v4 validator is in place).
+func upgradeNumberRangeV4(ctx context.Context, s *Store) error {
 	exists := func(f string) bson.D { return bson.D{e(f, bson.D{e("$exists", true)})} }
 	var docs []bson.Raw
 	if err := findAll(ctx, s.db, CollNumberRange, bson.D{e("$or", bson.A{

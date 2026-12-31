@@ -169,7 +169,7 @@ func TestPermissionOptions(t *testing.T) {
 			t.Errorf("option %q missing", want)
 		}
 	}
-	if slices.ContainsFunc(f.Options, func(o store.StatusValue) bool { return strings.HasPrefix(o.Value, "topology.") }) {
+	if slices.ContainsFunc(f.Options, func(o store.StatusValue) bool { return strings.HasPrefix(o.Value, "yard.") }) {
 		t.Error("options for an area without menu points")
 	}
 }

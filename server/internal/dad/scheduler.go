@@ -50,6 +50,13 @@ type scheduler struct {
 	run func(ctx context.Context, code string, since time.Time) bool
 	// recover ends the runs that an earlier Dad left open; before the first start.
 	recover func(ctx context.Context) error
+	// objectJobs are the job steps of runs with an object to be done, and
+	// runObject has one done (nil: none, as in the tests of cycles).
+	objectJobs func(ctx context.Context) ([]store.ObjectJob, error)
+	runObject  func(ctx context.Context, j store.ObjectJob)
+	// again wakes the polling goroutine before the next tick: a job of an
+	// object ended, the next run of its queue may go on.
+	again chan struct{}
 
 	wg      sync.WaitGroup
 	mu      sync.Mutex
@@ -62,7 +69,8 @@ type scheduler struct {
 }
 
 func newScheduler(db scheduleStore, maxJobs int, log *slog.Logger) *scheduler {
-	return &scheduler{db: db, max: maxJobs, log: log, now: time.Now, running: map[string]bool{}, waiting: map[string]time.Time{}}
+	return &scheduler{db: db, max: maxJobs, log: log, now: time.Now, running: map[string]bool{}, waiting: map[string]time.Time{},
+		again: make(chan struct{}, 1)}
 }
 
 // startScheduler runs a scheduler in the background until the returned
@@ -82,8 +90,17 @@ func startScheduler(st *store.Store, exe string, maxJobs int, log *slog.Logger) 
 		if n > 0 {
 			log.Warn("ended workflow runs that were left open", "runs", n)
 		}
+		if err != nil {
+			return err
+		}
+		n, err = store.ReleaseOpenObjectJobs(ctx, st)
+		if n > 0 {
+			log.Warn("jobs of workflow runs that were left in progress are done again", "jobs", n)
+		}
 		return err
 	}
+	s.objectJobs = func(ctx context.Context) ([]store.ObjectJob, error) { return store.ObjectJobs(ctx, db) }
+	s.runObject = func(ctx context.Context, j store.ObjectJob) { runObjectJob(ctx, exe, st, j, logs, log) }
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -105,6 +122,7 @@ func (s *scheduler) loop(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 		case <-ticker.C:
+		case <-s.again:
 		}
 	}
 	s.wg.Wait()
@@ -184,6 +202,40 @@ func (s *scheduler) poll(ctx context.Context) {
 			}
 		})
 	}
+	s.pollObjectJobs(ctx, dctx)
+}
+
+// pollObjectJobs starts the job steps of runs with an object that are to be
+// done: one per object at a time, within the jobs at once.
+func (s *scheduler) pollObjectJobs(ctx, dctx context.Context) {
+	if s.objectJobs == nil {
+		return
+	}
+	jobs, err := s.objectJobs(dctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			s.log.Warn("cannot read the jobs of workflow runs; trying again", "err", err)
+		}
+		return
+	}
+	for _, j := range jobs {
+		key := "object " + j.Object()
+		if s.isRunning(key) {
+			continue
+		}
+		if !s.occupy(key) {
+			s.log.Debug("workflow job waits: too many jobs at once", "run", j.Run, "maxChildren", s.max)
+			return
+		}
+		s.wg.Go(func() {
+			s.runObject(ctx, j)
+			s.free(key)
+			select {
+			case s.again <- struct{}{}:
+			default: // a poll is due anyway
+			}
+		})
+	}
 }
 
 func (s *scheduler) isRunning(code string) bool {
@@ -242,19 +294,19 @@ func runJob(ctx context.Context, exe, code string, since time.Time, runs jobRuns
 
 	// failed logs a run that its Child cannot log.
 	reason := "" // why the run failed
-	failed := func(msg string, err error) bool {
+	failed := func(msg string, err error) string {
 		log.Error(msg, "trigger", code, "requestId", id, "err", err)
 		rec.Fail(msg, err)
 		logs.Write(rec.Finish())
-		reason = msg + ": " + err.Error()
-		return false
+		return msg + ": " + err.Error()
 	}
 	run, err := runs.Start(ctx, code)
 	if errors.Is(err, context.Canceled) {
 		return false
 	}
 	if err != nil {
-		return failed("cannot record the run", err)
+		reason = failed("cannot record the run", err)
+		return false
 	}
 	// Runs last, when the Child is gone.
 	defer func() {
@@ -265,12 +317,18 @@ func runJob(ctx context.Context, exe, code string, since time.Time, runs jobRuns
 			log.Error("cannot end a failed workflow run; the next start of Dad does", "run", run, "err", err)
 		}
 	}()
-	c, err := proc.StartChild(ctx, exe, proc.Message{Kind: proc.KindJob, PrincipalID: code}, log, func() {})
-	wait := time.Since(since)
+	reason = childJob(ctx, exe, code, run, id, time.Since(since), rec, failed, log)
+	return reason == ""
+}
+
+// childJob has a new job Child do the run of trigger, and returns why it
+// failed ("": it did not). failed logs what the Child cannot log, and says
+// why; a Dad that stops gives stopped.
+func childJob(ctx context.Context, exe, trigger, run, id string, wait time.Duration, rec *translog.Recorder, failed func(string, error) string, log *slog.Logger) string {
+	c, err := proc.StartChild(ctx, exe, proc.Message{Kind: proc.KindJob, PrincipalID: trigger}, log, func() {})
 	rec.Waited(wait)
 	if errors.Is(err, context.Canceled) {
-		reason = stopped
-		return false
+		return stopped
 	}
 	if err != nil {
 		return failed("cannot start a Child for the job", err)
@@ -278,7 +336,7 @@ func runJob(ctx context.Context, exe, code string, since time.Time, runs jobRuns
 	rec.Set(func(e *store.LogEntry) { e.Child = c.ID })
 	defer c.Shutdown(jobGrace)
 
-	if err := c.Send(proc.Message{Type: proc.MsgRun, Trigger: code, Run: run, RequestID: id, WaitMs: wait.Milliseconds()}); err != nil {
+	if err := c.Send(proc.Message{Type: proc.MsgRun, Trigger: trigger, Run: run, RequestID: id, WaitMs: wait.Milliseconds()}); err != nil {
 		return failed("the job Child failed", err)
 	}
 	done, err := c.Await(ctx, proc.MsgDone)
@@ -287,18 +345,57 @@ func runJob(ctx context.Context, exe, code string, since time.Time, runs jobRuns
 		c.Kill()
 		return failed("the job took too long and was killed", err)
 	case errors.Is(err, context.Canceled):
-		log.Info("Dad stops: the running job is stopped", "trigger", code) // Shutdown; the Child logs it
-		reason = stopped
-		return false
+		log.Info("Dad stops: the running job is stopped", "trigger", trigger) // Shutdown; the Child logs it
+		return stopped
 	case err != nil:
 		return failed("the job Child failed", err)
 	case done.Error != "":
-		log.Warn("job failed", "trigger", code, "run", run, "requestId", id, "reason", done.Error)
-		reason = done.Error
-		return false
+		log.Warn("job failed", "trigger", trigger, "run", run, "requestId", id, "reason", done.Error)
+		return done.Error
 	}
-	log.Info("job done", "trigger", code, "run", run, "requestId", id)
-	return true
+	log.Info("job done", "trigger", trigger, "run", run, "requestId", id)
+	return ""
+}
+
+// runObjectJob claims the job step j of a run with an object and has a new
+// job Child do it, which records how it ended. If the Child cannot, the step
+// is given back: with the reason, so it waits for Retry workflow or the next
+// change; without one if Dad stops, so the next Dad does it.
+func runObjectJob(ctx context.Context, exe string, st *store.Store, j store.ObjectJob, logs *translog.Writer, log *slog.Logger) {
+	cctx, cancel := context.WithTimeout(ctx, scheduleDBTime)
+	err := store.ClaimObjectJob(cctx, st, j)
+	cancel()
+	if errors.Is(err, store.ErrVersionConflict) || errors.Is(err, store.ErrNotFound) {
+		return // taken, or cancelled meanwhile
+	}
+	if err != nil {
+		if ctx.Err() == nil {
+			log.Warn("cannot start the job of a workflow run; trying again", "run", j.Run, "step", j.Step, "err", err)
+		}
+		return
+	}
+	id := proc.NewID(8)
+	rec := translog.New(store.LogJob, j.Trigger, id, 0)
+	jctx, jcancel := context.WithTimeout(translog.With(ctx, rec), jobTimeout)
+	defer jcancel()
+	failed := func(msg string, err error) string {
+		log.Error(msg, "run", j.Run, "step", j.Step, "requestId", id, "err", err)
+		rec.Fail(msg, err)
+		logs.Write(rec.Finish())
+		return msg + ": " + err.Error()
+	}
+	reason := childJob(jctx, exe, j.Trigger, j.Run, id, 0, rec, failed, log)
+	if reason == "" {
+		return
+	}
+	if reason == stopped {
+		reason = "" // done again at the next start
+	}
+	rctx, rcancel := store.Closing(ctx)
+	defer rcancel()
+	if err := store.ReleaseObjectJob(rctx, st, j.Run, reason); err != nil {
+		log.Error("cannot give back the job of a workflow run; the next start of Dad does", "run", j.Run, "err", err)
+	}
 }
 
 // dbSchedule is the scheduleStore of a database.

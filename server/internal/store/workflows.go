@@ -31,10 +31,13 @@ const (
 	StepLoop         = "loop"
 	StepCopy         = "copy"
 	StepUpsert       = "upsert"
-	// StepJob: a system job, only in the workflows of cyclic triggers.
+	// StepJob: a system job (package jobs), done by a job Child: the only
+	// type of step of the workflows of cyclic triggers; in a run with an
+	// object Dad has it done in the background.
 	StepJob = "job"
 	// WorkflowStep job (package jobs)
-	JobCleanupLogs = "cleanupLogs"
+	JobCleanupLogs     = "cleanupLogs"
+	JobUpsertLocations = "upsertLocations" // the locations of the definition of the run's object (internal/location)
 	// WorkflowStep of, set from: the run's object
 	ScopeObject = "object"
 	// ScopeParent: a loop goes through the records of the record of the loop it is in.
@@ -68,6 +71,19 @@ const MaintainFamilyWorkflow = "MAINTAIN_FAMILY"
 
 // LogCleanupWorkflow deletes old entries of the transaction log (sys.logs).
 const LogCleanupWorkflow = "LOG_CLEANUP"
+
+// MaintainLocationsWorkflow creates and updates the locations of a location
+// definition after a change of it, of one of its groups or of its rankings.
+const MaintainLocationsWorkflow = "MAINTAIN_LOCATIONS"
+
+// Fields whose change makes MaintainLocationsWorkflow create and update the
+// locations: of a definition, of a group (what its locations get) and of a
+// ranking.
+var (
+	locationDefinitionFields = []string{"type", "dimensions", "format", "displayFormat", "storeInSelector", "checkCode", "exceptions", "derivedDimensions", "groupPatterns", "active"}
+	locationGroupFields      = []string{"lengthMm", "widthMm", "heightMm", "groupWidthMm", "maxWeightMg", "maxDevices", "responsibleUser", "costCenter", "costValue"}
+	locationRankingFields    = []string{"method", "sorting", "weighted", "active"}
+)
 
 // familyFields are the fields that MaintainFamilyWorkflow passes on: the
 // weights and the net and gross measures (fields of the list of the items).
@@ -163,6 +179,26 @@ func seedWorkflows() []seedWorkflow {
 			event: EventCycle, everyMinutes: 10}},
 		steps: []seedWorkflowStep{
 			{code: "LOG_CLEANUP_DELETE", seq: 10, title: "Delete old log entries", typ: StepJob, job: JobCleanupLogs},
+		},
+	}, {
+		code: MaintainLocationsWorkflow, description: "Maintain locations",
+		// One queue per definition: its runs one after the other.
+		triggers: []seedTrigger{
+			{code: "LOCDEF_CREATED", description: "A new location definition creates its locations",
+				list: CollLocationDefinition, event: EventCreate, queueBy: []string{"code"}},
+			{code: "LOCDEF_CHANGED", description: "A change of a location definition goes to its groups and locations",
+				list: CollLocationDefinition, event: EventChange, fields: locationDefinitionFields, queueBy: []string{"code"}},
+			{code: "LOCGROUP_CHANGED", description: "A change of a location group goes to its locations",
+				list: CollLocationGroup, event: EventChange, fields: locationGroupFields, queueBy: []string{"definition"}},
+			{code: "LOCRANK_CREATED", description: "A new location ranking ranks the locations of its definition",
+				list: CollLocationRanking, event: EventCreate, queueBy: []string{"definition"}},
+			{code: "LOCRANK_CHANGED", description: "A changed location ranking ranks the locations of its definition again",
+				list: CollLocationRanking, event: EventChange, fields: locationRankingFields, queueBy: []string{"definition"}},
+			{code: "LOCRANK_DELETED", description: "The ranks of a deleted location ranking are removed from the locations",
+				list: CollLocationRanking, event: EventDelete, queueBy: []string{"definition"}},
+		},
+		steps: []seedWorkflowStep{
+			{code: "LOCATIONS_UPSERT", seq: 10, title: "Create and update locations", typ: StepJob, job: JobUpsertLocations},
 		},
 	}}
 }
@@ -371,12 +407,19 @@ func upgradeWorkflow(ctx context.Context, s *Store, from int) error {
 //	v3: assignTo is optional (missing: all roles): nothing to do.
 //	v4: approvals, loops, copies and upserts: Maintain item family, which
 //	    uses them, is created.
+//	v6: job steps in workflows of lists: Maintain locations, which has one,
+//	    is created.
 func upgradeWorkflowStep(ctx context.Context, s *Store, from int) error {
 	if from == 0 {
 		return nil
 	}
 	if from < 4 {
 		if err := seedAll(ctx, s, workflowSeedSteps(seedWorkflowsOf(MaintainFamilyWorkflow))); err != nil {
+			return err
+		}
+	}
+	if from < 6 {
+		if err := seedAll(ctx, s, workflowSeedSteps(seedWorkflowsOf(MaintainLocationsWorkflow))); err != nil {
 			return err
 		}
 	}

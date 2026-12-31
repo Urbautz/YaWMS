@@ -2,7 +2,9 @@
 // the selection page (select.ts) and the main menu (components/menu.ts).
 // The company is one of the user's, or "*" (anyCompany): any of them. The
 // lists only show records of the user's companies anyway; a chosen company
-// presets their filter (presetCompany).
+// presets their filter (presetCompany). The warehouse is one of the user's,
+// or with two or more "*" (allWarehouses): all of them. It limits the lists
+// with a warehouse: the server shows only the records of the chosen ones.
 //
 // Interim JSON API of the session's Child (server/internal/child/session.go),
 // until GraphQL exists:
@@ -28,7 +30,7 @@ export interface DeviceOption extends CodeName {
   inUseBy?: string;
 }
 
-/** A choice, by code. device is "" for none; company anyCompany for any. */
+/** A choice, by code. device is "" for none; company anyCompany for any; warehouse allWarehouses for all. */
 export interface Selection {
   warehouse: string;
   role: string;
@@ -38,6 +40,9 @@ export interface Selection {
 
 /** The company "any of the user's". */
 export const anyCompany = "*";
+
+/** The warehouse "all of the user's". */
+export const allWarehouses = "*";
 
 export interface Options {
   warehouses: CodeName[];
@@ -65,7 +70,15 @@ export const strings = {
   busyDevice: (name: string, user: string) => `${name} (in use by ${user})`,
   any: "Any",
   anyName: "All your companies",
+  all: "All",
+  allName: "All your warehouses",
 } as const;
+
+/** The choices of the warehouse field: the user's warehouses, with two or more All first. */
+export function warehouseOptions(options: Options | undefined): ComboOption[] {
+  const own = toComboOptions(options?.warehouses ?? []);
+  return own.length > 1 ? [{ value: allWarehouses, label: strings.allName, short: strings.all }, ...own] : own;
+}
 
 /** The choices of the company field: Any first, then the user's companies. */
 export function companyOptions(options: Options | undefined): ComboOption[] {

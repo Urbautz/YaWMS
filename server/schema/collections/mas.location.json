@@ -1,0 +1,96 @@
+{
+  "name": "mas.location",
+  "version": 2,
+  "changelog": ["v1: initial", "v2: dimensions also has the values of the derived dimensions (base.locationdefinition v2): up to 12"],
+  "history": true,
+  "jsonSchema": {
+    "bsonType": "object",
+    "description": "Location: a place of a warehouse, created from a location definition, with the properties of its groups and its ranks",
+    "required": ["_id", "warehouse", "code", "displayCode", "checksum", "definition", "type", "dimensions", "groups", "active", "createdAt", "updatedAt", "version"],
+    "additionalProperties": false,
+    "properties": {
+      "_id": { "bsonType": "objectId", "description": "Primary key" },
+      "warehouse": { "bsonType": "string", "description": "Code of the warehouse (base.warehouse)", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
+      "code": { "bsonType": "string", "description": "Location ID, unique per warehouse: the values of the dimensions", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
+      "displayCode": { "bsonType": "string", "description": "The code as it is shown, e.g. 01-005-03", "minLength": 1, "maxLength": 100 },
+      "checksum": { "bsonType": "string", "description": "Check code, typed or scanned to confirm the location", "pattern": "^[A-Z0-9]{3,6}$" },
+      "definition": { "bsonType": "string", "description": "Code of the location definition (base.locationdefinition)", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
+      "type": {
+        "enum": ["device", "buffer", "yard", "dock", "inbound", "transferManual", "transferAutomation", "palletRack", "pickingRack", "automaticStorage", "packing", "loading"],
+        "description": "Type of the location, of its definition"
+      },
+      "storeInSelector": {
+        "bsonType": "array",
+        "description": "Codes of the Store-In selectors (base.selector), of its definition",
+        "uniqueItems": true,
+        "items": { "bsonType": "string", "description": "Selector code", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" }
+      },
+      "dimensions": {
+        "bsonType": "array",
+        "description": "The value of each dimension, then of each derived dimension (e.g. the walkway)",
+        "maxItems": 12,
+        "items": {
+          "bsonType": "object",
+          "description": "One dimension",
+          "required": ["name", "value"],
+          "additionalProperties": false,
+          "properties": {
+            "name": { "bsonType": "string", "description": "Name of the dimension", "pattern": "^[A-Z]$" },
+            "value": { "bsonType": "string", "description": "Its value", "pattern": "^[A-Z0-9]{1,32}$" }
+          }
+        }
+      },
+      "groups": {
+        "bsonType": "array",
+        "description": "The groups of the location (mas.locationgroup), one per group pattern",
+        "maxItems": 20,
+        "items": {
+          "bsonType": "object",
+          "description": "One group",
+          "required": ["groupType", "group"],
+          "additionalProperties": false,
+          "properties": {
+            "groupType": {
+              "enum": ["measurements", "dynamicWidth", "weightLimit", "deviceExclusive", "organisational", "costing"],
+              "description": "Type of the group"
+            },
+            "group": { "bsonType": "string", "description": "Code of the group", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" }
+          }
+        }
+      },
+      "lengthMm": { "bsonType": ["int", "long"], "description": "Length in mm, of its measurements group", "minimum": 1 },
+      "widthMm": { "bsonType": ["int", "long"], "description": "Width in mm, of its measurements group", "minimum": 1 },
+      "heightMm": { "bsonType": ["int", "long"], "description": "Height in mm, of its measurements group", "minimum": 1 },
+      "groupWidthMm": { "bsonType": ["int", "long"], "description": "Width in mm shared with its dynamic width group", "minimum": 1 },
+      "maxWeightMg": { "bsonType": ["int", "long"], "description": "Weight limit in mg, of its weight limit group", "minimum": 1 },
+      "maxDevices": { "bsonType": ["int", "long"], "description": "Devices at once, of its device exclusive group", "minimum": 1 },
+      "responsibleUser": { "bsonType": "string", "description": "User responsible, of its organisational group (base.user)", "pattern": "^[a-z0-9][a-z0-9._@-]{0,63}$" },
+      "costCenter": { "bsonType": "string", "description": "Cost center, of its costing group", "minLength": 1, "maxLength": 40 },
+      "costValue": { "bsonType": ["int", "long", "decimal"], "description": "Cost value, of its costing group", "minimum": 0 },
+      "ranks": {
+        "bsonType": "object",
+        "description": "The rank of the location in each ranking of its definition (base.locationranking), 1 first",
+        "additionalProperties": false,
+        "properties": {
+          "abcA": { "bsonType": ["int", "long"], "description": "Rank for ABC class A", "minimum": 1 },
+          "abcB": { "bsonType": ["int", "long"], "description": "Rank for ABC class B", "minimum": 1 },
+          "abcC": { "bsonType": ["int", "long"], "description": "Rank for ABC class C", "minimum": 1 },
+          "inventory": { "bsonType": ["int", "long"], "description": "Rank in the physical inventory count", "minimum": 1 },
+          "pick": { "bsonType": ["int", "long"], "description": "Rank in the pick order", "minimum": 1 }
+        }
+      },
+      "active": { "bsonType": "bool", "description": "Inactive: its definition no longer creates it, or is inactive" },
+      "workflowRuns": { "yawmsType": "workflowRuns" },
+      "createdAt": { "bsonType": "date", "description": "When the document was created" },
+      "updatedAt": { "bsonType": "date", "description": "When the document was last changed" },
+      "version": { "bsonType": ["int", "long"], "description": "Document version: 1 on creation, +1 on every change", "minimum": 1, "maximum": 9223372036854775807 }
+    }
+  },
+  "indexes": [
+    { "name": "warehouse_code_unique", "keys": { "warehouse": 1, "code": 1 }, "unique": true },
+    { "name": "definition", "keys": { "definition": 1 } },
+    { "name": "groups_group", "keys": { "groups.group": 1 } },
+    { "name": "storeInSelector", "keys": { "storeInSelector": 1 } },
+    { "name": "responsibleUser", "keys": { "responsibleUser": 1 }, "sparse": true }
+  ]
+}

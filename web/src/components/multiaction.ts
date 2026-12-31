@@ -16,6 +16,7 @@ export const strings = {
     `${title} stopped after ${formatCount(done)} of ${formatCount(total)}: ${formatCount(updated)} updated, ${formatCount(unchanged)} unchanged.`,
   failed: (n: number) => `${formatCount(n)} failed:`,
   failure: (name: string, why: string) => `${name}: ${why}`,
+  report: (name: string, report: string) => `${name}: ${report}.`,
 } as const;
 
 /** What a run on several records did. */

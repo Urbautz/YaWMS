@@ -77,6 +77,7 @@ func selectorList() *List {
 			{Collection: store.CollItemType, Field: "storeInSelector", Title: "Item types (Store-In)", List: store.CollItemType},
 			{Collection: store.CollItemType, Field: "replenishmentSelector", Title: "Item types (Replenishment)", List: store.CollItemType},
 			{Collection: store.CollItemType, Field: "outboundSelector", Title: "Item types (Outbound)", List: store.CollItemType},
+			{Collection: store.CollLocationDefinition, Field: "storeInSelector", Title: "Location definitions", List: store.CollLocationDefinition},
 		},
 	}
 }

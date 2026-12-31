@@ -1,0 +1,41 @@
+{
+  "name": "mas.locationgroup",
+  "version": 1,
+  "changelog": ["v1: initial"],
+  "history": true,
+  "jsonSchema": {
+    "bsonType": "object",
+    "description": "Location group: locations of a definition with the same values of some dimensions, created by its group patterns; its properties go to its locations",
+    "required": ["_id", "code", "warehouse", "definition", "groupType", "active", "createdAt", "updatedAt", "version"],
+    "additionalProperties": false,
+    "properties": {
+      "_id": { "bsonType": "objectId", "description": "Primary key" },
+      "code": { "bsonType": "string", "description": "Unique code: the definition, the type and the values of the group, e.g. WH1-HR-M-01-03", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
+      "warehouse": { "bsonType": "string", "description": "Code of the warehouse (base.warehouse)", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
+      "definition": { "bsonType": "string", "description": "Code of the location definition (base.locationdefinition)", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
+      "groupType": {
+        "enum": ["measurements", "dynamicWidth", "weightLimit", "deviceExclusive", "organisational", "costing"],
+        "description": "Type of the group"
+      },
+      "lengthMm": { "bsonType": ["int", "long"], "description": "Measurements: length of each location in mm", "minimum": 1 },
+      "widthMm": { "bsonType": ["int", "long"], "description": "Measurements: width of each location in mm", "minimum": 1 },
+      "heightMm": { "bsonType": ["int", "long"], "description": "Measurements: height of each location in mm", "minimum": 1 },
+      "groupWidthMm": { "bsonType": ["int", "long"], "description": "Dynamic width group: the width in mm that the locations of the group share", "minimum": 1 },
+      "maxWeightMg": { "bsonType": ["int", "long"], "description": "Weight limit: the most weight in mg", "minimum": 1 },
+      "maxDevices": { "bsonType": ["int", "long"], "description": "Device exclusive: how many devices may be in the group at once", "minimum": 1 },
+      "responsibleUser": { "bsonType": "string", "description": "Organisational: the user responsible (base.user)", "pattern": "^[a-z0-9][a-z0-9._@-]{0,63}$" },
+      "costCenter": { "bsonType": "string", "description": "Costing: the cost center", "minLength": 1, "maxLength": 40 },
+      "costValue": { "bsonType": ["int", "long", "decimal"], "description": "Costing: the value", "minimum": 0 },
+      "active": { "bsonType": "bool", "description": "Inactive when no active location belongs to it any more" },
+      "workflowRuns": { "yawmsType": "workflowRuns" },
+      "createdAt": { "bsonType": "date", "description": "When the document was created" },
+      "updatedAt": { "bsonType": "date", "description": "When the document was last changed" },
+      "version": { "bsonType": ["int", "long"], "description": "Document version: 1 on creation, +1 on every change", "minimum": 1, "maximum": 9223372036854775807 }
+    }
+  },
+  "indexes": [
+    { "name": "code_unique", "keys": { "code": 1 }, "unique": true },
+    { "name": "definition", "keys": { "definition": 1 } },
+    { "name": "responsibleUser", "keys": { "responsibleUser": 1 }, "sparse": true }
+  ]
+}

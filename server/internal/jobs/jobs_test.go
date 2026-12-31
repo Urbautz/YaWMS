@@ -2,7 +2,9 @@ package jobs
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io/fs"
 	"log/slog"
 	"slices"
 	"strings"
@@ -11,6 +13,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo"
 
 	"github.com/Urbautz/YaWMS/server/internal/store"
+	"github.com/Urbautz/YaWMS/server/schema"
 )
 
 // fakeRecorder keeps what is recorded.
@@ -57,8 +60,36 @@ func TestRunStepsStopsAtFirstFailure(t *testing.T) {
 }
 
 // TestRegistry: every job that a step can name exists.
+// Every job that base.workflowstep allows is one of this version.
 func TestRegistry(t *testing.T) {
-	if registry[store.JobCleanupLogs] == nil {
-		t.Errorf("no job %s", store.JobCleanupLogs)
+	data, err := fs.ReadFile(schema.FS, "collections/base.workflowstep.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var def struct {
+		JSONSchema struct {
+			Properties struct {
+				Job struct {
+					Enum []string `json:"enum"`
+				} `json:"job"`
+			} `json:"properties"`
+		} `json:"jsonSchema"`
+	}
+	if err := json.Unmarshal(data, &def); err != nil {
+		t.Fatal(err)
+	}
+	jobs := def.JSONSchema.Properties.Job.Enum
+	if !slices.Contains(jobs, store.JobCleanupLogs) || !slices.Contains(jobs, store.JobUpsertLocations) {
+		t.Fatalf("the jobs of the schema: %v", jobs)
+	}
+	for _, j := range jobs {
+		_, cycle := registry[j]
+		_, object := objectJobs[j]
+		if !cycle && !object {
+			t.Errorf("no job %s", j)
+		}
+	}
+	if objectJobs[store.JobUpsertLocations] == nil {
+		t.Errorf("%s does not get the object of its run", store.JobUpsertLocations)
 	}
 }

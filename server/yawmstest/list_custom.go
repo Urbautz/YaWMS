@@ -193,7 +193,8 @@ func listIndividualCollections(t *TB) {
 	}
 	if got := names(`{}`); got != "ind.pallet/Pallets/individual/7 ind.supplier/Suppliers/individual/2 base.company/Companies/yawms/0 base.country/Countries/yawms/0 base.devicetype/Device types/yawms/0 "+
 		"base.device/Devices/yawms/0 mas.hutstack/HU type stacking/yawms/0 mas.hut/Handling unit types/yawms/0 mas.itemhut/Item HU types/yawms/0 mas.itemtype/Item types/yawms/0 mas.item/Items/yawms/0 "+
-		"base.language/Languages/yawms/0 base.numberrange/Number ranges/yawms/0 base.rule/Plausibility rules/yawms/0 base.role/Roles/yawms/0 base.selector/Selectors/yawms/0 base.strategy/Strategies/yawms/0 "+
+		"base.language/Languages/yawms/0 base.locationdefinition/Location definitions/yawms/0 mas.locationgroup/Location groups/yawms/0 "+
+		"base.locationranking/Location rankings/yawms/0 base.numberrange/Number ranges/yawms/0 base.rule/Plausibility rules/yawms/0 base.role/Roles/yawms/0 base.selector/Selectors/yawms/0 base.strategy/Strategies/yawms/0 "+
 		"base.user/Users/yawms/0 base.warehouse/Warehouses/yawms/0 base.workflowstep/Workflow steps/yawms/0 base.workflowtrigger/Workflow triggers/yawms/0 base.workflowdefinition/Workflows/yawms/0" {
 		t.Errorf("collections = %s", got)
 	}
@@ -203,7 +204,7 @@ func listIndividualCollections(t *TB) {
 	if got := names(`{"search":"device t"}`); got != "base.devicetype/Device types/yawms/0" {
 		t.Errorf("search = %s", got)
 	}
-	if res, err := en.Query(ctx, colls, q(`{"group":["kind"]}`)); err != nil || len(res.Groups) != 2 || res.Groups[1].Count != 20 {
+	if res, err := en.Query(ctx, colls, q(`{"group":["kind"]}`)); err != nil || len(res.Groups) != 2 || res.Groups[1].Count != 23 {
 		t.Errorf("by kind: %+v, %v", res, err)
 	}
 	devID := collectionID("base.device").Hex()

@@ -1,12 +1,13 @@
 {
   "name": "base.workflowstep",
-  "version": 5,
+  "version": 6,
   "changelog": [
     "v1: initial; client tasks and system actions",
     "v2: cancel, whether a run may be cancelled or restarted once the step is in progress or done (allowed, warning, forbidden), and cancelWarning; the upgrade gives existing steps allowed",
     "v3: assignTo, the roles whose My tasks show the step of a run while it is to be done (none: all roles)",
     "v4: types approval, loop, copy and upsert; params (approval), of (loop), fields (copy), match (upsert), parent (the loop a step is in), onlyIf (an answer of an approval), from in set (a value of the object or of the record of a loop)",
-    "v5: type job with job, a system job built into YaWMS, for workflows of cyclic triggers; it has no list, which is therefore optional"
+    "v5: type job with job, a system job built into YaWMS, for workflows of cyclic triggers; it has no list, which is therefore optional",
+    "v6: job upsertLocations; a job can also be a step of a workflow of a list, which Dad has a job Child do in the background"
   ],
   "history": true,
   "jsonSchema": {
@@ -21,9 +22,9 @@
       "seq": { "bsonType": ["int", "long"], "description": "Sequence: the steps of a workflow run in this order, each number once", "minimum": 1, "maximum": 999999 },
       "title": { "bsonType": "string", "description": "Display name", "minLength": 1, "maxLength": 100 },
       "description": { "bsonType": "string", "description": "Optional description", "minLength": 0, "maxLength": 1000 },
-      "type": { "enum": ["clientTask", "systemAction", "approval", "loop", "copy", "upsert", "job"], "description": "job: runs the system job job, only in workflows of cyclic triggers; clientTask: done when the condition holds; systemAction: sets the properties of set; approval: done when a user approved it; loop: does the steps in it (parent) for each record of list related to of; copy: writes the changed fields of the run to the record of its loop; upsert: creates or updates the record of list that match identifies, with the properties of set" },
+      "type": { "enum": ["clientTask", "systemAction", "approval", "loop", "copy", "upsert", "job"], "description": "job: runs the system job job, in the background (Dad); the only type in workflows of cyclic triggers; clientTask: done when the condition holds; systemAction: sets the properties of set; approval: done when a user approved it; loop: does the steps in it (parent) for each record of list related to of; copy: writes the changed fields of the run to the record of its loop; upsert: creates or updates the record of list that match identifies, with the properties of set" },
       "list": { "bsonType": "string", "description": "The list of the records the step is about: the run's object, or records related to it; of a loop: the records it goes through; of an upsert: the records it writes; missing for a job", "pattern": "^(ind\\.[a-zA-Z][a-zA-Z0-9_-]{0,39}|(base|mas|sys)\\.[a-z][a-z0-9]*)$" },
-      "job": { "enum": ["cleanupLogs"], "description": "Job: what it does. cleanupLogs: deletes the entries of sys.logs that are older than base.config says" },
+      "job": { "enum": ["cleanupLogs", "upsertLocations"], "description": "Job: what it does. cleanupLogs: deletes the entries of sys.logs that are older than base.config says; upsertLocations: creates and updates the locations of the location definition of the run's object" },
       "parent": { "bsonType": "string", "description": "Optional code of the loop step (of the same workflow) the step is in: it is done for each record of the loop", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
       "onlyIf": { "bsonType": "string", "description": "Optional answer of an earlier approval, <approval step>:<parameter>: the step is done only if it was yes, else skipped", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}:[a-zA-Z][a-zA-Z0-9_]{0,39}$", "maxLength": 80 },
       "params": {

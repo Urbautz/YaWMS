@@ -6,6 +6,11 @@
   "database": "empty",
   "steps": [
     {
+      "name": "bulkVersioned",
+      "title": "bulk inserts and updates write in chunks with their history; a version conflict undoes only its chunk; status rules refuse",
+      "action": "store.bulkVersioned"
+    },
+    {
       "name": "saveCustom",
       "title": "a definition is applied at once, is seen by others, survives Dad's next start unchanged, and cannot break r…",
       "action": "store.saveCustom"
@@ -49,6 +54,11 @@
       "name": "upgradeNumberRange",
       "title": "v2 makes a range of v1 flexible with a numeric counter, so it goes on with the same numbers; v3 removes the…",
       "action": "store.upgradeNumberRange"
+    },
+    {
+      "name": "upgradeWorkflowRunRange",
+      "title": "v6 gives WORKFLOW_RUN as YaWMS created it the numbers YYYY-MM-xxxxxx, starting at 000001; a changed one stays",
+      "action": "store.upgradeWorkflowRunRange"
     },
     {
       "name": "sessionSelectionPassword",
@@ -124,6 +134,16 @@
       "name": "upgradeWorkflowFamily",
       "title": "v2 of base.workflowtrigger makes the property of a change trigger its one property (fields) and leaves the o…",
       "action": "store.upgradeWorkflowFamily"
+    },
+    {
+      "name": "upgradeLocationDefinition",
+      "title": "v2 makes the trigger LOCDEF_CHANGED of MAINTAIN_LOCATIONS watch the derived dimensions too, once",
+      "action": "store.upgradeLocationDefinition"
+    },
+    {
+      "name": "upgradeLocationRanking",
+      "title": "v3 gives each ranking the warehouse of its definition, once",
+      "action": "store.upgradeLocationRanking"
     },
     {
       "name": "roleUpgradeV3",

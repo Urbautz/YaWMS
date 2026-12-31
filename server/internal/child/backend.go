@@ -103,7 +103,8 @@ type backend interface {
 	NoteHistory(ctx context.Context, r store.RecordRef) (cs []store.NoteChange, more bool, err error)
 	// InsertLogs writes entries of the transaction log (store.InsertLogs).
 	InsertLogs(ctx context.Context, entries []store.LogEntry) (lost int, err error)
-	// RunJobs does the run (workflow.run) of a cyclic trigger (jobs.Run).
+	// RunJobs does the run (workflow.run) of a cyclic trigger, or the job
+	// step in progress of a run with an object (jobs.Run).
 	RunJobs(ctx context.Context, log *slog.Logger, run string) (string, error)
 	Close()
 }
@@ -421,7 +422,11 @@ func (b *dbBackend) InsertLogs(ctx context.Context, entries []store.LogEntry) (i
 }
 
 func (b *dbBackend) RunJobs(ctx context.Context, log *slog.Logger, run string) (string, error) {
-	return jobs.Run(ctx, b.s, log, run)
+	en, err := b.engine(ctx)
+	if err != nil {
+		return "", err
+	}
+	return jobs.Run(ctx, b.s, log, run, en)
 }
 
 func (b *dbBackend) Close() {

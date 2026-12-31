@@ -220,7 +220,7 @@ func cancelRun(ctx context.Context, en *Engine, id bson.ObjectID, version int64,
 	if err := en.s.WriteVersioned(ctx, ops, actor); err != nil {
 		return "", fmt.Errorf("cancel run %s: %w", r.Code, err)
 	}
-	en.advanceQueue(allCompanies(ctx), r.Queue, newCall())
+	en.advanceQueue(allRecords(ctx), r.Queue, newCall())
 	return "", nil
 }
 
@@ -231,7 +231,7 @@ func (en *Engine) runObject(ctx context.Context, r wfRunDoc) (*List, Row, error)
 	if !ok {
 		return nil, nil, store.ErrNotFound
 	}
-	obj, err := en.row(allCompanies(ctx), ol, r.Record.Hex())
+	obj, err := en.row(allRecords(ctx), ol, r.Record.Hex())
 	if err != nil {
 		return nil, nil, err
 	}
@@ -275,7 +275,7 @@ func restartRun(ctx context.Context, en *Engine, id bson.ObjectID, version int64
 	if err != nil {
 		return "", err
 	}
-	ctx = allCompanies(ctx)
+	ctx = allRecords(ctx)
 	cfg, err := en.workflowConfig(ctx)
 	if err != nil {
 		return "", err
