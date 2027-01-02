@@ -79,6 +79,7 @@ import "../grid/filterbar.ts";
 import "../grid/grid.ts";
 import "../grid/record.ts";
 import type { YawmsFilterBar } from "../grid/filterbar.ts";
+import { conditionsFor, withConditions } from "../grid/filter.ts";
 import type { YawmsGrid } from "../grid/grid.ts";
 import { formatCount, formatTime, mltextShown } from "../grid/format.ts";
 import { contentLanguage, effectiveTimeZone, formatDecimal, preferences } from "../grid/prefs.ts";
@@ -89,6 +90,7 @@ import {
   type CompletedStep,
   DataError,
   type DataSource,
+  type FilterCondition,
   type FilterGroup,
   type FilterNode,
   type HistoryResult,
@@ -170,6 +172,9 @@ const strings = {
   notFound: "The record is no longer there.",
   rowMenu: "Row",
   copyCell: "Copy cell",
+  addToFilter: "Add to filter",
+  filterFull: "The filter cannot take more conditions.",
+  filterHas: "The filter has this condition already.",
   newAsCopy: "New as copy",
   deleteRows: (n: number) => (n === 1 ? "Delete" : `Delete ${formatCount(n)} selected rows`),
   getLink: "Get link",
@@ -695,10 +700,11 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
 
   const searchTitles = meta.search.map((n) => meta.fields.find((f) => f.name === n)?.title ?? n);
   const onFilterBarReady = () => filterSlot.append(filterbar.controls, saved.filterButton);
+  const filterLimits = scope ? scopedLimits(meta.limits, scope) : meta.limits;
   filterbar.configure({
     fields: meta.fields,
     source,
-    limits: scope ? scopedLimits(meta.limits, scope) : meta.limits,
+    limits: filterLimits,
     searchFields: searchTitles,
     history: meta.canHistory,
     ...(state.filter ? { filter: state.filter } : {}),
@@ -1071,6 +1077,15 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
     else messageBar.info(strings.linkManual, undefined, url);
   };
 
+  /** Adds the conditions to the applied filter, by AND (Add to filter). */
+  const addToFilter = (conditions: FilterCondition[]) => {
+    const { filter, search } = filterbar.value;
+    const next = withConditions(filter, conditions, filterLimits);
+    if (next === "limit") messageBar.error(strings.filterFull);
+    else if (next === filter) messageBar.info(strings.filterHas);
+    else filterbar.setValue({ filter: next, search });
+  };
+
   // The context menu of a row (right-click; the grid selects the row first,
   // unless it is part of the selection). Read-only while the list shows a
   // past state.
@@ -1078,6 +1093,9 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
     const { row, field, x, y } = (ev as CustomEvent<{ row: Row; field?: string; x: number; y: number }>).detail;
     const n = grid.selectedRows.length;
     const past = state.asOf !== undefined;
+    // The column under the pointer with the row's value in it.
+    const fieldDef = field === undefined ? undefined : meta.fields.find((f) => f.name === field);
+    const conditions = fieldDef && conditionsFor(fieldDef, row[fieldDef.name], filterLimits);
     const entries: (MenuEntry | typeof separator)[] = [
       {
         label: strings.copyCell,
@@ -1085,6 +1103,14 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
         disabled: field === undefined,
         run: () => {
           if (field) grid.copyCell(row, field).catch(() => messageBar.error(strings.copyFailed));
+        },
+      },
+      {
+        label: strings.addToFilter,
+        icon: "filter_list",
+        disabled: conditions === undefined,
+        run: () => {
+          if (conditions) addToFilter(conditions);
         },
       },
       separator,

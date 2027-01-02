@@ -23,7 +23,9 @@
 //   with the column titles first (pastes into spreadsheets as a table).
 // - Context menu (config rowMenu): a right-click on a row (or the menu
 //   key, Shift+F10) selects it unless it is selected already, and asks the host for the
-//   menu ("rowmenu"); copyCell and copySelection are there for it.
+//   menu ("rowmenu"); copyCell and copySelection are there for it. A
+//   right-click on a column title opens the column's menu (sort, group by,
+//   hide, freeze …), the one of its ⋮ button.
 // - Columns: the Columns button in the group bar opens the column dialog
 //   (columns.ts): show, hide and reorder them (drag and drop), choose their
 //   aggregates and freeze up to 4 of the first columns (they stay in place
@@ -587,6 +589,12 @@ export class YawmsGrid extends HTMLElement {
 
       const menuBtn = iconButton("more_vert", strings.columnMenu(f.title), "g-icon-button g-colmenu");
       menuBtn.addEventListener("click", () => this.openColumnMenu(f, menuBtn));
+      // A right-click on the title (or the menu key on it): the same menu, at the pointer.
+      cell.addEventListener("contextmenu", (ev) => {
+        ev.preventDefault();
+        const fromKey = ev.clientX === 0 && ev.clientY === 0;
+        this.openColumnMenu(f, menuBtn, fromKey ? undefined : { x: ev.clientX, y: ev.clientY });
+      });
 
       const resizer = document.createElement("span");
       resizer.className = "g-resizer";
@@ -665,7 +673,8 @@ export class YawmsGrid extends HTMLElement {
     this.emitState();
   }
 
-  private openColumnMenu(f: FieldDef, anchor: HTMLElement): void {
+  /** The menu of column f, below anchor (its ⋮ button), or at a point (a right-click on the title). */
+  private openColumnMenu(f: FieldDef, anchor: HTMLElement, at?: { x: number; y: number }): void {
     const ci = this.cols.indexOf(f);
     const order: (MenuEntry | typeof separator)[] = [
       { label: strings.sortAsc, icon: "arrow_upward", run: () => this.setSort(f, false) },
@@ -694,7 +703,7 @@ export class YawmsGrid extends HTMLElement {
       { label: strings.columns, icon: "view_column", run: () => this.openColumnChooser(anchor) },
       ...(this.limits ? [{ label: strings.colorRules, icon: "format_color_fill", run: () => this.openColorRules(anchor) }] : []),
     ];
-    openMenu(anchor, entries, strings.columnMenu(f.title));
+    openMenu(anchor, entries, strings.columnMenu(f.title), at);
   }
 
   private setFrozen(n: number): void {
@@ -1077,8 +1086,8 @@ export class YawmsGrid extends HTMLElement {
    * Right-click on a row (or the menu key on the grid: the active row): the
    * row is selected unless it already is (then the selection stays), it
    * becomes the active one, and "rowmenu" asks the host for its menu, with
-   * the column under the pointer. Elsewhere (titles, group lines) the
-   * browser's own menu opens.
+   * the column under the pointer. On a group line the browser's own menu
+   * opens; a column title has its own (buildHead).
    */
   private onContextMenu(ev: MouseEvent): void {
     if (!this.rowMenu) return;

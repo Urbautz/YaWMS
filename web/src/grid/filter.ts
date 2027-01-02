@@ -2,9 +2,22 @@
 // (types.ts: FilterGroup, FilterCondition). The tree goes to the server
 // as is; the server checks it again (server/internal/list/filter.go).
 
-import { formatKey } from "./format.ts";
+import { formatKey, mltextShown, toLocalInput } from "./format.ts";
 import { describeRelative, isRelative } from "./reldate.ts";
-import { type CompareOp, compareOps, type FieldDef, type FilterCondition, type FilterCount, type FilterGroup, type FilterNode, isCount, isGroup, type Op, type Scalar } from "./types.ts";
+import {
+  type CompareOp,
+  compareOps,
+  type FieldDef,
+  type FilterCondition,
+  type FilterCount,
+  type FilterGroup,
+  type FilterNode,
+  isCount,
+  isGroup,
+  type Limits,
+  type Op,
+  type Scalar,
+} from "./types.ts";
 
 /** How many values an operator takes. */
 export type Arity = "none" | "one" | "two" | "list";
@@ -308,4 +321,55 @@ export function describe(n: FilterNode, fields: Map<string, FieldDef>, nested = 
     case "list":
       return `${title} ${op} ${(n.values ?? []).map((v) => valueText(f, v)).join(", ")}`;
   }
+}
+
+/**
+ * The conditions that keep the rows with value v in field f, for "Add to
+ * filter" in the context menu of a cell: = the value; a date-time the
+ * day it is on in the preferred time zone (the filter takes days); codes
+ * each code (= contains it); a
+ * Multi Language Text like its text in the content language; no value:
+ * is empty. undefined: f cannot be filtered by the value.
+ */
+export function conditionsFor(f: FieldDef, v: unknown, limits: Limits): FilterCondition[] | undefined {
+  const can = (op: Op) => f.ops.includes(op);
+  const fits = (s: Scalar) => typeof s !== "string" || s.length <= limits.maxValueLength;
+  const one = (op: Op, value: Scalar): FilterCondition[] | undefined => (can(op) && fits(value) ? [{ field: f.name, op, value }] : undefined);
+  const empty = (): FilterCondition[] | undefined => (can("empty") ? [{ field: f.name, op: "empty" }] : undefined);
+  if (v === null || v === undefined || v === "") return empty();
+  switch (f.type) {
+    case "codes": {
+      const codes = Array.isArray(v) ? [...new Set(v.filter((c): c is string => typeof c === "string" && c !== ""))] : [];
+      if (codes.length === 0) return empty();
+      if (!can("eq") || !codes.every(fits)) return undefined;
+      return codes.map((value) => ({ field: f.name, op: "eq", value }));
+    }
+    case "mltext": {
+      const t = mltextShown(v).trim();
+      return t === "" ? empty() : one("like", t);
+    }
+    case "datetime": {
+      const day = typeof v === "string" ? toLocalInput(v).slice(0, 10) : "";
+      return /^\d{4}-\d{2}-\d{2}$/.test(day) ? one("eq", day) : undefined;
+    }
+    case "rows":
+    case "condition":
+      return undefined;
+    default:
+      return typeof v === "string" || typeof v === "number" || typeof v === "boolean" ? one("eq", v) : undefined;
+  }
+}
+
+/**
+ * root with the conditions added by AND: to its items if it is an AND,
+ * else around it; those it has already are not added again. "limit": the
+ * filter would have more conditions or levels than limits allow.
+ */
+export function withConditions(root: FilterGroup, add: readonly FilterCondition[], limits: Limits): FilterGroup | "limit" {
+  const same = (a: FilterNode, b: FilterCondition) => !isGroup(a) && JSON.stringify(a) === JSON.stringify(b);
+  const plainAnd = root.op === "and" && !root.not;
+  const fresh = add.filter((c, i) => !(plainAnd && root.items.some((x) => same(x, c))) && add.findIndex((d) => same(d, c)) === i);
+  if (fresh.length === 0) return root;
+  const out = normalize(plainAnd ? { op: "and", items: [...root.items, ...fresh] } : { op: "and", items: [root, ...fresh] });
+  return countConditions(out) > limits.maxConditions || depth(out) > limits.maxDepth ? "limit" : out;
 }

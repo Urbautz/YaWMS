@@ -1,9 +1,24 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { countConditions, depth, describe, dropIncomplete, fieldMap, isComplete, normalize, nodeAt, replaceAt, withOp, withoutField } from "./filter.ts";
+import {
+  conditionsFor,
+  countConditions,
+  depth,
+  describe,
+  dropIncomplete,
+  fieldMap,
+  isComplete,
+  normalize,
+  nodeAt,
+  replaceAt,
+  withConditions,
+  withOp,
+  withoutField,
+} from "./filter.ts";
+import { mltextShown } from "./format.ts";
 import { highlight, parse, ParseError, print } from "./filterexpr.ts";
 import { defaultPreferences, setPreferences } from "./prefs.ts";
-import type { FieldDef, FilterGroup, Op } from "./types.ts";
+import type { FieldDef, FilterGroup, Limits, Op } from "./types.ts";
 
 // Fixed preferences, so that describe() shows the same text (kg, separators) whatever the machine's locale.
 setPreferences(defaultPreferences("de-DE"));
@@ -200,4 +215,49 @@ test("choices, days and amounts", () => {
   assert.deepEqual(parse(print(all, own), own), all);
   // A saved filter with a field that is gone: still described, so it can be removed.
   assert.equal(describe({ field: "gone", op: "eq", value: "x" }, map), "gone = x");
+});
+
+const limits: Limits = { maxDepth: 3, maxConditions: 4, maxValues: 50, maxValueLength: 10, maxGroup: 3, maxLimit: 500 };
+const byName = (name: string) => fields.find((f) => f.name === name)!;
+
+test("conditionsFor: the value of a cell as conditions", () => {
+  assert.deepEqual(conditionsFor(byName("code"), "WEB", limits), [{ field: "code", op: "eq", value: "WEB" }]);
+  assert.deepEqual(conditionsFor(byName("maxWeightKg"), 12.5, limits), [{ field: "maxWeightKg", op: "eq", value: 12.5 }]);
+  assert.deepEqual(conditionsFor(byName("active"), false, limits), [{ field: "active", op: "eq", value: false }]);
+  assert.deepEqual(conditionsFor(byName("name"), null, limits), [{ field: "name", op: "empty" }], "no value");
+  assert.equal(conditionsFor(byName("active"), null, limits), undefined, "yes/no has no is empty");
+  assert.equal(conditionsFor(byName("name"), "longer than ten", limits), undefined, "too long for a value");
+
+  setPreferences({ ...defaultPreferences("de-DE"), timeZone: "Europe/Berlin" });
+  assert.deepEqual(conditionsFor(byName("createdAt"), "2027-01-01T23:30:00Z", limits), [{ field: "createdAt", op: "eq", value: "2027-01-02" }], "the day in the time zone");
+  setPreferences(defaultPreferences("de-DE"));
+
+  const tags: FieldDef = { name: "tags", title: "Tags", type: "codes", ops: ["eq", "ne", "in", "notIn", "like", "notLike", "empty", "notEmpty"], groupable: false };
+  assert.deepEqual(conditionsFor(tags, ["A", "B", "A"], limits), [
+    { field: "tags", op: "eq", value: "A" },
+    { field: "tags", op: "eq", value: "B" },
+  ]);
+  assert.deepEqual(conditionsFor(tags, [], limits), [{ field: "tags", op: "empty" }]);
+
+  const title: FieldDef = { name: "title", title: "Title", type: "mltext", ops: ["like", "notLike", "empty", "notEmpty"], groupable: false };
+  const v = [
+    { lang: "en", text: "Box" },
+    { lang: "de", text: "Kiste" },
+  ];
+  assert.deepEqual(conditionsFor(title, v, limits), [{ field: "title", op: "like", value: mltextShown(v) }]);
+  assert.equal(conditionsFor({ ...title, type: "rows" }, [{ a: 1 }], limits), undefined);
+});
+
+test("withConditions: added by and", () => {
+  const a = { field: "code", op: "eq" as const, value: "A" };
+  const b = { field: "active", op: "eq" as const, value: true };
+  assert.deepEqual(withConditions({ op: "and", items: [] }, [a], limits), { op: "and", items: [a] });
+  assert.deepEqual(withConditions({ op: "and", items: [b] }, [a], limits), { op: "and", items: [b, a] });
+  const or: FilterGroup = { op: "or", items: [a, b] };
+  assert.deepEqual(withConditions(or, [a], limits), { op: "and", items: [or, a] }, "around an or");
+  const not: FilterGroup = { op: "and", not: true, items: [a, b] };
+  assert.deepEqual(withConditions(not, [a], limits), { op: "and", items: [not, a] }, "around a not");
+  const same: FilterGroup = { op: "and", items: [a] };
+  assert.equal(withConditions(same, [a], limits), same, "already there: unchanged");
+  assert.equal(withConditions({ op: "and", items: [a, b, a, b] }, [{ ...a, value: "C" }], limits), "limit");
 });
