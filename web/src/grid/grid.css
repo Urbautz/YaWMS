@@ -1958,10 +1958,6 @@ yawms-record {
   }
 }
 
-.rec-readonly {
-  margin-top: var(--sp-5);
-}
-
 .rec-asof {
   display: flex;
   align-items: center;

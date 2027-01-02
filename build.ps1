@@ -44,9 +44,19 @@ if (-not $SkipWeb) {
     }
 }
 
+# The version the app shows: the commit (git describe: a tag if there is
+# one), "-dirty" with uncommitted changes; such a build also gets its time,
+# so two builds of the same changes can be told apart.
+$version = 'dev'
+try {
+    $described = (git -C $PSScriptRoot describe --tags --always --dirty 2>$null)
+    if ($LASTEXITCODE -eq 0 -and $described) { $version = "$described".Trim() }
+} catch { }
+if ($version -like '*-dirty') { $version += '.' + (Get-Date -Format 'yyyyMMdd-HHmm') }
+
 Push-Location (Join-Path $PSScriptRoot 'server')
 try {
-    go build -o $new ./cmd/yawms
+    go build -ldflags "-X main.version=$version" -o $new ./cmd/yawms
     if ($LASTEXITCODE -ne 0) { throw 'The server build failed.' }
     # The scenario test runner (docs/DEV_SETUP.md, "yawmstest"); it runs
     # server\bin\yawms.exe, next to it.
@@ -71,7 +81,7 @@ if (Test-Path $exe) {
 }
 Rename-Item $new 'yawms.exe'
 
-Write-Host "Built $exe"
+Write-Host "Built $exe ($version)"
 if ($running.Count -gt 0) {
     Write-Host ("YaWMS is running the previous build ({0} processes). Restart it to use the new one:" -f $running.Count) -ForegroundColor Yellow
     Write-Host '  .\server\bin\yawms.exe stop' -ForegroundColor Yellow

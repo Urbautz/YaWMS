@@ -169,6 +169,10 @@ func (h *handler) serveSession(w http.ResponseWriter, r *http.Request) {
 
 // pageData fills the page templates (web/public/*.html).
 type pageData struct {
+	// Instance (the MongoDB database) and Version (of the build) are shown
+	// in the message bar of the app pages.
+	Instance    string
+	Version     string
 	Username    string
 	DisplayName string
 	MinLength   int  // password.html
@@ -206,7 +210,8 @@ func (h *handler) page(w http.ResponseWriter, r *http.Request, want string) {
 		return
 	}
 	st, db := h.snapshot()
-	data := pageData{Username: st.username, DisplayName: st.displayName, Required: st.mustChangePassword}
+	data := pageData{Instance: h.cfg.MongoDatabase, Version: h.version,
+		Username: st.username, DisplayName: st.displayName, Required: st.mustChangePassword}
 	name := "home.html"
 	switch {
 	case st.mustChangePassword || want == "password.html":

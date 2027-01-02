@@ -690,3 +690,50 @@ func TestSelectorFields(t *testing.T) {
 		t.Errorf("selector fields = %v, store.SelectorFields = %v", got, store.SelectorFields)
 	}
 }
+
+// TestTips: every tip names a field of its list (no typo leaves a field
+// without one), and every field of the system lists gets a tooltip.
+func TestTips(t *testing.T) {
+	c := testCatalog(t)
+	for id, tips := range listTips {
+		l, ok := c.lists[id]
+		if !ok {
+			t.Errorf("listTips: no list %s", id)
+			continue
+		}
+		for name := range tips {
+			if _, ok := l.Field(name); !ok {
+				t.Errorf("listTips: %s has no field %s", id, name)
+			}
+		}
+	}
+	for name := range commonTips {
+		found := false
+		for _, l := range c.lists {
+			if _, ok := l.Field(name); ok {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("commonTips: no list has a field %s", name)
+		}
+	}
+	for id := range systemLists {
+		for _, f := range c.lists[id].Fields {
+			if f.Tip == "" && f.Description == "" {
+				t.Errorf("%s.%s: no tooltip", id, f.Name)
+			}
+		}
+	}
+	if f, _ := c.lists["base.device"].Field("serialNumber"); f.Tip != listTips["base.device"]["serialNumber"] {
+		t.Errorf("base.device.serialNumber: tip %q", f.Tip)
+	}
+	if f, _ := c.lists["base.device"].Field("deviceType"); f.Tip != "" {
+		t.Errorf("base.device.deviceType: its description is the tooltip, not %q", f.Tip)
+	}
+	if got := schemaDescription(bson.D{{Key: "properties", Value: bson.D{{Key: "a", Value: bson.D{
+		{Key: "properties", Value: bson.D{{Key: "b", Value: bson.D{{Key: "description", Value: "B"}}}}},
+	}}}}}, "a.b"); got != "B" {
+		t.Errorf("schemaDescription = %q", got)
+	}
+}

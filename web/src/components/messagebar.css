@@ -84,6 +84,12 @@
   font-variant-numeric: tabular-nums;
 }
 
+.msgbar-instance {
+  flex: none;
+  color: var(--c-text-faint);
+  white-space: nowrap;
+}
+
 .msgbar-action {
   flex: none;
   padding: var(--sp-1) var(--sp-4);
@@ -248,7 +254,8 @@
 }
 
 @media (max-width: 480px) {
-  .msgbar-time {
+  .msgbar-time,
+  .msgbar-instance {
     display: none;
   }
 }

@@ -86,6 +86,11 @@ export function fieldUnit(f: FieldDef): string {
   return displayUnit(f.unit);
 }
 
+/** The tooltip of f's column title and label: its tip, else its description. */
+export function fieldTip(f: FieldDef): string {
+  return f.tip || f.description || "";
+}
+
 /** A field's title with its (preferred) unit or its currency: "Max. load (lb)", "Price (EUR)". The currency of a record's company (currencyOf) is with each amount. */
 export function fieldTitle(f: FieldDef): string {
   const u = f.currency ?? fieldUnit(f);

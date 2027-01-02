@@ -85,6 +85,9 @@ func NewCatalog(defs []store.Collection, custom []store.CustomCollection) *Catal
 	c.addReferences()
 	c.addLanguageReferences()
 	for _, l := range c.lists {
+		l.addTips(byName[l.Collection].Schema)
+	}
+	for _, l := range c.lists {
 		l.findCompanyField()
 	}
 	c.collections = collectionsList()

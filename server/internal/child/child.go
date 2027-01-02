@@ -53,9 +53,10 @@ const bindTimeout = 8 * time.Second
 
 // Run serves until the parent sends shutdown, the control channel in reaches
 // EOF (the parent is gone), or ctx ends. id names the Child in logs and in
-// its socket's file name. A bind that fails ends the Child with an error,
-// so the parent sees the failure at once.
-func Run(ctx context.Context, cfg *config.Config, log *slog.Logger, id string, in io.Reader, out io.Writer) error {
+// its socket's file name; version is the build's, which the app pages show.
+// A bind that fails ends the Child with an error, so the parent sees the
+// failure at once.
+func Run(ctx context.Context, cfg *config.Config, log *slog.Logger, id, version string, in io.Reader, out io.Writer) error {
 	if err := os.MkdirAll(cfg.RuntimeDir, 0o700); err != nil {
 		return fmt.Errorf("runtime directory: %w", err)
 	}
@@ -67,7 +68,7 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger, id string, i
 	}
 	defer os.Remove(socket)
 
-	h := &handler{id: id, cfg: cfg, log: log}
+	h := &handler{id: id, cfg: cfg, log: log, version: version}
 	defer h.close()
 	srv := &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second, ErrorLog: slog.NewLogLogger(log.Handler(), slog.LevelWarn)}
 	serveErr := make(chan error, 1)
@@ -181,6 +182,8 @@ type handler struct {
 	id  string
 	cfg *config.Config
 	log *slog.Logger
+	// version is the build's version (main.version).
+	version string
 
 	mu        sync.RWMutex
 	kind      string

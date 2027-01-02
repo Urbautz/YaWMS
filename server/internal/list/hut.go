@@ -32,15 +32,17 @@ const (
 // another one.
 var zeroDecimals = 0
 
-// measureDims are the names and titles of length, width and height in mm.
-var measureDims = []struct{ name, title string }{{"lengthMm", "length"}, {"widthMm", "width"}, {"heightMm", "height"}}
+// measureDims are the names and titles of length, width and height in mm,
+// also in short (short columns: "Len. outer").
+var measureDims = []struct{ name, title, short string }{{"lengthMm", "length", "Len."}, {"widthMm", "width", "Wid."}, {"heightMm", "height", "Hgt."}}
 
 // measureFields are length, width and height in mm of the embedded object
-// prefix, under the heading group; hidden unless shown.
-func measureFields(prefix, group string, shown bool) []Field {
+// prefix, under the heading group, titled in short with side ("Len.
+// outer"); hidden unless shown.
+func measureFields(prefix, group, side string, shown bool) []Field {
 	var out []Field
 	for _, d := range measureDims {
-		out = append(out, Field{Name: prefix + "." + d.name, Title: group + " " + d.title, Type: TypeInt, Unit: "mm",
+		out = append(out, Field{Name: prefix + "." + d.name, Title: d.short + " " + side, Type: TypeInt, Unit: "mm",
 			Required: true, Positive: true, Decimals: &zeroDecimals, Group: group, Hidden: !shown})
 	}
 	return out
@@ -81,8 +83,8 @@ func huTypeList() *List {
 				{Name: "loadType", Title: "Load", Type: TypeChoice, Required: true, Default: loadInside, Options: []store.StatusValue{
 					{Value: loadOnTop, Title: "On top"}, {Value: loadInside, Title: "Inside"}}},
 			},
-			measureFields("outside", "Outside", true),
-			measureFields("loadSpace", "Load space", false),
+			measureFields("outside", "Outside", "outer", true),
+			measureFields("loadSpace", "Load space", "inner", false),
 			flexibleFields(),
 			[]Field{
 				{Name: "taraMg", Title: "Tara", Type: TypeInt, Unit: "mg", Required: true, Min: "0", Decimals: &zeroDecimals},

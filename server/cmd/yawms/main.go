@@ -189,7 +189,7 @@ func runChild(args []string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
 	defer stop()
 
-	if err := child.Run(ctx, cfg, log, *id, os.Stdin, os.Stdout); err != nil {
+	if err := child.Run(ctx, cfg, log, *id, version, os.Stdin, os.Stdout); err != nil {
 		log.Error("Child failed", "err", err)
 		return exitFailure
 	}

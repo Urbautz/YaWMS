@@ -214,7 +214,8 @@
 {{/*
   The message bar at the bottom of the app pages: the latest message,
   colour-coded (ok, error, info), and the history of the messages of this
-  page. Its script is src/components/messagebar.ts.
+  page, then the instance (the database) and the version of the build. Its
+  script is src/components/messagebar.ts.
 */}}
 {{define "messagebar"}}
 <footer class="msgbar" id="msgbar" data-kind="none">
@@ -222,6 +223,7 @@
   <p class="msgbar-text" id="msgbar-text">Ready</p>
   <progress class="msgbar-progress" id="msgbar-progress" max="1" value="0" aria-labelledby="msgbar-text" hidden></progress>
   <time class="msgbar-time" id="msgbar-time"></time>
+  <span class="msgbar-instance" title="Instance · version">{{.Instance}} · {{.Version}}</span>
   <button type="button" class="msgbar-action" id="msgbar-action" hidden></button>
   <button type="button" class="msgbar-button" id="msgbar-history" aria-expanded="false" aria-controls="msgbar-log" disabled>
     <span class="icon icon-sm" aria-hidden="true" translate="no">history</span>

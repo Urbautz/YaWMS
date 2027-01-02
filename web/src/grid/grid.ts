@@ -48,7 +48,7 @@ import { copyText } from "./clipboard.ts";
 import { openColorRulesDialog } from "./colorrules.ts";
 import { cleanRules, rowColors, styleClass } from "./colors.ts";
 import { type ColumnLayout, openColumnDialog } from "./columns.ts";
-import { codesSummary, fieldTitle, formatCount, formatKey, formatValue, isNumeric, linkHref, numberInput, tableText } from "./format.ts";
+import { codesSummary, fieldTip, fieldTitle, formatCount, formatKey, formatValue, isNumeric, linkHref, numberInput, tableText } from "./format.ts";
 import { GridModel, type GroupNode, type Line, visibleRange } from "./model.ts";
 import { closeMenu, icon, iconButton, type MenuEntry, openMenu, separator } from "./popup.ts";
 import type { AggFn, Aggregates, ColorRule, DataSource, FieldDef, FilterGroup, Limits, Row, SortKey, ViewState } from "./types.ts";
@@ -571,7 +571,8 @@ export class YawmsGrid extends HTMLElement {
       const btn = document.createElement(this.fixedOrder ? "span" : "button");
       if (btn instanceof HTMLButtonElement) btn.type = "button";
       btn.className = this.fixedOrder ? "g-sort g-fixed" : "g-sort";
-      btn.title = this.fixedOrder ? fieldTitle(f) : `${fieldTitle(f)} — ${strings.sortHint}`;
+      // The title, the field's description below it, then how to sort.
+      btn.title = [fieldTitle(f), fieldTip(f), this.fixedOrder ? "" : strings.sortHint].filter(Boolean).join("\n");
       const t = document.createElement("span");
       t.className = "g-coltitle";
       t.textContent = f.title;

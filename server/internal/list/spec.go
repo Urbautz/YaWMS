@@ -176,8 +176,12 @@ type Field struct {
 	check func(string) string
 	// Default is the value of a new document's field, e.g. active: true.
 	Default any `json:"default,omitempty"`
-	// Description is a short help text for the detail form.
+	// Description is a short help text for the detail form, under the
+	// input while editing; also the tooltip where there is no Tip.
 	Description string `json:"description,omitempty"`
+	// Tip is the tooltip of the column title and of the label in the
+	// detail panel: what the field means (tips.go).
+	Tip string `json:"tip,omitempty"`
 	// RefersTo is the list whose documents the field names by their Key,
 	// e.g. a device's deviceType names a base.devicetype. A save is refused
 	// when no such document exists (ReasonNoReference). The list referred

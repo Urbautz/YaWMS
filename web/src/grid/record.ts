@@ -63,6 +63,7 @@ import {
   choiceOf,
   codesSummary,
   codeText,
+  fieldTip,
   fieldTitle,
   fieldUnit,
   formatTime,
@@ -149,7 +150,6 @@ export const strings = {
   no: "No",
   required: "required",
   version: (v: string) => `Version ${v}`,
-  noAccess: "You can view this record, but your role may not change it.",
   discard: "Discard your unsaved changes?",
   conflict: "Someone else changed this record after you opened it. Reload it to see the current state; your changes are not saved.",
   notFound: "This record no longer exists.",
@@ -737,12 +737,6 @@ export class YawmsRecord extends HTMLElement {
     submit.hidden = true;
     submit.tabIndex = -1;
     this.body.append(dl, submit);
-    if (this.mode === "view" && !this.cfg.canWrite && !this.asOf) {
-      const p = document.createElement("p");
-      p.className = "rec-help rec-readonly";
-      p.textContent = strings.noAccess;
-      this.body.append(p);
-    }
   }
 
   /** "Code · Name" of the shown record, or "New: list": for messages. */
@@ -1004,6 +998,8 @@ export class YawmsRecord extends HTMLElement {
     label.className = "rec-label";
     label.htmlFor = id;
     label.textContent = fieldTitle(f);
+    const tip = fieldTip(f);
+    if (tip) label.title = tip;
     const editing = this.mode !== "view" && this.editable().includes(f);
     if (editing && f.required) {
       const req = document.createElement("span");

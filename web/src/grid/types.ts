@@ -107,7 +107,10 @@ export interface FieldDef {
   transitions?: Record<string, string[]>;
   /** Value of a new record. */
   default?: Scalar;
+  /** Help under the input while editing; the tooltip where there is no tip. */
   description?: string;
+  /** The tooltip of the column title and the label in the detail panel: what the field means. */
+  tip?: string;
   /** The list whose records the field names by their key, e.g. base.devicetype. */
   refersTo?: string;
   /** Tables (rows, mltext): the sub-fields of a row, and at most so many rows. */

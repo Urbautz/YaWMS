@@ -30,7 +30,7 @@ func TestControlProtocol(t *testing.T) {
 	outR, outW := io.Pipe()
 	done := make(chan error, 1)
 	go func() {
-		done <- Run(context.Background(), &config.Config{RuntimeDir: dir}, slog.New(slog.DiscardHandler), "t1", inR, outW)
+		done <- Run(context.Background(), &config.Config{RuntimeDir: dir}, slog.New(slog.DiscardHandler), "t1", "test", inR, outW)
 		outW.Close()
 	}()
 	out := bufio.NewScanner(outR)
@@ -141,7 +141,7 @@ func TestParentGone(t *testing.T) {
 	outR, outW := io.Pipe()
 	done := make(chan error, 1)
 	go func() {
-		done <- Run(context.Background(), &config.Config{RuntimeDir: dir}, slog.New(slog.DiscardHandler), "t2", inR, outW)
+		done <- Run(context.Background(), &config.Config{RuntimeDir: dir}, slog.New(slog.DiscardHandler), "t2", "test", inR, outW)
 	}()
 	read(t, bufio.NewScanner(outR)) // ready
 	inW.Close()

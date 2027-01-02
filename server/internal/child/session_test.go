@@ -289,7 +289,7 @@ func startChild(t *testing.T) *testChild {
 	outR, outW := io.Pipe()
 	c := &testChild{t: t, enc: json.NewEncoder(inW), out: bufio.NewScanner(outR), done: make(chan error, 1)}
 	go func() {
-		c.done <- Run(context.Background(), &config.Config{RuntimeDir: dir}, slog.New(slog.DiscardHandler), "t", inR, outW)
+		c.done <- Run(context.Background(), &config.Config{RuntimeDir: dir, MongoDatabase: "yawms_test"}, slog.New(slog.DiscardHandler), "t", "1.2.3", inR, outW)
 		outW.Close()
 	}()
 	t.Cleanup(func() { inW.Close() }) // EOF stops the Child
@@ -430,7 +430,9 @@ func TestSessionFlow(t *testing.T) {
 		`initial-value="PICK" initial-label="Picker">`, `initial-value="FL-1" initial-label="Forklift 1">`,
 		`<p class="menu-popup-user">anna</p>`, `href="/password"`, `id="logout"`,
 		// tab rail, work area, message bar, and the start page of a new tab
-		`id="tablist" role="tablist"`, `id="tab-new"`, `<main class="workarea" id="main"`, `id="msgbar"`, `<template id="tab-start">`, `<template id="tab-function">`)
+		`id="tablist" role="tablist"`, `id="tab-new"`, `<main class="workarea" id="main"`, `id="msgbar"`, `<template id="tab-start">`, `<template id="tab-function">`,
+		// the instance and the version, in the message bar
+		`<span class="msgbar-instance" title="Instance · version">yawms_test · 1.2.3</span>`)
 	if strings.Contains(body, "{{") || strings.Contains(body, "login.css") {
 		t.Errorf("home: unexpanded template or card styles: %q", body)
 	}
