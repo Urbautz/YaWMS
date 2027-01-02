@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -52,6 +53,8 @@ type CodeName struct {
 
 // Selection is what the user works with in a session.
 type Selection struct {
+	// Warehouse is the warehouse the user works in; code AllWarehouses (name
+	// ""): all the user may work in.
 	Warehouse CodeName
 	Role      CodeName
 	Device    *CodeName // nil: no device
@@ -165,3 +168,17 @@ func updateSession(ctx context.Context, db *mongo.Database, sessionID string, up
 
 // millis truncates t to what MongoDB stores, so values read back compare equal.
 func millis(t time.Time) time.Time { return t.UTC().Truncate(time.Millisecond) }
+
+// Warehouses returns the warehouses a session with sel works in, for the
+// user's warehouses (base.user warehouses): the one chosen, if the user may
+// still work in it; with AllWarehouses all of the user's. [AccessAll]: all.
+func (sel Selection) Warehouses(user []string) []string {
+	all := slices.Equal(user, []string{AccessAll})
+	switch {
+	case sel.Warehouse.Code == AllWarehouses:
+		return append([]string{}, user...)
+	case all || slices.Contains(user, sel.Warehouse.Code):
+		return []string{sel.Warehouse.Code}
+	}
+	return []string{}
+}

@@ -1,0 +1,958 @@
+{
+  "name": "Locations",
+  "description": "Locations of 3 warehouses: a high rack and picking shelves of about 5000 locations each, all with measurements and five ranks, created and updated by the workflow MAINTAIN_LOCATIONS and the function Create and update locations",
+  "dropOnSuccess": true,
+  "records": [
+    {
+      "list": "base.warehouse",
+      "values": {
+        "code": "WH2",
+        "name": "Warehouse 2",
+        "timeZone": "Europe/Berlin",
+        "active": true,
+        "address.street": "Lagerweg",
+        "address.houseNumber": "2",
+        "address.postalCode": "20457",
+        "address.locality": "Hamburg",
+        "address.countryCode": "DE"
+      }
+    },
+    {
+      "list": "base.warehouse",
+      "values": {
+        "code": "WH3",
+        "name": "Warehouse 3",
+        "timeZone": "Europe/Berlin",
+        "active": true,
+        "address.street": "Lagerweg",
+        "address.houseNumber": "3",
+        "address.postalCode": "80331",
+        "address.locality": "München",
+        "address.countryCode": "DE"
+      }
+    }
+  ],
+  "roles": [{"code": "TOPOLOGY", "name": "Topology", "permissions": ["topology.*:*"], "allowedDeviceTypes": ["WEB"]}],
+  "users": [{"username": "admin", "password": "Test-admin-1"}, {"username": "topoclerk", "password": "Test-topo-1", "roles": ["TOPOLOGY"]}],
+  "steps": [
+    {"name": "step1", "title": "Purge the database: all objects except the base.* configuration", "action": "purge", "user": "admin", "role": "ADMIN"},
+    {
+      "name": "step2",
+      "title": "Create the location definitions (high rack and picking shelves of WH1, WH2 and WH3) and their five rankings each",
+      "action": "createRecords",
+      "user": "topoclerk",
+      "role": "TOPOLOGY",
+      "params": {
+        "records": [
+          {
+            "list": "base.locationdefinition",
+            "values": {
+              "code": "WH1-HR",
+              "warehouse": "WH1",
+              "description": "High rack of WH1",
+              "type": "palletRack",
+              "dimensions": [
+                {"name": "A", "charset": "numeric", "from": "01", "to": "10"},
+                {"name": "B", "charset": "numeric", "from": "001", "to": "050"},
+                {"name": "C", "charset": "numeric", "from": "01", "to": "10"}
+              ],
+              "format": "ABC",
+              "displayFormat": "A-B-C",
+              "storeInSelector": ["PALLETRACK"],
+              "checkCode": "num3",
+              "exceptions": [{"pattern": "**00109"}, {"pattern": "**00110"}],
+              "derivedDimensions": [
+                {"name": "W", "of": "A", "from": "01", "to": "02", "value": "01"},
+                {"name": "W", "of": "A", "from": "03", "to": "04", "value": "02"},
+                {"name": "W", "of": "A", "from": "05", "to": "06", "value": "03"},
+                {"name": "W", "of": "A", "from": "07", "to": "08", "value": "04"},
+                {"name": "W", "of": "A", "from": "09", "to": "10", "value": "05"}
+              ],
+              "groupPatterns": [
+                {"groupType": "measurements", "groupBy": "C"},
+                {"groupType": "weightLimit", "groupBy": "AB"},
+                {"groupType": "costing", "groupBy": "A"},
+                {"groupType": "deviceExclusive", "groupBy": "W"}
+              ],
+              "active": true
+            }
+          },
+          {
+            "list": "base.locationdefinition",
+            "values": {
+              "code": "WH1-PS",
+              "warehouse": "WH1",
+              "description": "Picking shelves of WH1",
+              "type": "pickingRack",
+              "dimensions": [
+                {"name": "P", "charset": "alpha", "from": "P", "to": "P"},
+                {"name": "A", "charset": "numeric", "from": "11", "to": "30"},
+                {"name": "B", "charset": "numeric", "from": "01", "to": "50"},
+                {"name": "C", "charset": "alpha", "from": "A", "to": "E"}
+              ],
+              "format": "PABC",
+              "displayFormat": "P-A-B-C",
+              "storeInSelector": ["PICKSHELF"],
+              "checkCode": "alnum6",
+              "exceptions": [{"pattern": "P30**E"}],
+              "groupPatterns": [
+                {"groupType": "measurements", "groupBy": "C"},
+                {"groupType": "dynamicWidth", "groupBy": "AB"},
+                {"groupType": "organisational", "groupBy": "A"}
+              ],
+              "active": true
+            }
+          },
+          {
+            "list": "base.locationdefinition",
+            "values": {
+              "code": "WH2-HR",
+              "warehouse": "WH2",
+              "description": "High rack of WH2",
+              "type": "palletRack",
+              "dimensions": [
+                {"name": "A", "charset": "numeric", "from": "01", "to": "10"},
+                {"name": "B", "charset": "numeric", "from": "001", "to": "050"},
+                {"name": "C", "charset": "numeric", "from": "01", "to": "10"}
+              ],
+              "format": "ABC",
+              "displayFormat": "A-B-C",
+              "storeInSelector": ["PALLETRACK"],
+              "checkCode": "num3",
+              "exceptions": [{"pattern": "**00109"}, {"pattern": "**00110"}],
+              "derivedDimensions": [
+                {"name": "W", "of": "A", "from": "01", "to": "02", "value": "01"},
+                {"name": "W", "of": "A", "from": "03", "to": "04", "value": "02"},
+                {"name": "W", "of": "A", "from": "05", "to": "06", "value": "03"},
+                {"name": "W", "of": "A", "from": "07", "to": "08", "value": "04"},
+                {"name": "W", "of": "A", "from": "09", "to": "10", "value": "05"}
+              ],
+              "groupPatterns": [
+                {"groupType": "measurements", "groupBy": "C"},
+                {"groupType": "weightLimit", "groupBy": "AB"},
+                {"groupType": "costing", "groupBy": "A"},
+                {"groupType": "deviceExclusive", "groupBy": "W"}
+              ],
+              "active": true
+            }
+          },
+          {
+            "list": "base.locationdefinition",
+            "values": {
+              "code": "WH2-PS",
+              "warehouse": "WH2",
+              "description": "Picking shelves of WH2",
+              "type": "pickingRack",
+              "dimensions": [
+                {"name": "P", "charset": "alpha", "from": "P", "to": "P"},
+                {"name": "A", "charset": "numeric", "from": "11", "to": "30"},
+                {"name": "B", "charset": "numeric", "from": "01", "to": "50"},
+                {"name": "C", "charset": "alpha", "from": "A", "to": "E"}
+              ],
+              "format": "PABC",
+              "displayFormat": "P-A-B-C",
+              "storeInSelector": ["PICKSHELF"],
+              "checkCode": "alnum6",
+              "exceptions": [{"pattern": "P30**E"}],
+              "groupPatterns": [
+                {"groupType": "measurements", "groupBy": "C"},
+                {"groupType": "dynamicWidth", "groupBy": "AB"},
+                {"groupType": "organisational", "groupBy": "A"}
+              ],
+              "active": true
+            }
+          },
+          {
+            "list": "base.locationdefinition",
+            "values": {
+              "code": "WH3-HR",
+              "warehouse": "WH3",
+              "description": "High rack of WH3",
+              "type": "palletRack",
+              "dimensions": [
+                {"name": "A", "charset": "numeric", "from": "01", "to": "10"},
+                {"name": "B", "charset": "numeric", "from": "001", "to": "050"},
+                {"name": "C", "charset": "numeric", "from": "01", "to": "10"}
+              ],
+              "format": "ABC",
+              "displayFormat": "A-B-C",
+              "storeInSelector": ["PALLETRACK"],
+              "checkCode": "num3",
+              "exceptions": [{"pattern": "**00109"}, {"pattern": "**00110"}],
+              "derivedDimensions": [
+                {"name": "W", "of": "A", "from": "01", "to": "02", "value": "01"},
+                {"name": "W", "of": "A", "from": "03", "to": "04", "value": "02"},
+                {"name": "W", "of": "A", "from": "05", "to": "06", "value": "03"},
+                {"name": "W", "of": "A", "from": "07", "to": "08", "value": "04"},
+                {"name": "W", "of": "A", "from": "09", "to": "10", "value": "05"}
+              ],
+              "groupPatterns": [
+                {"groupType": "measurements", "groupBy": "C"},
+                {"groupType": "weightLimit", "groupBy": "AB"},
+                {"groupType": "costing", "groupBy": "A"},
+                {"groupType": "deviceExclusive", "groupBy": "W"}
+              ],
+              "active": true
+            }
+          },
+          {
+            "list": "base.locationdefinition",
+            "values": {
+              "code": "WH3-PS",
+              "warehouse": "WH3",
+              "description": "Picking shelves of WH3",
+              "type": "pickingRack",
+              "dimensions": [
+                {"name": "P", "charset": "alpha", "from": "P", "to": "P"},
+                {"name": "A", "charset": "numeric", "from": "11", "to": "30"},
+                {"name": "B", "charset": "numeric", "from": "01", "to": "50"},
+                {"name": "C", "charset": "alpha", "from": "A", "to": "E"}
+              ],
+              "format": "PABC",
+              "displayFormat": "P-A-B-C",
+              "storeInSelector": ["PICKSHELF"],
+              "checkCode": "alnum6",
+              "exceptions": [{"pattern": "P30**E"}],
+              "groupPatterns": [
+                {"groupType": "measurements", "groupBy": "C"},
+                {"groupType": "dynamicWidth", "groupBy": "AB"},
+                {"groupType": "organisational", "groupBy": "A"}
+              ],
+              "active": true
+            }
+          },
+          {
+            "list": "base.locationranking",
+            "values": {
+              "definition": "WH1-HR",
+              "rankingType": "pick",
+              "method": "sorting",
+              "sorting": [
+                {"dimension": "W", "desc": false, "alternate": true},
+                {"dimension": "B", "desc": false},
+                {"dimension": "A", "desc": false},
+                {"dimension": "C", "desc": false}
+              ],
+              "active": true
+            }
+          },
+          {
+            "list": "base.locationranking",
+            "values": {
+              "definition": "WH1-HR",
+              "rankingType": "abcA",
+              "method": "sorting",
+              "sorting": [{"dimension": "C", "desc": false}, {"dimension": "B", "desc": false}],
+              "active": true
+            }
+          },
+          {
+            "list": "base.locationranking",
+            "values": {
+              "definition": "WH1-HR",
+              "rankingType": "abcB",
+              "method": "sorting",
+              "sorting": [{"dimension": "B", "desc": false}, {"dimension": "C", "desc": false}],
+              "active": true
+            }
+          },
+          {
+            "list": "base.locationranking",
+            "values": {
+              "definition": "WH1-HR",
+              "rankingType": "abcC",
+              "method": "sorting",
+              "sorting": [{"dimension": "C", "desc": true}, {"dimension": "B", "desc": true}],
+              "active": true
+            }
+          },
+          {
+            "list": "base.locationranking",
+            "values": {
+              "definition": "WH1-HR",
+              "rankingType": "inventory",
+              "method": "weighted",
+              "weighted": [{"property": "C", "weight": 10}, {"property": "B", "weight": 1}],
+              "active": true
+            }
+          },
+          {
+            "list": "base.locationranking",
+            "values": {
+              "definition": "WH1-PS",
+              "rankingType": "pick",
+              "method": "sorting",
+              "sorting": [{"dimension": "A", "desc": false}, {"dimension": "B", "desc": false}, {"dimension": "C", "desc": false}],
+              "active": true
+            }
+          },
+          {
+            "list": "base.locationranking",
+            "values": {
+              "definition": "WH1-PS",
+              "rankingType": "abcA",
+              "method": "sorting",
+              "sorting": [{"dimension": "C", "desc": false}, {"dimension": "A", "desc": false}, {"dimension": "B", "desc": false}],
+              "active": true
+            }
+          },
+          {
+            "list": "base.locationranking",
+            "values": {
+              "definition": "WH1-PS",
+              "rankingType": "abcB",
+              "method": "sorting",
+              "sorting": [{"dimension": "A", "desc": false}, {"dimension": "C", "desc": false}, {"dimension": "B", "desc": false}],
+              "active": true
+            }
+          },
+          {
+            "list": "base.locationranking",
+            "values": {
+              "definition": "WH1-PS",
+              "rankingType": "abcC",
+              "method": "sorting",
+              "sorting": [{"dimension": "C", "desc": true}, {"dimension": "A", "desc": true}, {"dimension": "B", "desc": true}],
+              "active": true
+            }
+          },
+          {
+            "list": "base.locationranking",
+            "values": {
+              "definition": "WH1-PS",
+              "rankingType": "inventory",
+              "method": "weighted",
+              "weighted": [{"property": "A", "weight": 1000}, {"property": "heightMm", "weight": 1}],
+              "active": true
+            }
+          },
+          {
+            "list": "base.locationranking",
+            "values": {
+              "definition": "WH2-HR",
+              "rankingType": "pick",
+              "method": "sorting",
+              "sorting": [
+                {"dimension": "W", "desc": false, "alternate": true},
+                {"dimension": "B", "desc": false},
+                {"dimension": "A", "desc": false},
+                {"dimension": "C", "desc": false}
+              ],
+              "active": true
+            }
+          },
+          {
+            "list": "base.locationranking",
+            "values": {
+              "definition": "WH2-HR",
+              "rankingType": "abcA",
+              "method": "sorting",
+              "sorting": [{"dimension": "C", "desc": false}, {"dimension": "B", "desc": false}],
+              "active": true
+            }
+          },
+          {
+            "list": "base.locationranking",
+            "values": {
+              "definition": "WH2-HR",
+              "rankingType": "abcB",
+              "method": "sorting",
+              "sorting": [{"dimension": "B", "desc": false}, {"dimension": "C", "desc": false}],
+              "active": true
+            }
+          },
+          {
+            "list": "base.locationranking",
+            "values": {
+              "definition": "WH2-HR",
+              "rankingType": "abcC",
+              "method": "sorting",
+              "sorting": [{"dimension": "C", "desc": true}, {"dimension": "B", "desc": true}],
+              "active": true
+            }
+          },
+          {
+            "list": "base.locationranking",
+            "values": {
+              "definition": "WH2-HR",
+              "rankingType": "inventory",
+              "method": "weighted",
+              "weighted": [{"property": "C", "weight": 10}, {"property": "B", "weight": 1}],
+              "active": true
+            }
+          },
+          {
+            "list": "base.locationranking",
+            "values": {
+              "definition": "WH2-PS",
+              "rankingType": "pick",
+              "method": "sorting",
+              "sorting": [{"dimension": "A", "desc": false}, {"dimension": "B", "desc": false}, {"dimension": "C", "desc": false}],
+              "active": true
+            }
+          },
+          {
+            "list": "base.locationranking",
+            "values": {
+              "definition": "WH2-PS",
+              "rankingType": "abcA",
+              "method": "sorting",
+              "sorting": [{"dimension": "C", "desc": false}, {"dimension": "A", "desc": false}, {"dimension": "B", "desc": false}],
+              "active": true
+            }
+          },
+          {
+            "list": "base.locationranking",
+            "values": {
+              "definition": "WH2-PS",
+              "rankingType": "abcB",
+              "method": "sorting",
+              "sorting": [{"dimension": "A", "desc": false}, {"dimension": "C", "desc": false}, {"dimension": "B", "desc": false}],
+              "active": true
+            }
+          },
+          {
+            "list": "base.locationranking",
+            "values": {
+              "definition": "WH2-PS",
+              "rankingType": "abcC",
+              "method": "sorting",
+              "sorting": [{"dimension": "C", "desc": true}, {"dimension": "A", "desc": true}, {"dimension": "B", "desc": true}],
+              "active": true
+            }
+          },
+          {
+            "list": "base.locationranking",
+            "values": {
+              "definition": "WH2-PS",
+              "rankingType": "inventory",
+              "method": "weighted",
+              "weighted": [{"property": "A", "weight": 1000}, {"property": "heightMm", "weight": 1}],
+              "active": true
+            }
+          },
+          {
+            "list": "base.locationranking",
+            "values": {
+              "definition": "WH3-HR",
+              "rankingType": "pick",
+              "method": "sorting",
+              "sorting": [
+                {"dimension": "W", "desc": false, "alternate": true},
+                {"dimension": "B", "desc": false},
+                {"dimension": "A", "desc": false},
+                {"dimension": "C", "desc": false}
+              ],
+              "active": true
+            }
+          },
+          {
+            "list": "base.locationranking",
+            "values": {
+              "definition": "WH3-HR",
+              "rankingType": "abcA",
+              "method": "sorting",
+              "sorting": [{"dimension": "C", "desc": false}, {"dimension": "B", "desc": false}],
+              "active": true
+            }
+          },
+          {
+            "list": "base.locationranking",
+            "values": {
+              "definition": "WH3-HR",
+              "rankingType": "abcB",
+              "method": "sorting",
+              "sorting": [{"dimension": "B", "desc": false}, {"dimension": "C", "desc": false}],
+              "active": true
+            }
+          },
+          {
+            "list": "base.locationranking",
+            "values": {
+              "definition": "WH3-HR",
+              "rankingType": "abcC",
+              "method": "sorting",
+              "sorting": [{"dimension": "C", "desc": true}, {"dimension": "B", "desc": true}],
+              "active": true
+            }
+          },
+          {
+            "list": "base.locationranking",
+            "values": {
+              "definition": "WH3-HR",
+              "rankingType": "inventory",
+              "method": "weighted",
+              "weighted": [{"property": "C", "weight": 10}, {"property": "B", "weight": 1}],
+              "active": true
+            }
+          },
+          {
+            "list": "base.locationranking",
+            "values": {
+              "definition": "WH3-PS",
+              "rankingType": "pick",
+              "method": "sorting",
+              "sorting": [{"dimension": "A", "desc": false}, {"dimension": "B", "desc": false}, {"dimension": "C", "desc": false}],
+              "active": true
+            }
+          },
+          {
+            "list": "base.locationranking",
+            "values": {
+              "definition": "WH3-PS",
+              "rankingType": "abcA",
+              "method": "sorting",
+              "sorting": [{"dimension": "C", "desc": false}, {"dimension": "A", "desc": false}, {"dimension": "B", "desc": false}],
+              "active": true
+            }
+          },
+          {
+            "list": "base.locationranking",
+            "values": {
+              "definition": "WH3-PS",
+              "rankingType": "abcB",
+              "method": "sorting",
+              "sorting": [{"dimension": "A", "desc": false}, {"dimension": "C", "desc": false}, {"dimension": "B", "desc": false}],
+              "active": true
+            }
+          },
+          {
+            "list": "base.locationranking",
+            "values": {
+              "definition": "WH3-PS",
+              "rankingType": "abcC",
+              "method": "sorting",
+              "sorting": [{"dimension": "C", "desc": true}, {"dimension": "A", "desc": true}, {"dimension": "B", "desc": true}],
+              "active": true
+            }
+          },
+          {
+            "list": "base.locationranking",
+            "values": {
+              "definition": "WH3-PS",
+              "rankingType": "inventory",
+              "method": "weighted",
+              "weighted": [{"property": "A", "weight": 1000}, {"property": "heightMm", "weight": 1}],
+              "active": true
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "step3",
+      "title": "Wait for the workflow MAINTAIN_LOCATIONS",
+      "action": "locations.wait",
+      "user": "topoclerk",
+      "role": "TOPOLOGY",
+      "params": {"timeout": "5m", "runs": 36}
+    },
+    {
+      "name": "step4",
+      "title": "Set the measurements of the high racks: per level, the first one higher",
+      "action": "locations.changeGroups",
+      "user": "topoclerk",
+      "role": "TOPOLOGY",
+      "params": {
+        "definitions": ["WH1-HR", "WH2-HR", "WH3-HR"],
+        "groupType": "measurements",
+        "values": {"lengthMm": 1200, "widthMm": 950},
+        "bySuffix": {
+          "01": {"heightMm": 2000},
+          "02": {"heightMm": 1600},
+          "03": {"heightMm": 1600},
+          "04": {"heightMm": 1600},
+          "05": {"heightMm": 1600},
+          "06": {"heightMm": 1600},
+          "07": {"heightMm": 1600},
+          "08": {"heightMm": 1600},
+          "09": {"heightMm": 1600},
+          "10": {"heightMm": 1600}
+        }
+      }
+    },
+    {
+      "name": "step5",
+      "title": "Set the measurements of the picking shelves: per level",
+      "action": "locations.changeGroups",
+      "user": "topoclerk",
+      "role": "TOPOLOGY",
+      "params": {
+        "definitions": ["WH1-PS", "WH2-PS", "WH3-PS"],
+        "groupType": "measurements",
+        "values": {"lengthMm": 600, "widthMm": 400},
+        "bySuffix": {"A": {"heightMm": 450}, "B": {"heightMm": 400}, "C": {"heightMm": 350}, "D": {"heightMm": 350}, "E": {"heightMm": 300}}
+      }
+    },
+    {
+      "name": "step6",
+      "title": "Wait for the workflow MAINTAIN_LOCATIONS",
+      "action": "locations.wait",
+      "user": "topoclerk",
+      "role": "TOPOLOGY",
+      "params": {"timeout": "5m", "runs": 81}
+    },
+    {
+      "name": "step7",
+      "title": "Check the locations: all with measurements and all five ranks, their groups and check codes",
+      "action": "locations.check",
+      "user": "topoclerk",
+      "role": "TOPOLOGY",
+      "params": {
+        "definitions": {
+          "WH1-HR": {
+            "active": 4980,
+            "inactive": 0,
+            "groups": {"measurements": 10, "weightLimit": 500, "costing": 10, "deviceExclusive": 5},
+            "inactiveGroups": 0,
+            "ranks": {"abcA": 4980, "abcB": 4980, "abcC": 4980, "inventory": 4980, "pick": 4980},
+            "fields": ["lengthMm", "widthMm", "heightMm"],
+            "samples": [
+              {"code": "0100101", "display": "01-001-01", "ranks": {"pick": 1, "abcA": 1, "abcB": 1, "inventory": 1}},
+              {"code": "0100102", "ranks": {"pick": 2, "abcA": 501, "abcB": 11}},
+              {"code": "0200101", "ranks": {"pick": 9}},
+              {"code": "0305001", "ranks": {"pick": 997}},
+              {"code": "0300101", "ranks": {"pick": 1977}},
+              {"code": "0200101", "ranks": {"abcA": 2, "abcB": 2}},
+              {"code": "0100201", "ranks": {"inventory": 11}},
+              {"code": "0105010", "ranks": {"abcC": 1}},
+              {"code": "0205010", "ranks": {"abcC": 2}},
+              {"code": "0100109", "missing": true},
+              {"code": "1000110", "missing": true},
+              {"code": "1005010", "display": "10-050-10", "ranks": {"pick": 4980}}
+            ]
+          },
+          "WH1-PS": {
+            "active": 4950,
+            "inactive": 0,
+            "groups": {"measurements": 5, "dynamicWidth": 1000, "organisational": 20},
+            "inactiveGroups": 0,
+            "ranks": {"abcA": 4950, "abcB": 4950, "abcC": 4950, "inventory": 4950, "pick": 4950},
+            "fields": ["lengthMm", "widthMm", "heightMm"],
+            "samples": [
+              {"code": "P1101A", "display": "P-11-01-A", "ranks": {"pick": 1, "abcA": 1, "abcB": 1}},
+              {"code": "P1101B", "ranks": {"pick": 2, "abcA": 1001, "abcB": 51}},
+              {"code": "P1102A", "ranks": {"abcA": 2, "abcB": 2}},
+              {"code": "P2950E", "ranks": {"abcC": 1}},
+              {"code": "P1101E", "ranks": {"inventory": 1}},
+              {"code": "P1102E", "ranks": {"inventory": 2}},
+              {"code": "P1101C", "ranks": {"inventory": 51}},
+              {"code": "P3001E", "missing": true},
+              {"code": "P3050D", "display": "P-30-50-D", "ranks": {"pick": 4950}}
+            ]
+          },
+          "WH2-HR": {
+            "active": 4980,
+            "inactive": 0,
+            "groups": {"measurements": 10, "weightLimit": 500, "costing": 10, "deviceExclusive": 5},
+            "inactiveGroups": 0,
+            "ranks": {"abcA": 4980, "abcB": 4980, "abcC": 4980, "inventory": 4980, "pick": 4980},
+            "fields": ["lengthMm", "widthMm", "heightMm"],
+            "samples": [
+              {"code": "0100101", "display": "01-001-01", "ranks": {"pick": 1, "abcA": 1, "abcB": 1, "inventory": 1}},
+              {"code": "0100102", "ranks": {"pick": 2, "abcA": 501, "abcB": 11}},
+              {"code": "0200101", "ranks": {"pick": 9}},
+              {"code": "0305001", "ranks": {"pick": 997}},
+              {"code": "0300101", "ranks": {"pick": 1977}},
+              {"code": "0200101", "ranks": {"abcA": 2, "abcB": 2}},
+              {"code": "0100201", "ranks": {"inventory": 11}},
+              {"code": "0105010", "ranks": {"abcC": 1}},
+              {"code": "0205010", "ranks": {"abcC": 2}},
+              {"code": "0100109", "missing": true},
+              {"code": "1000110", "missing": true},
+              {"code": "1005010", "display": "10-050-10", "ranks": {"pick": 4980}}
+            ]
+          },
+          "WH2-PS": {
+            "active": 4950,
+            "inactive": 0,
+            "groups": {"measurements": 5, "dynamicWidth": 1000, "organisational": 20},
+            "inactiveGroups": 0,
+            "ranks": {"abcA": 4950, "abcB": 4950, "abcC": 4950, "inventory": 4950, "pick": 4950},
+            "fields": ["lengthMm", "widthMm", "heightMm"],
+            "samples": [
+              {"code": "P1101A", "display": "P-11-01-A", "ranks": {"pick": 1, "abcA": 1, "abcB": 1}},
+              {"code": "P1101B", "ranks": {"pick": 2, "abcA": 1001, "abcB": 51}},
+              {"code": "P1102A", "ranks": {"abcA": 2, "abcB": 2}},
+              {"code": "P2950E", "ranks": {"abcC": 1}},
+              {"code": "P1101E", "ranks": {"inventory": 1}},
+              {"code": "P1102E", "ranks": {"inventory": 2}},
+              {"code": "P1101C", "ranks": {"inventory": 51}},
+              {"code": "P3001E", "missing": true},
+              {"code": "P3050D", "display": "P-30-50-D", "ranks": {"pick": 4950}}
+            ]
+          },
+          "WH3-HR": {
+            "active": 4980,
+            "inactive": 0,
+            "groups": {"measurements": 10, "weightLimit": 500, "costing": 10, "deviceExclusive": 5},
+            "inactiveGroups": 0,
+            "ranks": {"abcA": 4980, "abcB": 4980, "abcC": 4980, "inventory": 4980, "pick": 4980},
+            "fields": ["lengthMm", "widthMm", "heightMm"],
+            "samples": [
+              {"code": "0100101", "display": "01-001-01", "ranks": {"pick": 1, "abcA": 1, "abcB": 1, "inventory": 1}},
+              {"code": "0100102", "ranks": {"pick": 2, "abcA": 501, "abcB": 11}},
+              {"code": "0200101", "ranks": {"pick": 9}},
+              {"code": "0305001", "ranks": {"pick": 997}},
+              {"code": "0300101", "ranks": {"pick": 1977}},
+              {"code": "0200101", "ranks": {"abcA": 2, "abcB": 2}},
+              {"code": "0100201", "ranks": {"inventory": 11}},
+              {"code": "0105010", "ranks": {"abcC": 1}},
+              {"code": "0205010", "ranks": {"abcC": 2}},
+              {"code": "0100109", "missing": true},
+              {"code": "1000110", "missing": true},
+              {"code": "1005010", "display": "10-050-10", "ranks": {"pick": 4980}}
+            ]
+          },
+          "WH3-PS": {
+            "active": 4950,
+            "inactive": 0,
+            "groups": {"measurements": 5, "dynamicWidth": 1000, "organisational": 20},
+            "inactiveGroups": 0,
+            "ranks": {"abcA": 4950, "abcB": 4950, "abcC": 4950, "inventory": 4950, "pick": 4950},
+            "fields": ["lengthMm", "widthMm", "heightMm"],
+            "samples": [
+              {"code": "P1101A", "display": "P-11-01-A", "ranks": {"pick": 1, "abcA": 1, "abcB": 1}},
+              {"code": "P1101B", "ranks": {"pick": 2, "abcA": 1001, "abcB": 51}},
+              {"code": "P1102A", "ranks": {"abcA": 2, "abcB": 2}},
+              {"code": "P2950E", "ranks": {"abcC": 1}},
+              {"code": "P1101E", "ranks": {"inventory": 1}},
+              {"code": "P1102E", "ranks": {"inventory": 2}},
+              {"code": "P1101C", "ranks": {"inventory": 51}},
+              {"code": "P3001E", "missing": true},
+              {"code": "P3050D", "display": "P-30-50-D", "ranks": {"pick": 4950}}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "step8",
+      "title": "Run Create and update locations on all definitions: nothing changes",
+      "action": "locations.function",
+      "user": "topoclerk",
+      "role": "TOPOLOGY",
+      "params": {"definitions": ["WH1-HR", "WH1-PS", "WH2-HR", "WH2-PS", "WH3-HR", "WH3-PS"], "report": "locations: 0 created, 0 updated, "}
+    },
+    {
+      "name": "step9",
+      "title": "Shorten the columns of WH1-HR to 001–045",
+      "action": "locations.change",
+      "user": "topoclerk",
+      "role": "TOPOLOGY",
+      "params": {
+        "list": "base.locationdefinition",
+        "find": {"code": "WH1-HR"},
+        "values": {
+          "dimensions": [
+            {"name": "A", "charset": "numeric", "from": "01", "to": "10"},
+            {"name": "B", "charset": "numeric", "from": "001", "to": "045"},
+            {"name": "C", "charset": "numeric", "from": "01", "to": "10"}
+          ]
+        }
+      }
+    },
+    {
+      "name": "step10",
+      "title": "Wait for the workflow MAINTAIN_LOCATIONS",
+      "action": "locations.wait",
+      "user": "topoclerk",
+      "role": "TOPOLOGY",
+      "params": {"timeout": "5m", "runs": 82}
+    },
+    {
+      "name": "step11",
+      "title": "Check WH1-HR: columns 046–050 inactive, their groups too; WH2-HR unchanged",
+      "action": "locations.check",
+      "user": "topoclerk",
+      "role": "TOPOLOGY",
+      "params": {
+        "definitions": {
+          "WH1-HR": {
+            "active": 4480,
+            "inactive": 500,
+            "groups": {"measurements": 10, "weightLimit": 450, "costing": 10, "deviceExclusive": 5},
+            "inactiveGroups": 50,
+            "ranks": {"abcA": 4480, "abcB": 4480, "abcC": 4480, "inventory": 4480, "pick": 4480},
+            "fields": ["lengthMm", "widthMm", "heightMm"],
+            "samples": [
+              {"code": "0100101", "ranks": {"pick": 1, "abcA": 1, "abcB": 1, "inventory": 1}},
+              {"code": "0100102", "ranks": {"abcA": 451}},
+              {"code": "0304501", "ranks": {"pick": 897}},
+              {"code": "0104510", "ranks": {"abcC": 1}},
+              {"code": "1004510", "display": "10-045-10", "ranks": {"pick": 4480}},
+              {"code": "0104601", "inactive": true, "ranks": {"abcA": 0, "abcB": 0, "abcC": 0, "inventory": 0, "pick": 0}},
+              {"code": "1005010", "inactive": true, "ranks": {"pick": 0}}
+            ]
+          },
+          "WH2-HR": {
+            "active": 4980,
+            "inactive": 0,
+            "groups": {"measurements": 10, "weightLimit": 500, "costing": 10, "deviceExclusive": 5},
+            "inactiveGroups": 0,
+            "ranks": {"abcA": 4980, "abcB": 4980, "abcC": 4980, "inventory": 4980, "pick": 4980},
+            "fields": ["lengthMm", "widthMm", "heightMm"],
+            "samples": [
+              {"code": "0100101", "display": "01-001-01", "ranks": {"pick": 1, "abcA": 1, "abcB": 1, "inventory": 1}},
+              {"code": "0100102", "ranks": {"pick": 2, "abcA": 501, "abcB": 11}},
+              {"code": "0200101", "ranks": {"pick": 9}},
+              {"code": "0305001", "ranks": {"pick": 997}},
+              {"code": "0300101", "ranks": {"pick": 1977}},
+              {"code": "0200101", "ranks": {"abcA": 2, "abcB": 2}},
+              {"code": "0100201", "ranks": {"inventory": 11}},
+              {"code": "0105010", "ranks": {"abcC": 1}},
+              {"code": "0205010", "ranks": {"abcC": 2}},
+              {"code": "0100109", "missing": true},
+              {"code": "1000110", "missing": true},
+              {"code": "1005010", "display": "10-050-10", "ranks": {"pick": 4980}}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "step12",
+      "title": "Raise the first level of WH1-HR (measurements group WH1-HR-M-01)",
+      "action": "locations.change",
+      "user": "topoclerk",
+      "role": "TOPOLOGY",
+      "params": {"list": "mas.locationgroup", "find": {"code": "WH1-HR-M-01"}, "values": {"heightMm": 2100}}
+    },
+    {
+      "name": "step13",
+      "title": "Wait for the workflow MAINTAIN_LOCATIONS",
+      "action": "locations.wait",
+      "user": "topoclerk",
+      "role": "TOPOLOGY",
+      "params": {"timeout": "5m", "runs": 83}
+    },
+    {
+      "name": "step14",
+      "title": "Check that the height is copied to the active locations of the group",
+      "action": "locations.check",
+      "user": "topoclerk",
+      "role": "TOPOLOGY",
+      "params": {
+        "definitions": {
+          "WH1-HR": {
+            "active": 4480,
+            "inactive": 500,
+            "groups": {"measurements": 10, "weightLimit": 450, "costing": 10, "deviceExclusive": 5},
+            "inactiveGroups": 50,
+            "ranks": {"abcA": 4480, "abcB": 4480, "abcC": 4480, "inventory": 4480, "pick": 4480},
+            "fields": ["lengthMm", "widthMm", "heightMm"],
+            "samples": [
+              {"code": "0100101", "ranks": {"pick": 1, "abcA": 1, "abcB": 1, "inventory": 1}},
+              {"code": "0100102", "ranks": {"abcA": 451}},
+              {"code": "0304501", "ranks": {"pick": 897}},
+              {"code": "0104510", "ranks": {"abcC": 1}},
+              {"code": "1004510", "display": "10-045-10", "ranks": {"pick": 4480}},
+              {"code": "0104601", "inactive": true, "ranks": {"abcA": 0, "abcB": 0, "abcC": 0, "inventory": 0, "pick": 0}},
+              {"code": "1005010", "inactive": true, "ranks": {"pick": 0}}
+            ],
+            "copied": [{"group": "WH1-HR-M-01", "field": "heightMm", "value": 2100, "locations": 450}]
+          }
+        }
+      }
+    },
+    {
+      "name": "step15",
+      "title": "Reverse the pick ranking of WH1-HR",
+      "action": "locations.change",
+      "user": "topoclerk",
+      "role": "TOPOLOGY",
+      "params": {
+        "list": "base.locationranking",
+        "find": {"definition": "WH1-HR", "rankingType": "pick"},
+        "values": {"sorting": [{"dimension": "A", "desc": true}, {"dimension": "B", "desc": true}, {"dimension": "C", "desc": true}]}
+      }
+    },
+    {
+      "name": "step16",
+      "title": "Wait for the workflow MAINTAIN_LOCATIONS",
+      "action": "locations.wait",
+      "user": "topoclerk",
+      "role": "TOPOLOGY",
+      "params": {"timeout": "5m", "runs": 84}
+    },
+    {
+      "name": "step17",
+      "title": "Check the reversed pick ranks",
+      "action": "locations.check",
+      "user": "topoclerk",
+      "role": "TOPOLOGY",
+      "params": {
+        "definitions": {
+          "WH1-HR": {
+            "active": 4480,
+            "inactive": 500,
+            "groups": {"measurements": 10, "weightLimit": 450, "costing": 10, "deviceExclusive": 5},
+            "inactiveGroups": 50,
+            "ranks": {"abcA": 4480, "abcB": 4480, "abcC": 4480, "inventory": 4480, "pick": 4480},
+            "fields": ["lengthMm", "widthMm", "heightMm"],
+            "samples": [
+              {"code": "1004510", "ranks": {"pick": 1}},
+              {"code": "1004509", "ranks": {"pick": 2}},
+              {"code": "0100101", "ranks": {"pick": 4480, "abcA": 1}}
+            ],
+            "copied": [{"group": "WH1-HR-M-01", "field": "heightMm", "value": 2100, "locations": 450}]
+          }
+        }
+      }
+    },
+    {
+      "name": "step18",
+      "title": "Give the rows 09 and 10 of WH1-HR a walkway each",
+      "action": "locations.change",
+      "user": "topoclerk",
+      "role": "TOPOLOGY",
+      "params": {
+        "list": "base.locationdefinition",
+        "find": {"code": "WH1-HR"},
+        "values": {
+          "derivedDimensions": [
+            {"name": "W", "of": "A", "from": "01", "to": "02", "value": "01"},
+            {"name": "W", "of": "A", "from": "03", "to": "04", "value": "02"},
+            {"name": "W", "of": "A", "from": "05", "to": "06", "value": "03"},
+            {"name": "W", "of": "A", "from": "07", "to": "08", "value": "04"},
+            {"name": "W", "of": "A", "from": "09", "to": "09", "value": "05"},
+            {"name": "W", "of": "A", "from": "10", "to": "10", "value": "06"}
+          ]
+        }
+      }
+    },
+    {
+      "name": "step19",
+      "title": "Wait for the workflow MAINTAIN_LOCATIONS",
+      "action": "locations.wait",
+      "user": "topoclerk",
+      "role": "TOPOLOGY",
+      "params": {"timeout": "5m", "runs": 85}
+    },
+    {
+      "name": "step20",
+      "title": "Check WH1-HR: six walkways, six device groups",
+      "action": "locations.check",
+      "user": "topoclerk",
+      "role": "TOPOLOGY",
+      "params": {
+        "definitions": {
+          "WH1-HR": {
+            "active": 4480,
+            "inactive": 500,
+            "groups": {"measurements": 10, "weightLimit": 450, "costing": 10, "deviceExclusive": 6},
+            "inactiveGroups": 50,
+            "ranks": {"abcA": 4480, "abcB": 4480, "abcC": 4480, "inventory": 4480, "pick": 4480},
+            "fields": ["lengthMm", "widthMm", "heightMm"],
+            "samples": [
+              {"code": "1004510", "ranks": {"pick": 1}},
+              {"code": "1004509", "ranks": {"pick": 2}},
+              {"code": "0100101", "ranks": {"pick": 4480, "abcA": 1}}
+            ],
+            "copied": [{"group": "WH1-HR-M-01", "field": "heightMm", "value": 2100, "locations": 450}]
+          }
+        }
+      }
+    }
+  ]
+}

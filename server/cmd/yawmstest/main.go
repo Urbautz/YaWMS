@@ -52,7 +52,7 @@ func run(args []string) int {
 	test := fs.String("test", "", "the test to run, or all")
 	var bps breakpoints
 	fs.Var(&bps, "b", "pause before this step (repeatable, or a comma list)")
-	list := fs.Bool("list", false, "list the tests and their steps")
+	list := fs.Bool("list", false, "list the tests; with a test name after it, its steps")
 	drop := fs.Bool("drop", false, "drop the databases the test left (with -test), then exit")
 	port := fs.Int("port", 8793, "HTTP port of the test instance")
 	keep := fs.Bool("keep", false, "never drop the test database")
@@ -62,7 +62,7 @@ func run(args []string) int {
 	yawms := fs.String("yawms", "", "path of yawms.exe (default: next to yawmstest)")
 	fs.Usage = func() {
 		fmt.Fprint(fs.Output(), `Usage: yawmstest -test <name>|all [-b <step>]… [flags]
-       yawmstest -list
+       yawmstest -list [<name>]
        yawmstest -drop -test <name>|all
 
 Runs scenario tests against a yawms instance on a database of their own
@@ -79,7 +79,7 @@ Flags:
 		}
 		return exitUsage
 	}
-	if fs.NArg() > 0 || (*test == "" && !*list) {
+	if (fs.NArg() > 0 && !*list) || fs.NArg() > 1 || (*test == "" && !*list) {
 		fs.Usage()
 		return exitUsage
 	}
@@ -99,13 +99,11 @@ Flags:
 		return exitUsage
 	}
 	if *list {
-		for _, t := range tests {
-			fmt.Printf("%s  %s\n", t.Name, t.Description)
-			for _, s := range t.StepNames() {
-				fmt.Printf("    %s\n", s)
-			}
+		name := fs.Arg(0)
+		if name == "" {
+			name = *test
 		}
-		return exitOK
+		return listTests(tests, name, testsDir)
 	}
 
 	var chosen []*yawmstest.Test
@@ -203,4 +201,39 @@ Flags:
 
 func needsInstance(tests []*yawmstest.Test) bool {
 	return slices.ContainsFunc(tests, func(t *yawmstest.Test) bool { return t.HasInstance() })
+}
+
+// listTests prints the tests with their descriptions; with name, the steps
+// of that test with their titles instead.
+func listTests(tests []*yawmstest.Test, name, testsDir string) int {
+	if name == "" {
+		w := 0
+		for _, t := range tests {
+			w = max(w, len(t.Name))
+		}
+		for _, t := range tests {
+			fmt.Printf("%-*s  %s\n", w, t.Name, t.Description)
+		}
+		return exitOK
+	}
+	i := slices.IndexFunc(tests, func(t *yawmstest.Test) bool { return strings.EqualFold(t.Name, name) })
+	if i < 0 {
+		fmt.Fprintf(os.Stderr, "yawmstest: no test %q in %s (see -list)\n", name, testsDir)
+		return exitUsage
+	}
+	t := tests[i]
+	fmt.Printf("%s  %s\n", t.Name, t.Description)
+	titles := map[string]string{yawmstest.SetupStep: "Create the users and roles of the test"}
+	for _, s := range t.Steps {
+		titles[s.Name] = s.Title
+	}
+	names := t.StepNames()
+	w := 0
+	for _, n := range names {
+		w = max(w, len(n))
+	}
+	for _, n := range names {
+		fmt.Printf("  %-*s  %s\n", w, n, titles[n])
+	}
+	return exitOK
 }

@@ -72,13 +72,16 @@ func verifyStepTree(ctx context.Context, en *Engine, id bson.ObjectID, r Row) (m
 
 	typ, _ := r["type"].(string)
 	for _, t := range triggers {
-		if (t.Event == store.EventCycle) != (typ == store.StepJob) {
+		if t.Event == store.EventCycle && typ != store.StepJob {
 			errs["type"] = ReasonInvalid
 		}
 	}
 	if typ == store.StepJob {
 		if slices.ContainsFunc(docs, func(d wfStepDoc) bool { return code != "" && d.Parent == code }) {
 			errs["type"] = ReasonInUse
+		}
+		if p, _ := r["parent"].(string); p != "" {
+			errs["parent"] = ReasonInvalid // never in a loop
 		}
 		return errs, nil
 	}

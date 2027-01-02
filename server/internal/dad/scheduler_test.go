@@ -7,8 +7,11 @@ import (
 	"maps"
 	"slices"
 	"testing"
+	"sync"
 	"testing/synctest"
 	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 
 	"github.com/Urbautz/YaWMS/server/internal/store"
 )
@@ -143,5 +146,52 @@ func TestSchedulerDatabaseDown(t *testing.T) {
 		if len(*ran) != 1 {
 			t.Errorf("ran %v; want A once the database is back", *ran)
 		}
+	})
+}
+
+// Jobs of runs with an object: one per object at a time, within the jobs at
+// once, and the next poll as soon as one ends.
+func TestSchedulerObjectJobs(t *testing.T) {
+	inScheduler(t, 2, nil, func(t *testing.T, f *fakeSchedule, s *scheduler, _ *[]string, _ *time.Duration) {
+		job := func(run, record string) store.ObjectJob {
+			var id bson.ObjectID
+			copy(id[:], record)
+			return store.ObjectJob{Run: run, List: "base.locationdefinition", Record: id}
+		}
+		var mu sync.Mutex
+		pending := []store.ObjectJob{job("1", "a"), job("2", "a"), job("3", "b"), job("4", "c")}
+		var ran []string
+		s.objectJobs = func(context.Context) ([]store.ObjectJob, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			return slices.Clone(pending), nil
+		}
+		s.runObject = func(_ context.Context, j store.ObjectJob) {
+			mu.Lock()
+			ran = append(ran, j.Run)
+			mu.Unlock()
+			time.Sleep(time.Second)
+			mu.Lock()
+			pending = slices.DeleteFunc(pending, func(p store.ObjectJob) bool { return p.Run == j.Run })
+			mu.Unlock()
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		stopped := make(chan struct{})
+		go func() { s.loop(ctx); close(stopped) }()
+		synctest.Wait()
+		mu.Lock()
+		if !slices.Equal(slices.Sorted(slices.Values(ran)), []string{"1", "3"}) {
+			t.Errorf("at once ran %v; want 1 and 3: one of the object a, and two at once", ran)
+		}
+		mu.Unlock()
+		time.Sleep(1500 * time.Millisecond)
+		synctest.Wait()
+		mu.Lock()
+		if len(ran) != 4 || len(pending) != 2 {
+			t.Errorf("after 1.5s ran %v, %d pending; want all four started without waiting for the next tick", ran, len(pending))
+		}
+		mu.Unlock()
+		cancel()
+		<-stopped
 	})
 }

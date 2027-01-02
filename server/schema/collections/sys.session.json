@@ -1,9 +1,10 @@
 {
   "name": "sys.session",
-  "version": 2,
+  "version": 3,
   "changelog": [
     "v1: initial: logged-in browser sessions with the user's current warehouse, role and device",
-    "v2: optional company: the company the user works for, or \"*\" for any of the user's companies"
+    "v2: optional company: the company the user works for, or \"*\" for any of the user's companies",
+    "v3: warehouse code \"*\" (name \"\"): all of the user's warehouses, for a user with more than one"
   ],
   "history": false,
   "jsonSchema": {
@@ -18,7 +19,7 @@
       "username": { "bsonType": "string", "description": "Username at login", "pattern": "^[a-z0-9][a-z0-9._@-]{0,63}$" },
       "displayName": { "bsonType": "string", "description": "Display name at login", "minLength": 1, "maxLength": 100 },
       "mustChangePassword": { "bsonType": "bool", "description": "The user has to set a new password before doing anything else in this session" },
-      "warehouse": { "bsonType": "object", "description": "Warehouse the user works in (base.warehouse); missing until chosen", "required": ["code", "name"], "additionalProperties": false, "properties": { "code": { "bsonType": "string", "description": "Warehouse code", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" }, "name": { "bsonType": "string", "description": "Warehouse name when chosen", "minLength": 1, "maxLength": 100 } } },
+      "warehouse": { "bsonType": "object", "description": "Warehouse the user works in (base.warehouse), or code \"*\" (no name) for all of the user's warehouses; missing until chosen", "required": ["code", "name"], "additionalProperties": false, "properties": { "code": { "bsonType": "string", "description": "Warehouse code, or \"*\"", "pattern": "^(\\*|[A-Z0-9][A-Z0-9_.-]{0,31})$" }, "name": { "bsonType": "string", "description": "Warehouse name when chosen; \"\" for \"*\"", "maxLength": 100 } } },
       "role": { "bsonType": "object", "description": "Role the user works in (base.role); missing until chosen", "required": ["code", "name"], "additionalProperties": false, "properties": { "code": { "bsonType": "string", "description": "Role code", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" }, "name": { "bsonType": "string", "description": "Role name when chosen", "minLength": 1, "maxLength": 100 } } },
       "device": { "bsonType": "object", "description": "Device the user operates (base.device); missing if none was chosen", "required": ["code", "name"], "additionalProperties": false, "properties": { "code": { "bsonType": "string", "description": "Device code", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" }, "name": { "bsonType": "string", "description": "Device name when chosen", "minLength": 1, "maxLength": 100 } } },
       "company": { "bsonType": "object", "description": "Company the user works for (base.company), or code \"*\" (no name) for any of the user's companies; missing until chosen, or chosen before v2 (counts as any)", "required": ["code", "name"], "additionalProperties": false, "properties": { "code": { "bsonType": "string", "description": "Company code, or \"*\"", "pattern": "^(\\*|[A-Z0-9][A-Z0-9_.-]{0,31})$" }, "name": { "bsonType": "string", "description": "Company name when chosen; \"\" for \"*\"", "maxLength": 100 } } },

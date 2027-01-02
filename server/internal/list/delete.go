@@ -66,8 +66,10 @@ func (en *Engine) Delete(ctx context.Context, l *List, req DeleteRequest, actor 
 	}
 	var doc bson.D
 	fields := bson.D{{Key: l.Key, Value: 1}, {Key: "version", Value: 1}}
-	if f := l.scopeField(); f != "" && f != l.Key {
-		fields = append(fields, bson.E{Key: f, Value: 1})
+	for _, f := range []string{l.scopeField(), l.WarehouseField} {
+		if f != "" && !hasKey(fields, f) {
+			fields = append(fields, bson.E{Key: f, Value: 1})
+		}
 	}
 	for _, ref := range l.References {
 		for _, here := range ref.With {

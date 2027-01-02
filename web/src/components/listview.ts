@@ -551,7 +551,16 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
     const act = source.action;
     if (!act || running || state.asOf || rows.length === 0) return;
     if (a.confirm && !window.confirm(a.confirm.replace("%s", strings.rows(rows.length)))) return;
-    await runEach(a.title, rows, async (r) => (await act(a.name, r.id, r.version ?? 0)).row ?? r, actionProblem);
+    await runEach(
+      a.title,
+      rows,
+      async (r) => {
+        const res = await act(a.name, r.id, r.version ?? 0);
+        return { row: res.row ?? r, ...(res.report ? { report: res.report } : {}) };
+      },
+      actionProblem,
+      a.reports === true,
+    );
   }
 
   /**
@@ -571,9 +580,9 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
       async (r) => {
         const full = detail ? await source.row(r.id) : r;
         const values = Object.fromEntries(set.map((v) => [v.field, valueFor(full, v)]));
-        if (Object.entries(values).every(([f, v]) => hasValue(full, f, v))) return r;
+        if (Object.entries(values).every(([f, v]) => hasValue(full, f, v))) return { row: r };
         // At the version the command looked at, like Save for all.
-        return (await saveConfirmed(source, { id: r.id, version: r.version ?? 0, values }, confirmed)).row;
+        return { row: (await saveConfirmed(source, { id: r.id, version: r.version ?? 0, values }, confirmed)).row };
       },
       setProblem,
     );
@@ -594,15 +603,27 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
   /**
    * Runs run on each of rows, one after the other, with its progress (and
    * Stop) in the message bar under title, then its result there (problem:
-   * why one failed); the rows it changed are shown and announced.
+   * why one failed; withReports: what run reported instead of the records
+   * changed); the rows it changed are shown and announced.
    */
-  async function runEach(title: string, rows: readonly Row[], run: (r: Row) => Promise<Row>, problem: (err: unknown) => string): Promise<void> {
+  async function runEach(
+    title: string,
+    rows: readonly Row[],
+    run: (r: Row) => Promise<{ row: Row; report?: string }>,
+    problem: (err: unknown) => string,
+    withReports = false,
+  ): Promise<void> {
     running = true;
     updateToolbar();
     let stop = false;
     const stopAction: MessageAction = { label: multiStrings.stop, run: () => (stop = true) };
     const total = rows.length;
-    const o = await runOnRows(rows, run, {
+    const reports: string[] = [];
+    const o = await runOnRows(rows, async (r) => {
+      const res = await run(r);
+      if (res.report) reports.push(multiStrings.report(recordName(r, meta.key, meta.label) || label(r), res.report));
+      return res.row;
+    }, {
       progress: (done) => messageBar.progress(multiStrings.progress(title, done, total), done / total, stop ? undefined : stopAction),
       stopped: () => stop,
       fatal: (err) =>
@@ -614,8 +635,10 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
     if (o.fatal && !declined) reportListError(o.fatal);
     else {
       const m = outcomeMessage(title, total, declined ? { ...o, stopped: true } : o, (r) => recordName(r, meta.key, meta.label) || label(r), problem);
-      if (m.kind === "ok") messageBar.ok(m.text);
-      else messageBar.error(m.text);
+      // A function that reports says what it did, not which records changed.
+      const text = !withReports || reports.length === 0 ? m.text : m.kind === "ok" ? `${title}: ${reports.join(" ")}` : `${m.text} ${reports.join(" ")}`;
+      if (m.kind === "ok") messageBar.ok(text);
+      else messageBar.error(text);
     }
     if (o.updated.length > 0) {
       for (const r of o.updated) grid.updateRow(r);

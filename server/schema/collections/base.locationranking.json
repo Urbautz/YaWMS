@@ -1,0 +1,62 @@
+{
+  "name": "base.locationranking",
+  "version": 3,
+  "changelog": ["v1: initial", "v2: sorting.alternate: the next key changes its direction with each value (a serpentine path); dimension can be a derived one", "v3: warehouse, of the definition, so that a session sees only the rankings of its warehouses; the upgrade sets it", "v3: index warehouse"],
+  "history": true,
+  "jsonSchema": {
+    "bsonType": "object",
+    "description": "Location ranking: the order of the locations of a definition for one purpose (ABC class, physical inventory count, picking), by sorting or by weights",
+    "required": ["_id", "definition", "warehouse", "rankingType", "method", "active", "createdAt", "updatedAt", "version"],
+    "additionalProperties": false,
+    "properties": {
+      "_id": { "bsonType": "objectId", "description": "Primary key" },
+      "definition": { "bsonType": "string", "description": "Code of the location definition (base.locationdefinition)", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
+      "warehouse": { "bsonType": "string", "description": "Code of the warehouse of the definition (base.warehouse), set from it", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
+      "rankingType": { "enum": ["abcA", "abcB", "abcC", "inventory", "pick"], "description": "What the order is for: ABC class A, B or C, physical inventory count, pick" },
+      "description": { "bsonType": "string", "description": "Optional description", "maxLength": 1000 },
+      "method": { "enum": ["sorting", "weighted"], "description": "By sorting the dimensions, or by a weighted sum" },
+      "sorting": {
+        "bsonType": "array",
+        "description": "Sorting only: the dimensions to sort by, in order; only locations with values between min and max are ranked",
+        "maxItems": 8,
+        "items": {
+          "bsonType": "object",
+          "description": "One sort key",
+          "required": ["dimension", "desc"],
+          "additionalProperties": false,
+          "properties": {
+            "dimension": { "bsonType": "string", "description": "Name of the dimension, or of a derived dimension", "pattern": "^[A-Z]$" },
+            "min": { "bsonType": "string", "description": "Optional lowest value ranked", "pattern": "^[A-Z0-9]{1,32}$" },
+            "max": { "bsonType": "string", "description": "Optional highest value ranked", "pattern": "^[A-Z0-9]{1,32}$" },
+            "desc": { "bsonType": "bool", "description": "Descending" },
+            "alternate": { "bsonType": "bool", "description": "Optional: the next key changes its direction with each value of this one (a serpentine path through the walkways)" }
+          }
+        }
+      },
+      "weighted": {
+        "bsonType": "array",
+        "description": "Weighted only: numeric properties of the location or dimensions, each with a weight; the lowest sum comes first",
+        "maxItems": 20,
+        "items": {
+          "bsonType": "object",
+          "description": "One weight",
+          "required": ["property", "weight"],
+          "additionalProperties": false,
+          "properties": {
+            "property": { "bsonType": "string", "description": "A dimension letter (the position of its value) or a numeric property of the location", "pattern": "^[A-Za-z][A-Za-z0-9]{0,39}$" },
+            "weight": { "bsonType": ["int", "long"], "description": "The weight, may be negative", "minimum": -1000000, "maximum": 1000000 }
+          }
+        }
+      },
+      "active": { "bsonType": "bool", "description": "An inactive ranking gives no ranks" },
+      "workflowRuns": { "yawmsType": "workflowRuns" },
+      "createdAt": { "bsonType": "date", "description": "When the document was created" },
+      "updatedAt": { "bsonType": "date", "description": "When the document was last changed" },
+      "version": { "bsonType": ["int", "long"], "description": "Document version: 1 on creation, +1 on every change", "minimum": 1, "maximum": 9223372036854775807 }
+    }
+  },
+  "indexes": [
+    { "name": "definition_rankingType_unique", "keys": { "definition": 1, "rankingType": 1 }, "unique": true },
+    { "name": "warehouse", "keys": { "warehouse": 1 } }
+  ]
+}

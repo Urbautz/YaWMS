@@ -129,7 +129,7 @@ func prepareApproval(ctx context.Context, en *Engine, row Row) (any, error) {
 	if err != nil {
 		return nil, store.ErrNotFound
 	}
-	ctx = allCompanies(ctx)
+	ctx = allRecords(ctx)
 	st, r, _, err := en.approvalTask(ctx, id)
 	if err != nil {
 		return nil, err
@@ -189,7 +189,7 @@ func prepareApproval(ctx context.Context, en *Engine, row Row) (any, error) {
 // rejected, the run is cancelled, as Cancel workflow does, whatever its
 // steps say about cancelling (the approval is a step of its own).
 func approveTask(ctx context.Context, en *Engine, id bson.ObjectID, version int64, raw json.RawMessage, actor string) (string, error) {
-	ctx = allCompanies(ctx)
+	ctx = allRecords(ctx)
 	st, r, steps, err := en.approvalTask(ctx, id)
 	if err != nil {
 		return "", err
@@ -259,7 +259,7 @@ func approveTask(ctx context.Context, en *Engine, id bson.ObjectID, version int6
 // retryRun is Retry workflow: the run id, if active and at version, is
 // advanced again.
 func retryRun(ctx context.Context, en *Engine, id bson.ObjectID, version int64, _ json.RawMessage, _ string) (string, error) {
-	ctx = allCompanies(ctx)
+	ctx = allRecords(ctx)
 	var r wfRunDoc
 	if err := en.s.DB().Collection(store.CollWorkflowRun).FindOne(ctx, bson.D{{Key: "_id", Value: id}}).Decode(&r); err != nil {
 		if errors.Is(err, mongo.ErrNoDocuments) {

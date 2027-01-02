@@ -89,6 +89,7 @@ type wfStep struct {
 	params         []wfParam // approval: its questions
 	fields         []string // copy
 	match          []string // upsert
+	job            string   // system job (package jobs)
 }
 
 // wfParam is a yes/no question of an approval.
@@ -156,6 +157,7 @@ type wfStepDoc struct {
 	Params []wfParamDoc `bson:"params"`
 	Fields []string     `bson:"fields"`
 	Match  []string     `bson:"match"`
+	Job    string       `bson:"job"`
 	Active bool         `bson:"active"`
 }
 
@@ -283,11 +285,14 @@ func (c *Catalog) parseTrigger(d wfTriggerDoc) (wfTrigger, bool) {
 	return t, true
 }
 
-// parseStep returns the step of d, if it fits its list (verifyStep). Not a
-// system job: a job Child does those (package jobs).
+// parseStep returns the step of d, if it fits its list (verifyStep). A
+// system job has no list: a job Child does it (package jobs), never in a loop.
 func (c *Catalog) parseStep(d wfStepDoc) (wfStep, bool) {
 	if d.Type == store.StepJob {
-		return wfStep{}, false
+		if d.Job == "" || d.Parent != "" {
+			return wfStep{}, false
+		}
+		return wfStep{code: d.Code, workflow: d.Workflow, title: d.Title, typ: d.Type, seq: d.Seq, active: d.Active, job: d.Job}, true
 	}
 	set := []any{}
 	for _, a := range d.Set {
@@ -353,7 +358,7 @@ func (en *Engine) newRuns(ctx context.Context, l *List, event string, id bson.Ob
 	if len(triggers) == 0 {
 		return nil, nil, nil
 	}
-	ctx = allCompanies(ctx)
+	ctx = allRecords(ctx)
 	ev := &evaluator{c: en.cat, db: en.s.DB(), loc: time.UTC, fetched: map[string]Row{}}
 	var codes []string
 	var ops []store.VersionedOp
@@ -490,7 +495,13 @@ func runOps(code, workflow, trigger, event string, l *List, id bson.ObjectID, st
 	for i, st := range steps {
 		rs := bson.D{
 			{Key: "run", Value: code}, {Key: "workflow", Value: workflow}, {Key: "step", Value: st.code}, {Key: "seq", Value: st.seq},
-			{Key: "title", Value: st.title}, {Key: "type", Value: st.typ}, {Key: "list", Value: st.list},
+			{Key: "title", Value: st.title}, {Key: "type", Value: st.typ},
+		}
+		if st.list != "" {
+			rs = append(rs, bson.E{Key: "list", Value: st.list})
+		}
+		if st.job != "" {
+			rs = append(rs, bson.E{Key: "job", Value: st.job})
 		}
 		if st.parent != "" {
 			rs = append(rs, bson.E{Key: "parent", Value: st.parent})
@@ -585,7 +596,7 @@ type wfRunStepDoc struct {
 // is now, or was last) and of the records that refer to it as one of their
 // relations. Errors are logged: they never fail the change.
 func (en *Engine) afterWrite(ctx context.Context, l *List, id bson.ObjectID, state Row, call *wfCall) {
-	ctx = allCompanies(ctx)
+	ctx = allRecords(ctx)
 	records := []bson.ObjectID{id}
 	owners, err := en.relationOwners(ctx, l, state)
 	if err != nil {
@@ -810,7 +821,7 @@ func (en *Engine) advanceQueue(ctx context.Context, queue string, call *wfCall) 
 	if queue == "" {
 		return
 	}
-	ctx = allCompanies(ctx)
+	ctx = allRecords(ctx)
 	var r wfRunDoc
 	err := en.s.DB().Collection(store.CollWorkflowRun).FindOne(ctx, bson.D{{Key: "queue", Value: queue}, {Key: "status", Value: store.RunActive}},
 		options.FindOne().SetSort(bson.D{{Key: "queuedAt", Value: 1}, {Key: "_id", Value: 1}})).Decode(&r)
@@ -887,6 +898,12 @@ func (en *Engine) checkStep(ctx context.Context, r wfRunDoc, st wfRunStepDoc, al
 	}
 	if st.Type == store.StepApproval {
 		return stepResult{done: st.Decision == store.DecisionApproved}, nil
+	}
+	if st.Type == store.StepJob {
+		// Dad has a job Child do it (package jobs), which then says it is
+		// done (JobStepDone). Checking it again clears its message, so Dad
+		// takes it up again after a failure.
+		return stepResult{}, nil
 	}
 	ol, ok := en.cat.Get(r.List)
 	if !ok {

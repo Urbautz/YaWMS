@@ -347,6 +347,9 @@ type List struct {
 	// ReadOnly: YaWMS writes the documents (the workflow runs); the list
 	// shows them, but nothing is created, changed or deleted through it.
 	ReadOnly bool
+	// NoCreate: YaWMS creates the documents (the location groups); they can
+	// be changed through the list, but not created.
+	NoCreate bool
 	// Opens: opening a row opens the record it names instead (My tasks: the
 	// object of the run).
 	Opens *Opens
@@ -366,11 +369,19 @@ type List struct {
 	// onSave adds to the changes ch of a save (create: of a new document)
 	// what follows from them, e.g. that a value is no longer calculated.
 	onSave func(ch Changes, create bool) Changes
+	// inherit adds to a new document (set) values of the records it names,
+	// e.g. the warehouse of a ranking from its definition.
+	inherit func(ctx context.Context, db *mongo.Database, set bson.D) (bson.D, error)
 	// CompanyField names the field (a code of base.company) of the company
 	// a record belongs to: the session sees only the records of its
 	// companies, and the chosen company presets the filter (scope.go).
 	// Lists without one may get it from a property (catalog.go).
 	CompanyField string
+	// WarehouseField names the field (a code of base.warehouse) of the
+	// warehouse a record belongs to: the session sees only the records of the
+	// warehouse it works in, or of the user's with "All" (scope.go). Set by
+	// the catalog: the one such field of the list, if it has exactly one.
+	WarehouseField string
 	// guard may refuse a change (set) or, with deleting, the delete of the
 	// document id, after the locks are checked: e.g. of the last
 	// administrator (users.go).
@@ -414,6 +425,9 @@ type Action struct {
 	// Multi: the list runs it on each of the selected documents, one after
 	// the other, and reports how many it changed. Not with a Dialog.
 	Multi bool `json:"multi,omitempty"`
+	// Reports: the text that run gives is a report of what it did, shown in
+	// the message bar (the answer's report), never a secret.
+	Reports bool `json:"reports,omitempty"`
 	// Right is the right it needs, e.g. write.password: on the list, or on
 	// the menu point RightOn.
 	Right   string `json:"-"`

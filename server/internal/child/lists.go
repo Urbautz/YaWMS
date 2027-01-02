@@ -132,7 +132,7 @@ func (h *handler) serveList(w http.ResponseWriter, r *http.Request, rest string)
 		return
 	}
 
-	st, db, perms, companies, ok := h.roleAccess(w, r)
+	st, db, perms, scope, ok := h.roleAccess(w, r)
 	if !ok {
 		return
 	}
@@ -160,7 +160,7 @@ func (h *handler) serveList(w http.ResponseWriter, r *http.Request, rest string)
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(list.WithRole(list.WithCompanies(r.Context(), companies), st.selection.Role.Code), apiTimeout)
+	ctx, cancel := context.WithTimeout(list.WithRole(scope.limit(r.Context()), st.selection.Role.Code), apiTimeout)
 	defer cancel()
 	switch action {
 	case "meta":
@@ -171,6 +171,10 @@ func (h *handler) serveList(w http.ResponseWriter, r *http.Request, rest string)
 		canWrite := false
 		for i := range meta.Fields {
 			f := &meta.Fields[i]
+			// A new record is of the warehouse the session works in.
+			if wh := st.selection.Warehouse.Code; f.Name == l.WarehouseField && wh != store.AllWarehouses {
+				f.Default = wh
+			}
 			if f.ReadOnly {
 				continue
 			}
@@ -183,7 +187,7 @@ func (h *handler) serveList(w http.ResponseWriter, r *http.Request, rest string)
 		writeJSON(w, http.StatusOK, metaResponse{
 			Meta:          meta,
 			CanWrite:      !l.Derived && !l.ReadOnly && canWrite,
-			CanCreate:     !l.Derived && !l.ReadOnly && perms.Allows(l.ID, auth.Write),
+			CanCreate:     !l.Derived && !l.ReadOnly && !l.NoCreate && perms.Allows(l.ID, auth.Write),
 			CanDelete:     !l.Derived && !l.ReadOnly && perms.Allows(l.ID, auth.Delete),
 			CanHistory:    l.History && perms.Allows(l.ID, auth.History),
 			CanShareViews: perms.Allows(l.ID, auth.Views),
@@ -318,6 +322,14 @@ func (h *handler) serveList(w http.ResponseWriter, r *http.Request, rest string)
 		}
 		// Never the secret itself.
 		h.log.InfoContext(r.Context(), "list action", "user", st.username, "list", l.ID, "action", a.Name, "id", req.ID, "version", row["version"])
+		if a.Reports {
+			reply := rowReply(row, "", completed())
+			if secret != "" {
+				reply["report"] = secret
+			}
+			writeJSON(w, http.StatusOK, reply)
+			return
+		}
 		writeJSON(w, http.StatusOK, rowReply(row, secret, completed()))
 	}
 }

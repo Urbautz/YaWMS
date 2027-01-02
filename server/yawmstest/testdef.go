@@ -82,9 +82,11 @@ type UserDef struct {
 
 // warehouse is the warehouse the user's sessions work in: the first of its
 // warehouses, or the first warehouse of the system if it may work in all.
+// The warehouse sessions of u work in: all of theirs (store.AllWarehouses)
+// if they have more than one, since a step may act in any of them.
 func (u UserDef) warehouse() string {
-	if len(u.Warehouses) == 0 || u.Warehouses[0] == "*" {
-		return store.FirstWarehouseCode
+	if len(u.Warehouses) == 0 || u.Warehouses[0] == "*" || len(u.Warehouses) > 1 {
+		return store.AllWarehouses
 	}
 	return u.Warehouses[0]
 }

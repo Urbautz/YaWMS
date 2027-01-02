@@ -45,17 +45,21 @@ const DefaultCurrency = "EUR"
 
 // seedSelectors are the selectors of the initial data, all Store-In, and the
 // selector field each can be used on.
-var seedSelectors = []struct{ code, name, description, usableOn string }{
+var seedSelectors = []struct {
+	code, name, description string
+	usableOn                []string
+}{
+	// The rack and the shelf, also of the locations (base.locationdefinition).
 	{PalletRackSelector, "Pallet rack", "Store-In of handling unit types that go to the pallet rack (created by YaWMS at first start)",
-		SelectorUse(CollHUType, "storeInSelector")},
+		[]string{SelectorUse(CollHUType, "storeInSelector"), SelectorUse(CollLocationDefinition, "storeInSelector")}},
 	{PickShelfSelector, "Picking shelf", "Store-In of handling unit types that go to the picking shelf (created by YaWMS at first start)",
-		SelectorUse(CollHUType, "storeInSelector")},
+		[]string{SelectorUse(CollHUType, "storeInSelector"), SelectorUse(CollLocationDefinition, "storeInSelector")}},
 	{CooledSelector, "Cooled", "Store-In of goods kept cooled, e.g. at 2–8 °C (created by YaWMS at first start)",
-		SelectorUse(CollItemType, "storeInSelector")},
+		[]string{SelectorUse(CollItemType, "storeInSelector")}},
 	{FrozenSelector, "Frozen", "Store-In of goods kept frozen, e.g. at −18 °C or below (created by YaWMS at first start)",
-		SelectorUse(CollItemType, "storeInSelector")},
+		[]string{SelectorUse(CollItemType, "storeInSelector")}},
 	{HighValueSelector, "High value", "Store-In of goods of high value, kept in a secured area (created by YaWMS at first start)",
-		SelectorUse(CollItemType, "storeInSelector")},
+		[]string{SelectorUse(CollItemType, "storeInSelector")}},
 }
 
 // seedStoreInSelectors are the Store-In selectors of the handling unit types
@@ -254,7 +258,7 @@ func Bootstrap(ctx context.Context, s *Store, opts BootstrapOptions) (BootstrapR
 				e("name", sel.name),
 				e("description", sel.description),
 				e("type", "storeIn"),
-				e("usableOn", bson.A{sel.usableOn}),
+				e("usableOn", toA(sel.usableOn)),
 			}, nil
 		}})
 	}

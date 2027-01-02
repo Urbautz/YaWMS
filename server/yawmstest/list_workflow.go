@@ -3,9 +3,10 @@ package yawmstest
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/Urbautz/YaWMS/server/internal/list"
 	"github.com/Urbautz/YaWMS/server/internal/store"
@@ -111,7 +112,11 @@ func listWorkflows(t *TB) {
 	if len(codes) != 1 || item["version"] != int64(1) {
 		t.Fatalf("new item: runs %v, version %v", codes, item["version"])
 	}
-	first, _ := strconv.Atoi(codes[0])
+	// YYYY-MM-xxxxxx: the month and an alphanumeric counter.
+	if !regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9A-Z]{6}$`).MatchString(codes[0]) {
+		t.Errorf("run code %q: not YYYY-MM-xxxxxx", codes[0])
+	}
+	first := runCounter(codes[0])
 	if got := statuses(codes[0]); got != "active: ITEM_TYPE=active ITEM_MEASURES=waiting ITEM_HU_TYPES=waiting" {
 		t.Errorf("new run = %s", got)
 	}
@@ -157,7 +162,7 @@ func listWorkflows(t *TB) {
 	// types saved through its list finishes the run of its item.
 	item2 := save(items, `{"company":"OWN","sku":"WF-2","itemType":"BEV_NONALCOHOLIC","gross.lengthMm":10,"gross.widthMm":10,"gross.heightMm":10}`)
 	code2 := runsOf(item2)[0]
-	if n, _ := strconv.Atoi(code2); n != first+1 {
+	if n := runCounter(code2); n != first+1 {
 		t.Errorf("second run %s after %d", code2, first)
 	}
 	if got := statuses(code2); got != "active: ITEM_TYPE=done ITEM_MEASURES=done ITEM_HU_TYPES=active" {
@@ -264,7 +269,17 @@ func listWorkflows(t *TB) {
 		Last string `bson:"last"`
 	}
 	if err := db.Collection(store.CollNumberRange).FindOne(ctx, bson.D{{Key: "code", Value: store.WorkflowRunRange}}).Decode(&nr); err != nil ||
-		nr.Last != fmt.Sprint(first+5) {
+		runCounter(nr.Last) != first+5 {
 		t.Errorf("number range = %s, want %d (%v)", nr.Last, first+5, err)
 	}
+}
+
+// runCounter is the counter of a run code (YYYY-MM-xxxxxx, alphanumeric), or
+// of the last counter of the range; -1 if it has none.
+func runCounter(code string) int64 {
+	n, err := strconv.ParseInt(code[strings.LastIndex(code, "-")+1:], 36, 64)
+	if err != nil {
+		return -1
+	}
+	return n
 }

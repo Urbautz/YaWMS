@@ -1,7 +1,11 @@
 # YaWMS – Data Model
 
-> Status: **Draft v0.21** · Last updated: 2026-12-30
+> Status: **Draft v0.23** · Last updated: 2026-12-31
 
+> v0.23: **warehouse of the session**. A user with more than one warehouse can choose **All** (`sys.session` v3 and `base.user` v17 `lastSelection.warehouse` `*`). The chosen warehouse limits every list with a **warehouse field** (`list.List.WarehouseField`): only its records are there, with *All* those of the user's warehouses (§`base.user`, *Access to warehouses*). Location definitions get **derived dimensions** (`base.locationdefinition` v2), e.g. the walkway of the rows, for group patterns (one device-exclusive group per walkway) and rankings; a sort key can **alternate** the next one (`base.locationranking` v2: a serpentine path through the walkways); a ranking has the warehouse of its definition (v3), so it is limited by the warehouse too; a location keeps their values with its dimensions (`mas.location` v2). Number ranges have dates with dashes (`base.numberrange` v6 `YYYY-MM`, `YYYY-MM-DD`); `WORKFLOW_RUN` gives `YYYY-MM-xxxxxx` (alphanumeric counter), also by the upgrade if it was never changed.
+>
+> v0.22: **locations**. A location definition (`base.locationdefinition`, menu Topology) describes a block of locations by up to 8 dimensions, a code and a display format, exceptions, a check code and group patterns; *Create and update locations* makes its location groups (`mas.locationgroup`) and locations (`mas.location`), copies the values of the groups to the locations, ranks them by the location rankings (`base.locationranking`: sorting or weighted) and sets locations it no longer makes inactive, never deleting them. The workflow `MAINTAIN_LOCATIONS` does it in the background after every change: a system job can now be a step of a workflow of a list (`base.workflowstep` v6, `workflow.runstep` v5 `wip → active`), which a job Child of Dad does.
+>
 > v0.21: **transaction log**. Every request and every job has an entry in `sys.logs`, with its request, response, times and, for a failure, the error and a stack trace (menu point System › Logs). `base.config` v6 says how long the entries are kept. A change and its log entry lead to each other: a history entry names its request (`requestId`, history template v5), and the log entry the records it changed (`objects`, `changes`). Workflows can start **by time** (`base.workflowtrigger` v3, event `cycle`) and then run **system jobs** (`base.workflowstep` v5, type `job`); `sys.schedule` remembers when, and each start is a run (`workflow.run` v5, `workflow.runstep` v4) without an object, which can end as `failed`. The first one is *Clean up the logs*, every 10 minutes.
 >
 > v0.20: **item families**. An item can belong to a **family** (`mas.item` v5 `family`): the items of a company with the same family code. The detail panel of an item has the tab *Family* with the other items of its family. Workflows get **approval** steps (approve or reject, with yes/no questions), **loops** over related records with steps inside (**Copy changed fields**, **Create or update record**, *Update object*), values taken from the object or the record of a loop (`set.from`) and steps done only if an approval answered yes (`onlyIf`) (`base.workflowstep` v4). A change trigger watches several properties (`base.workflowtrigger` v2 `fields`, replacing `field`; the upgrade moves it) and can put its runs in a **queue** (`queueBy`): the runs of a queue run their steps after the approval oldest first. A run keeps the changes that started it (`workflow.run` v4 `changes`, `queue`); run steps can be `skipped` and keep the decision and the progress of a loop (`workflow.runstep` v3). The workflow **Maintain item family** is part of the initial data: a change of the weights or measures of an item of a family, once approved, goes to the other items of the family, and their handling unit types too if the approver says so.
@@ -201,21 +205,25 @@ History indexes: `docId_version_unique`, `changedAt`, `changedBy_changedAt`, and
 | `base.device` | yes | 4 |
 | `base.role` | yes | 5 |
 | `base.rule` | yes | 2 |
-| `base.numberrange` | yes | 5 |
+| `base.numberrange` | yes | 6 |
+| `base.locationdefinition` | yes | 2 |
+| `base.locationranking` | yes | 3 |
 | `base.workflowdefinition` | yes | 1 |
 | `base.workflowtrigger` | yes | 3 |
-| `base.workflowstep` | yes | 5 |
+| `base.workflowstep` | yes | 6 |
 | `base.selector` | yes | 4 |
 | `base.strategy` | yes | 3 |
-| `base.user` | yes, `passwordHash` excluded | 16 |
+| `base.user` | yes, `passwordHash` excluded | 17 |
 | `base.warehouse` | yes | 3 |
 | `mas.hut` | yes | 5 |
 | `mas.hutstack` | yes | 2 |
 | `mas.item` | yes | 5 |
 | `mas.itemhut` | yes | 2 |
 | `mas.itemtype` | yes | 2 |
+| `mas.location` | yes | 2 |
+| `mas.locationgroup` | yes | 1 |
 | `workflow.run` | yes | 5 |
-| `workflow.runstep` | yes | 4 |
+| `workflow.runstep` | yes | 5 |
 | `sys.commandhistory` | no (runtime state) | 4 |
 | `sys.comment` | yes | 3 |
 | `sys.document` | yes | 3 |
@@ -223,7 +231,7 @@ History indexes: `docId_version_unique`, `changedAt`, `changedBy_changedAt`, and
 | `sys.logs` | no (deleted after a time, `base.config`) | 2 |
 | `sys.process` | no (runtime state) | 1 |
 | `sys.schedule` | no (runtime state) | 1 |
-| `sys.session` | no (runtime state) | 2 |
+| `sys.session` | no (runtime state) | 3 |
 | `sys.view` | yes | 3 |
 | `ind.<name>` | yes; history as chosen (§8) | 3 |
 | `<each versioned>.history` | (template `history.json`, no validator) | 5 |
@@ -325,7 +333,7 @@ A warehouse run by the operator. Any company can have stock in any warehouse, so
 | `warehouses` | string[] | Warehouse codes the user may work in; `["*"]` = all, `[]` = none |
 | `companies` | string[] | Company codes the user may work for; `["*"]` = all, `[]` = none |
 | `active` | bool | Inactive users cannot log in |
-| `lastSelection` | object | optional; what the user chose at the last login, preselected at the next: `warehouse`, `role` (codes), `device` (code, optional), `company` (code, or `*` for any; optional, since v14), `at` (date). Written only when the choice differs from the stored one |
+| `lastSelection` | object | optional; what the user chose at the last login, preselected at the next: `warehouse` (code, or `*` for all of the user's warehouses; since v17), `role` (codes), `device` (code, optional), `company` (code, or `*` for any; optional, since v14), `at` (date). Written only when the choice differs from the stored one |
 | `preferences` | object | optional; the user's settings (gear in the main menu): how values are shown and typed. Missing until first saved; until then the browser's conventions apply. Written by the user, only when changed. See below |
 | `favorites` | string[] | optional; ids of the menu points the user starred (e.g. `base.user`), in the order they were starred, at most 50, no duplicates. Shown at the top of the menu, as far as the role may read them. Only menu points of the menu can be starred; any id can be taken away. Written by the user, only when changed |
 | `scratchpad` | object[] | optional; the objects the user put aside (record panel, Share › Add to scratchpad), newest first, at most 100, one entry per object: `list` (menu point id of its list), `id` (record id), `code` and `name` (optional) as they were then, `remark` (optional, up to 500 characters), `at` (date). Adding an object again moves it to the top (keeping its remark unless a new one is given). An entry stays when its object is deleted. Written by the user |
@@ -358,6 +366,8 @@ Units only change what the user sees and types: a field keeps its stored unit (e
 The database enforces the shape of `warehouses` and `companies`: either exactly `["*"]`, or a list of distinct codes. The application has to check that the codes exist and that the access is honoured.
 
 **Access to companies** (`list` `scope.go`): for a user who may not work for all companies, records of the other companies are not there. Not in a list, its values, totals or history, not as a row (404), not among the records a reference may name, and they cannot be changed, deleted or chosen (reason `filtered`). This applies to `base.company` itself (by its code) and to every list with a **company field** (`list.List.CompanyField`): the company a record belongs to. Records without a company are there for everyone. A collection gets a company field from its only own reference property to `base.company`; with two or more it has none, since it is not clear which one is meant. Such a user can also not give anyone `companies: ["*"]`. The access is read anew for every request, so a change applies at once.
+
+**Access to warehouses** (`list` `scope.go`): the **warehouse chosen for the session** limits every list with a **warehouse field** (`list.List.WarehouseField`): the warehouse a record belongs to, e.g. `mas.location`, `base.locationdefinition`, `base.locationranking`. Only the records of that warehouse are there; with **All** (offered to a user with more than one warehouse) those of all of the user's warehouses. The other records are not there, as with the companies: not in a list, its values, totals or history, not as a row (404), not among the records a reference may name, and a record cannot be saved with another warehouse (reason `filtered`). Records without a warehouse are there for everyone. A collection gets a warehouse field from its only own reference to `base.warehouse`; `base.warehouse` itself is not limited. A new record gets the chosen warehouse, unless it is *All*. Workflows and system jobs are not limited.
 
 The **company chosen for the session** (or **Any**: all of the user's companies) does not limit anything by itself. When a list with a company field opens, its filter starts with *company = the chosen one*, and so do new records. A change of the company in the main menu changes that condition in the open lists, unless the user has removed it.
 
@@ -392,6 +402,7 @@ The rights are `read` (see the list and the details), `history` (see the change 
 - **Any** right on a menu point includes `read`: nobody can work with what they cannot see. So `base.user:write.password` alone shows the user list and allows setting passwords, nothing more.
 - The menu shows only the menu points the role may read, with the rights it holds.
 - **Workflow › My tasks** is every role's, with `read` only, whatever its permissions; it has no rights to grant.
+- A menu point belongs to its area, whatever its name: the points of Topology are `base.locationdefinition`, `base.locationranking`, `mas.locationgroup` and `mas.location`, so `topology.*:write` grants them, and `base.*` or `mas.*` do not.
 
 Detailed rights so far: `base.user` has `write.password` (set passwords of other users) and `write.access` (assign roles, warehouses and companies); `base.role` has `write.permissions` (change access rights). A list field can name the detailed right that is enough to change it (`list.Field.Right`): with `base.user:write.access` alone, a role may change `roles`, `warehouses` and `companies` of users and nothing else (the other fields come read-only, and it cannot create users); with `write.password` alone it may only run Set password. Creating a record always needs `write`.
 
@@ -440,7 +451,7 @@ Decides for a process. A placeholder for now: its logic comes later. Menu point 
 
 Indexes: `code_unique`, `usableOn`.
 
-A **selector field** names any number of selectors by their codes, and only those that can be used on that field: others are refused (`filtered`) and not offered. So a selector for `mas.itemtype storeInSelector` cannot be chosen as an Outbound selector of the same item type. Selector fields are `mas.hut storeInSelector`, `mas.itemtype storeInSelector`, `replenishmentSelector` and `outboundSelector` (`store.SelectorFields`), and the own properties of the type `selector` (§8). A selector cannot be deleted while a selector field names it.
+A **selector field** names any number of selectors by their codes, and only those that can be used on that field: others are refused (`filtered`) and not offered. So a selector for `mas.itemtype storeInSelector` cannot be chosen as an Outbound selector of the same item type. Selector fields are `mas.hut storeInSelector`, `mas.itemtype storeInSelector`, `replenishmentSelector` and `outboundSelector`, `base.locationdefinition storeInSelector` (`store.SelectorFields`), and the own properties of the type `selector` (§8). A selector cannot be deleted while a selector field names it.
 
 Upgrades: v2 removed `sorting` and `strategy`. v3 replaced `collections` by `usableOn`: each collection became all its selector fields at the time of the upgrade, those of YaWMS and the own properties of the type `selector`; a collection without any was left out. The index `collections` was dropped.
 
@@ -577,6 +588,88 @@ Indexes: `company_sku_hut_unique` (the item has a type once; `duplicate` at `hut
 
 **Recalculate max. quantity** (a function of the entries, right `write` on `mas.itemhut`) runs on each selected entry, one after the other (`list.Action.Multi`): a calculated entry gets the quantity and the pattern the calculation gives now, and is written only if they change; an entry typed in stays as it is. The message bar shows the progress, with *Stop*, and then the result, e.g. *12 updated, 30 unchanged*, with the entries that failed and why: `noMeasures` or `doesNotFit` at `maxQty`, `noReference` at `sku` or `hut`, or `versionConflict` if it changed since the list loaded it.
 
+### `base.locationdefinition`
+A **location definition** describes a block of storage locations of a warehouse by its dimensions (aisle, column, level …), e.g. a high rack. Menu point Topology › Location definitions. Its groups and locations are made from it (*Create and update locations*, below); a create or a change starts the workflow `MAINTAIN_LOCATIONS`, which does that in the background.
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `code` | string | Unique across all warehouses, e.g. `WH1-HR` |
+| `warehouse` | string | The warehouse (`base.warehouse`); cannot change |
+| `description` | string | optional |
+| `type` | `device` \| `buffer` \| `yard` \| `dock` \| `inbound` \| `transferManual` \| `transferAutomation` \| `palletRack` \| `pickingRack` \| `automaticStorage` \| `packing` \| `loading` | The type of its locations |
+| `dimensions` | `[{name, charset, from, to}]` | 1–8. `name`: one letter `A`–`Z`, unique. `charset`: `numeric` (*0-9*) or `alpha` (*A-Z*). `from`, `to`: the range, of the charset's characters only, both of the same length (1–32), `from` ≤ `to`, e.g. `001`–`027` |
+| `format` | string | The dimension letters in the order of the code, each dimension once, e.g. `ABC`: the code is their values, joined (at most 32 characters) |
+| `displayFormat` | string 1–64 | How the code is shown: a letter of a dimension or a derived dimension is replaced by its value, any other character is kept, e.g. `A-B-C` gives `01-003-02` |
+| `storeInSelector` | string[] | optional; **Store-In selection**: codes of selectors that can be used on `base.locationdefinition.storeInSelector` |
+| `checkCode` | `num3` \| `alnum6` | The **check code** of each location: 3 digits, or 6 characters of the safe alphabet of the number ranges (no I, L, O, Q). Both from SHA-256 of `<warehouse>/<code>`, so they never change |
+| `exceptions` | `[{pattern}]` | optional, at most 100: codes **not** to create, of the code's length, `*` for any one character, e.g. `L0**07*` |
+| `derivedDimensions` | `[{name, of, from, to, value}]` | optional, at most 100 ranges (v2): **derived dimensions**, e.g. the walkways `W` of the rows `A`: `W A 01 02 01`, `W A 03 04 02` … give the rows 01–02 the walkway 01. `name`: a letter that is no dimension, at most 4 such letters; `of`: the dimension, the same for all ranges of a letter; `from`, `to`: a range of its values; `value`: the value of the derived dimension, equally long for all ranges of a letter. The ranges of a letter cover every value of the dimension (`required` otherwise), without overlaps (`duplicate`); they may reach beyond it. Not part of the code: `displayFormat`, `groupBy` and the rankings use the letter like a dimension |
+| `groupPatterns` | `[{groupType, groupBy}]` | optional, at most 20, one per group type: the **logical groups** (`mas.locationgroup`). `groupType`: `measurements`, `dynamicWidth`, `weightLimit`, `deviceExclusive`, `organisational`, `costing`. `groupBy`: letters of dimensions or derived dimensions, e.g. `AC` or `W` (a device-exclusive group per walkway): a group per combination of their values; none: one group for the definition |
+| `active` | bool | An inactive definition has no active locations |
+
+Indexes: `code_unique`, `warehouse`, `storeInSelector`.
+
+**Checks** (`location.Definition.Check`, on save): the letters and ranges as above, every letter of `format` a dimension and of `groupBy` a (derived) dimension, the derived dimensions as above, the patterns of the code's length, a group code of at most 32 characters, and at most 100,000 locations. A definition cannot be deleted while a ranking, a group or a location names it.
+
+**Create and update locations** (`upsertLocations`, `internal/location`; a function of the definitions, right `write`, on each selected one, `list.Action.Multi`; also the job of `MAINTAIN_LOCATIONS`):
+
+1. The locations the definition makes now: every combination of the values of its dimensions, the last letter of `format` counting fastest, without the exceptions; none if it is inactive.
+2. **Groups**: a missing group is created (code, warehouse, definition, type, active); a group without active locations becomes inactive, and active again when it has some. What users typed into a group is never changed.
+3. **Locations**: a new one is created; an existing one is updated only where it differs (display code, check code, type, selectors, groups, the values copied from the groups, the ranks). A location the definition no longer makes is **never deleted**: it becomes inactive and loses its ranks. A location of another definition of the warehouse with the same code fails the run while it is active, and is taken over while it is inactive.
+4. The **ranks** of the active rankings of the definition (`base.locationranking`).
+
+The writes go in transactions of 1,000 documents (`store.InsertVersionedMany`, `UpdateVersionedMany`), versioned as the user or `workflow:MAINTAIN_LOCATIONS`; a run that stopped halfway is made good by the next. The message bar reports what it did, e.g. *WH1-HR: locations: 4980 created, 0 updated, 0 unchanged, 0 deactivated; groups: 610 created.* (`list.Action.Reports`).
+
+### `mas.locationgroup`
+A **location group**, made by a group pattern of a definition: e.g. the measurements of all locations of an aisle and level. Menu point Topology › Location groups; groups are never created by hand (`list.List.NoCreate`).
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `code` | string | Unique: `<definition>-<letter of the type>-<values of groupBy>`, e.g. `WH1-HR-M-01-03`; the letters are `M` measurements, `W` dynamic width, `L` weight limit, `D` device exclusive, `O` organisational, `C` costing |
+| `warehouse`, `definition`, `groupType` | string | As made; read-only |
+| `lengthMm`, `widthMm`, `heightMm` | int / long ≥ 1 | optional; measurements only |
+| `groupWidthMm` | int / long ≥ 1 | optional; dynamic width only: the width of the group |
+| `maxWeightMg` | int / long ≥ 1 | optional; weight limit only |
+| `maxDevices` | int / long ≥ 1 | optional; device exclusive only: how many devices may be in it at once |
+| `responsibleUser` | string | optional; organisational only (`base.user`) |
+| `costCenter`, `costValue` | string 1–40; decimal ≥ 0 | optional; costing only |
+| `active` | bool | Read-only: whether active locations belong to it |
+
+Indexes: `code_unique`, `definition`, `responsibleUser` (sparse). Its values are copied to its locations (`MAINTAIN_LOCATIONS`, trigger `LOCGROUP_CHANGED`).
+
+### `mas.location`
+A **storage location**. Menu point Topology › Locations; read-only, only *Create and update locations* writes it.
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `warehouse`, `code` | string | Unique together (`warehouse_code_unique`); `code` as `format` makes it |
+| `displayCode` | string | As `displayFormat` makes it |
+| `checksum` | string | The check code (`checkCode` of the definition) |
+| `definition`, `type`, `storeInSelector` | | Of the definition |
+| `dimensions` | `[{name, value}]` | The values of the dimensions, then of the derived dimensions (v2: up to 12) |
+| `groups` | `[{groupType, group}]` | Its groups (`mas.locationgroup`) |
+| `lengthMm` … `costValue` | | Copied from its groups, as they have them |
+| `ranks` | `{abcA, abcB, abcC, inventory, pick}` | optional, each ≥ 1: its rank in each active ranking of the definition |
+| `active` | bool | Inactive: the definition no longer makes it |
+
+Indexes: `warehouse_code_unique`, `definition`, `groups_group`, `storeInSelector`, `responsibleUser` (sparse).
+
+### `base.locationranking`
+The **order** of the locations of a definition for a purpose. Menu point Topology › Location rankings.
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `definition` | string | The definition; cannot change |
+| `warehouse` | string | The warehouse of the definition, set from it on create; read-only (v3; the upgrade sets it). The warehouse field of the list: a session sees only the rankings of its warehouses (§`base.user`, *Access to warehouses*) |
+| `rankingType` | `abcA` \| `abcB` \| `abcC` \| `inventory` \| `pick` | ABC class A, B, C, physical inventory count, pick order; unique per definition; cannot change |
+| `description` | string | optional |
+| `method` | `sorting` \| `weighted` | |
+| `sorting` | `[{dimension, min, max, desc, alternate}]` | Sorting only, at most 8: the keys (dimensions or derived dimensions), in order, each ascending or descending. With `min` or `max`, only the locations whose value is in the range are ranked. With `alternate` (v2, optional), the next key changes its direction with each value of this one, in the order ranked: a **serpentine** path, e.g. `W` alternate, `B`, `A`, `C`: the columns of walkway 01 up, of 02 down, of 03 up …, in each column both rows, level by level |
+| `weighted` | `[{property, weight}]` | Weighted only, at most 20: a dimension letter (the position of the value in its range; of a derived dimension, among its values) or a numeric property of the location (e.g. `heightMm`), times its weight (whole, −1,000,000 to 1,000,000). Lowest sum first |
+| `active` | bool | |
+
+Ties go by the code. The ranks run 1…n over the active locations that qualify. Indexes `definition_rankingType_unique`, `warehouse`.
+
 ### `base.language`
 A **language** that texts can be kept in (§4.2). Menu point Base › Languages. The codes are an exception to the uppercase codes elsewhere: ISO 639 and BCP 47 codes are lowercase, and the browser uses them so.
 
@@ -649,14 +742,14 @@ A **number range**: gives out numbers, e.g. the codes of the workflow runs. Menu
 | `ssccCompanyPrefix` | string, 7–10 digits | SSCC: the GS1 company prefix; required |
 | `prefix` | string ≤ 12 | Flexible, optional: in front, `A-Z 0-9 _ . -` |
 | `separator` | `-` \| `_` \| `.` \| `/` | Flexible, optional: between the prefix, the date and the counter (v3) |
-| `datePart` | `YYYY` \| `YYYYMM` \| `YYYYMMDD` | Flexible, optional: the date after the prefix, in the server's time zone |
+| `datePart` | `YYYY` \| `YYYYMM` \| `YYYYMMDD` \| `YYYY-MM` \| `YYYY-MM-DD` | Flexible, optional: the date after the prefix, in the server's time zone (the last two v6) |
 | `counter` | `numeric` \| `hex` \| `alphanumeric` \| `safe` | Flexible: `0-9`; `0-9 A-F`; `0-9 A-Z`; safe: `0-9` and `A-Z` without `I`, `L`, `O`, `Q`, the letters easily mistaken for `0` and `1` (32 characters; v5, before also without `0` and `1`). Required; a new range: `numeric` |
 | `fixedLength` | bool | Flexible: the counter has `length` characters (v4) |
 | `length` | int 1–12 | With a fixed length, required: the counter is padded in front to it with `0` and can count no further. With the prefix, the separators and the date at most 32 characters (`tooLarge`) |
 | `last` | string | SSCC, flexible: the counter of the last number given out, in the counter's characters (of an SSCC digits) as in that number, e.g. `000A3F`; none: none yet. Entered with or without the padding; refused with a character the counter does not have (`invalid`) or beyond what the range can count to (`tooLarge`). v4; before, `number` (long) |
-| `period` | string | Flexible with a date, read-only: the date of the last number given out |
+| `period` | string | Flexible with a date, read-only: the date of the last number given out, as in the number (`2026-12`) |
 
-Index: `code_unique`. The fields of the other types are removed with a save (`shownIf`), `period` with the date, `length` with the fixed length. v3 removed `timeZone` (v2), the upgrade takes it out of the ranges.
+Index: `code_unique`. The fields of the other types are removed with a save (`shownIf`), `period` with the date, `length` with the fixed length. v3 removed `timeZone` (v2), the upgrade takes it out of the ranges. The upgrade to v6 gives `WORKFLOW_RUN` the format `YYYY-MM-xxxxxx` if it is still as YaWMS created it (numeric, nothing else set); its counter starts again at 1.
 
 `store.NextNumber(code)` gives out the next number:
 
@@ -708,9 +801,9 @@ A **step** of a workflow. Menu point Base › Workflow steps. A run does its ste
 | `seq` | int 1–999999 | The order; unique per workflow |
 | `title` | string 1–100 | |
 | `description` | string | optional |
-| `type` | `clientTask` (*Client task*) \| `systemAction` (*Update object*) \| `approval` (*Approval*) \| `loop` (*Loop*) \| `copy` (*Copy changed fields*) \| `upsert` (*Create or update record*) \| `job` (*System job*) | v4 added four, v5 `job`. The steps of a cyclic workflow are all system jobs, and only there can one be: checked when a trigger or a step is saved. A step with steps in it stays a loop. Warehouse tasks, system decisions and system calls come later |
+| `type` | `clientTask` (*Client task*) \| `systemAction` (*Update object*) \| `approval` (*Approval*) \| `loop` (*Loop*) \| `copy` (*Copy changed fields*) \| `upsert` (*Create or update record*) \| `job` (*System job*) | v4 added four, v5 `job`. The steps of a cyclic workflow are all system jobs: checked when a trigger or a step is saved. Since v6 a workflow of a list can have system jobs too, but not in a loop. A step with steps in it stays a loop. Warehouse tasks, system decisions and system calls come later |
 | `parent` | string | optional (v4); the loop step of the same workflow the step is in (at most 10 levels; no cycles). Copy and upsert steps are always in a loop, client tasks and approvals never. The form of a loop has the tab *Steps in the loop* |
-| `job` | `cleanupLogs` | *System job* only, required there (v5): what it does, one of the jobs built into YaWMS (`internal/jobs`). `cleanupLogs` deletes the entries of `sys.logs` that are older than `base.config` allows |
+| `job` | `cleanupLogs` \| `upsertLocations` | *System job* only, required there (v5): what it does, one of the jobs built into YaWMS (`internal/jobs`). `cleanupLogs` deletes the entries of `sys.logs` that are older than `base.config` allows. `upsertLocations` (v6) does *Create and update locations* for the definition of the run's object: the definition itself, or that of a location group or ranking (of a deleted ranking, as it was) |
 | `list` | string | Required, but not for a system job. The records the step is about: the run's object if it is the object's list, else its related records of this list. In a loop: for *Update object* and *Copy changed fields*, the list of the loop (they change its record); for a loop, the records it goes through; for *Create or update record*, the list it writes |
 | `of` | `object` \| `parent` | **Records of**, loop only (v4, default `object`): whose records the loop goes through: *The run's object* (`object`), or *The record of the enclosing loop* (`parent`, only in a loop). They are the related records of `list` (exactly one relation); a loop over the list of that record goes through its **family** (siblings, e.g. the items of the family), the record itself included. More than 1,000 records are an error |
 | `onlyIf` | string | optional (v4); `<APPROVAL_STEP>:<param>`: an earlier approval step and one of its questions. Unless it was answered yes, the step (and a loop with all its steps) is `skipped` |
@@ -731,7 +824,7 @@ A **run** of a workflow, started by a trigger: for a record (the object), or by 
 
 | Field | Type | Notes |
 |-------|------|-------|
-| `code` | string | The next number of the number range `WORKFLOW_RUN`: `1`, `2`, … |
+| `code` | string | The next number of the number range `WORKFLOW_RUN`: `2026-12-000001`, `2026-12-000002`, … |
 | `workflow`, `trigger` | string | |
 | `event` | string | What fired: `create`, `change`, `delete`, `cycle` (v5, *Scheduled*) |
 | `list`, `record` | string, objectId | The object the run is about; missing for `cycle` (v5) |
@@ -763,7 +856,7 @@ A **step of a run**, copied from the active steps of the workflow when the run s
 | `run` | string | The run's code |
 | `workflow`, `step`, `seq`, `title`, `type`, `list`, `parent`, `job` | | As in the step when the run started (`parent` v3; `job` v4, a system job has no `list`) |
 | `result` | string | optional (v4), system job only: what it did, e.g. how many entries it deleted |
-| `status` | `waiting` → `active` → `wip` → `done`; `active` → `done`; `waiting`, `active`, `wip` → `cancelled`; `waiting`, `active` → `skipped`; `active` → `failed` | Status field; `failed` (v4) is a system job that failed, and the steps after it are `cancelled`; the first step not in a loop starts `active`, the others `waiting`. `wip` (*Work in progress*) is not used yet; `cancelled` (v2) with its run; `skipped` (v3): not done, its `onlyIf` was answered no. The steps in a loop keep their status while the loop runs, and get the loop's at its end |
+| `status` | `waiting` → `active` → `wip` → `done`; `active` → `done`; `wip` → `active`; `waiting`, `active`, `wip` → `cancelled`; `waiting`, `active` → `skipped`; `active` → `failed` | Status field; `failed` (v4) is a system job of a cycle that failed, and the steps after it are `cancelled`; the first step not in a loop starts `active`, the others `waiting`. `wip` (*Work in progress*): a system job of a run with an object while a job Child does it; `wip → active` (v5) gives it back; `cancelled` (v2) with its run; `skipped` (v3): not done, its `onlyIf` was answered no. The steps in a loop keep their status while the loop runs, and get the loop's at its end |
 | `decision`, `decidedBy`, `decidedAt`, `params` | | Approval only (v3): `approved` or `rejected`, by whom (`user:<name>`), when, and the answers to the questions (`{name: bool}`) |
 | `loopDone`, `loopTotal` | int | Loop only (v3): how many of its records are done |
 | `activatedAt`, `doneAt`, `cancelledAt` | date | optional |
@@ -788,6 +881,7 @@ The engine (`list/workflow_engine.go`) runs in the session Child, in the request
 - **Bell**: the main menu shows the number of the role's open tasks (`99+` above 99). It counts them when the page loads, every 5 minutes, when the role changes, when a save completes a step, and when it is clicked; a click opens My tasks.
 - **Completed steps**: a save or function that completes run steps answers them (`completed`: run, workflow, step, title, `runDone`), and the message bar says so, e.g. *4711 saved, workflow 123 step "Select Item Type" is completed.*
 - **Cycles** (`dad/scheduler.go`, `store/schedule.go`): Dad starts the active triggers with the event `cycle` when they are due, and a job Child does the active steps of the workflow in order, up to the first that fails ([PROCESS_MODEL.md §7.2](PROCESS_MODEL.md#72-recurring-jobs)). Each start is a run without an object, whose steps say what they did (`result`) or why they failed (`store/jobruns.go`). System jobs are nobody's task: they are not in My tasks. Runs are never deleted (archiving comes later); a cycle of 10 minutes adds 144 a day. Each also has an entry in `sys.logs` (kind *Job*), which names its run and, as it changed records, is kept as long as other changes.
+- **System jobs of runs with an object** (v6, `store/jobruns.go`, `list/workflow_jobs.go`): the engine leaves such a step `active`. Dad looks for them every 5 s, and at once when one of them ends: the active job steps without a `message` of active runs that have no older active run in their queue. It makes the step `wip` and has a job Child do it ([PROCESS_MODEL.md §7.2](PROCESS_MODEL.md#72-recurring-jobs)), one per object at a time. Done, the step gets its `result` and the run goes on (the next run of its queue too); failed, it is `active` again with the error as `message`, and *Retry workflow* or the next change of the object starts it again. The job's writes go through the store, as `workflow:<code>`, and start no runs. A step that a stopping or dead Dad left `wip` is given back without a message and done again.
 - **Not yet**: the writes inside functions (e.g. *Assign handling unit types*) start no runs, but they advance them. A run whose object is deleted stays as it is (it can be cancelled). Errors after the save are logged and never fail it.
 
 ### `base.collection`
@@ -904,7 +998,7 @@ One document per **logged-in** browser session ([PROCESS_MODEL.md §4](PROCESS_M
 | `sessionId` | string | Public id (hex), unique; used in logs and in the Child binding |
 | `userId`, `username`, `displayName` | objectId, string, string | The user at login; `displayName` optional |
 | `mustChangePassword` | bool | The user has to set a new password before anything else in this session |
-| `warehouse`, `role`, `device` | `{code, name}` | The current choice; missing until chosen. `device` is missing when the role operates no devices. The name is kept as it was when chosen |
+| `warehouse`, `role`, `device` | `{code, name}` | The current choice; `warehouse` can be code `*` with name `""`: all of the user's warehouses (v3); missing until chosen. `device` is missing when the role operates no devices. The name is kept as it was when chosen |
 | `company` | `{code, name}` | optional (v2); the company the user works for, or code `*` with name `""`: any of the user's companies. Missing in sessions chosen before v2: counts as any |
 | `selectedAt` | date | optional; when the choice was last made |
 | `host` | string | Host of the Mum that created the session |
@@ -940,8 +1034,8 @@ All writes are versioned (actor `system:dad`), so each gets a `create` or `updat
 | `base.language` | the 183 languages of ISO 639-1 (`store/languages.go`) | missing, each by code | code and English name, `active: true`; a language the admin made inactive stays inactive |
 | `base.country` | the 249 countries of ISO 3166-1 (`store/countries.go`) | missing, each by code | codes, English name, default languages, customs union, `active: true`; a country the admin made inactive stays inactive; one outside the customs unions loses a union it was given |
 | `base.warehouse` | `WH1` "Warehouse 1" | no warehouse exists; never updated | placeholder address, no time zone yet |
-| `base.selector` | `PALLETRACK` "Pallet rack" | missing | Store-In, can be used on `mas.hut.storeInSelector` |
-| `base.selector` | `PICKSHELF` "Picking shelf" | missing | Store-In, can be used on `mas.hut.storeInSelector` |
+| `base.selector` | `PALLETRACK` "Pallet rack" | missing | Store-In, can be used on `mas.hut.storeInSelector` and `base.locationdefinition.storeInSelector` (the latter also by the upgrade that creates `base.locationdefinition`) |
+| `base.selector` | `PICKSHELF` "Picking shelf" | missing | Store-In, can be used on `mas.hut.storeInSelector` and `base.locationdefinition.storeInSelector` (as `PALLETRACK`) |
 | `base.selector` | `COOLED` "Cooled" | missing | Store-In of goods kept cooled (e.g. 2–8 °C), can be used on `mas.itemtype.storeInSelector` |
 | `base.selector` | `FROZEN` "Frozen" | missing | Store-In of goods kept frozen (e.g. −18 °C or below), can be used on `mas.itemtype.storeInSelector` |
 | `base.selector` | `HIGHVALUE` "High value" | missing | Store-In of goods of high value, kept in a secured area, can be used on `mas.itemtype.storeInSelector` |
@@ -950,7 +1044,7 @@ All writes are versioned (actor `system:dad`), so each gets a `create` or `updat
 | `mas.hutstack` | `PB6440` on `EUR1` | missing | 4 per layer, 4 layers (1,600 mm within the load height of 1,800 mm) |
 | `mas.itemtype` | the starting tree (`store/itemtypes.go`) | missing, each by code | 58 types; groups are not assignable, the types without types below them are. Store-In selectors as marked below |
 | `base.rule` | the plausibility rules of YaWMS (`store/rules.go`): `ITEM_NET_MEASURES`, `ITEM_GROSS_MEASURES`, `ITEM_INNER_MEASURES`, `ITEM_GROSS_NET`, `ITEM_INNER_LENGTH`/`_WIDTH`/`_HEIGHT`, `HUT_LOAD_LENGTH`/`_WIDTH`/`_HEIGHT`, `HUSTACK_SAME_TYPE`, `HUSTACK_SAME_LAYER` | missing, each by code; also by the upgrade that creates `base.rule` | severity `error`, English message; a rule keeps being active or not and keeps its severity |
-| `base.numberrange` | `WORKFLOW_RUN` "Codes of the workflow runs" | missing; never updated | flexible, numeric counter, no fixed length, no `last` (runs `1`, `2`, …); also by the upgrade that creates `base.numberrange` |
+| `base.numberrange` | `WORKFLOW_RUN` "Codes of the workflow runs" | missing; never updated | flexible, separator `-`, date `YYYY-MM`, alphanumeric counter of fixed length 6, no `last` (runs `2026-12-000001`, …); also by the upgrade that creates `base.numberrange` |
 | `base.workflowdefinition` | `MAINTAIN_ITEM` "Maintain item masterdata" (`store/workflows.go`) | missing; also by the upgrade that creates it | its trigger and steps below; each keeps being active or not |
 | `base.workflowtrigger` | `ITEM_CREATED` | missing | `mas.item`, `create`, *Only one per object* |
 | `base.workflowstep` | `ITEM_TYPE` (10) "Select Item Type", `ITEM_MEASURES` (20) "Set measures", `ITEM_HU_TYPES` (30) "Assign Handling Unit types" | missing | client tasks on `mas.item`: `itemType` is not `UNKNOWN`; the gross length, width and height are all above 0; at least one handling unit type of the item (`mas.itemhut`) |
@@ -960,6 +1054,9 @@ All writes are versioned (actor `system:dad`), so each gets a `create` or `updat
 | `base.workflowdefinition` | `LOG_CLEANUP` "Clean up the logs" (`store/workflows.go`) | missing; also by the upgrade to `base.workflowtrigger` v3 | its trigger and step below |
 | `base.workflowtrigger` | `LOG_CLEANUP_CYCLE` | missing | `cycle`, every 10 minutes. Set another interval or `active: false` in Base › Workflow triggers; the next `-init` sets the interval back to 10 |
 | `base.workflowstep` | `LOG_CLEANUP_DELETE` (10) "Delete old log entries" | missing | system job `cleanupLogs` |
+| `base.workflowdefinition` | `MAINTAIN_LOCATIONS` "Maintain locations" (`store/workflows.go`) | missing; also by the upgrade to `base.workflowstep` v6 | its triggers and step below |
+| `base.workflowtrigger` | `LOCDEF_CREATED`, `LOCDEF_CHANGED`, `LOCGROUP_CHANGED`, `LOCRANK_CREATED`, `LOCRANK_CHANGED`, `LOCRANK_DELETED` | missing | `base.locationdefinition` `create`, and `change` of `type`, `dimensions`, `format`, `displayFormat`, `storeInSelector`, `checkCode`, `exceptions`, `derivedDimensions` (also by the upgrade to v2 of `base.locationdefinition`), `groupPatterns`, `active`, queue by `code`; `mas.locationgroup` `change` of its values; `base.locationranking` `create`, `change` of `method`, `sorting`, `weighted`, `active`, and `delete`; these queue by `definition` |
+| `base.workflowstep` | `LOCATIONS_UPSERT` (10) "Create and update locations" | missing | system job `upsertLocations` |
 | `base.user` | `admin` | missing | role `ADMIN`, warehouses and companies `["*"]`, password **`wms`** (or `YAWMS_ADMIN_INITIAL_PASSWORD`), `mustChangePassword: true`; the password and `mustChangePassword` only when created |
 
 The own company and the first warehouse may be renamed and recoded; they are not recreated as long as an own company or any warehouse exists.

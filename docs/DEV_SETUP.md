@@ -102,7 +102,8 @@ Every test that needs MongoDB is a step of a `yawmstest` test (next section):
 `server\bin\yawmstest.exe` (built by `build.ps1`) runs the scenario tests in `server/yawmstest/tests/*.json`. Each test gets a database of its own, `yawmstest_<test>`. Most tests also get an instance of `server\bin\yawms.exe` on that database, on port 8793. The steps work through that instance's HTTP API, as the users and roles they name, the way the browser does. Your own instance and database are never touched.
 
 ```powershell
-.\server\bin\yawmstest.exe -list                    # the tests and their steps
+.\server\bin\yawmstest.exe -list                    # the tests
+.\server\bin\yawmstest.exe -list Test1              # the steps of Test1
 .\server\bin\yawmstest.exe -test Test1              # run one test (or -test all)
 .\server\bin\yawmstest.exe -test Test1 -b step3     # pause before step3
 .\server\bin\yawmstest.exe -drop -test all          # drop the databases kept by failed runs
@@ -151,7 +152,7 @@ A test runs only once at a time. A second run of it, and `-drop`, are refused wh
 - `database`: what a new database holds. `initial` (the default) has the schema and the initial data, `schema` only the schema, and `empty` nothing. A step of a test with `schema` or `empty` sets up what it needs.
 - `records` are created by `admin` in the step `setup`, before the roles and users, so users can name the warehouses and companies among them.
 - Users other than `admin` get all warehouses and companies unless `warehouses` or `companies` say otherwise.
-- A session selects the user's first warehouse (`WH1` for a user of all warehouses), the step's role and the company *Any* (all companies the user may work for).
+- A session selects the warehouse *All* for a user of more than one warehouse (`WH1` while it is the only one), otherwise the user's warehouse, then the step's role and the company *Any* (all companies the user may work for). The session of `admin` selects again after `records`.
 
 **Item files** (`tests/Test1-items/*.json`) hold the items to create, one per line: `{"user", "role", "items": [{"case", "nesting", "huts", "values", "measures"}]}`. `case` is `full`, `noMeasures` (the measures are saved later, by the client task) or `noHU` (the HU types are assigned later); `huts` are the HU types the item gets; `values` are saved at creation, `measures` at creation too unless the case is `noMeasures`. `checkItems` compares every item with its file.
 

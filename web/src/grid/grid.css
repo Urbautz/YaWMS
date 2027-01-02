@@ -2258,6 +2258,52 @@ yawms-record {
   font-family: var(--font-mono);
 }
 
+/* A table field to read (dimensions, sort keys …): its sub-fields as columns */
+.rec-view-table {
+  border-collapse: collapse;
+
+  & th {
+    padding: 0 var(--sp-5) var(--sp-2) 0;
+    color: var(--c-text-muted);
+    font-size: var(--fs-sm);
+    font-weight: normal;
+    text-align: left;
+    white-space: nowrap;
+    border-bottom: 1px solid var(--c-border);
+  }
+
+  & td {
+    padding: var(--sp-2) var(--sp-5) var(--sp-2) 0;
+    vertical-align: baseline;
+  }
+
+  & tbody tr + tr td {
+    border-top: 1px solid var(--c-border);
+  }
+
+  & :is(th, td):last-child {
+    padding-right: 0;
+  }
+
+  & .rec-vt-num {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+
+  & .rec-vt-code {
+    font-family: var(--font-mono);
+  }
+
+  & .rec-vt-bool {
+    text-align: center;
+    vertical-align: middle;
+
+    & .icon {
+      color: var(--c-accent);
+    }
+  }
+}
+
 .rec-table {
   display: flex;
   flex-direction: column;

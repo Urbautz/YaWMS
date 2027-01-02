@@ -64,8 +64,9 @@
   </div>
 
   <div class="menu-context" role="group" aria-label="Workplace">
+    <!-- warehouse "*": all of the user's warehouses (menu.ts shows it as "All") -->
     <yawms-combobox id="menu-warehouse" input-id="menu-warehouse-input" icon="warehouse" label="Warehouse" show="code"
-      {{- with .Warehouse}} initial-value="{{.Code}}" initial-label="{{.Name}}"{{end}}></yawms-combobox>
+      {{- with .Warehouse}} initial-value="{{.Code}}"{{if eq .Code "*"}} initial-label="All your warehouses" initial-short="All"{{else}} initial-label="{{.Name}}"{{end}}{{end}}></yawms-combobox>
     <yawms-combobox id="menu-role" input-id="menu-role-input" icon="badge" label="Role" show="code"
       {{- with .Role}} initial-value="{{.Code}}" initial-label="{{.Name}}"{{end}}></yawms-combobox>
     <!-- company "*": any of the user's companies (menu.ts shows it as "Any") -->

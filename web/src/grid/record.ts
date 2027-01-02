@@ -74,6 +74,7 @@ import {
   mltextShown,
   rangeText,
   numberInput,
+  numberText,
   parseNumberInput,
   tableRows,
   tableText,
@@ -159,6 +160,7 @@ export const strings = {
   lastAdminDelete: "The last administrator cannot be deleted.",
   functions: "Functions",
   actionDone: (title: string, name: string) => `${title}: ${name}.`,
+  actionReport: (title: string, name: string, report: string) => `${title}: ${name}: ${report}.`,
   actionFailed: "That did not work. Try again.",
   actionConflict: "Someone else changed this meanwhile. Open the function again to see the current state; your input is not saved.",
   initialSecret: "Initial password",
@@ -1032,9 +1034,12 @@ export class YawmsRecord extends HTMLElement {
         out.classList.add("rec-chips");
       } else if (isTable(f)) {
         const rows = tableRows(v);
+        const columns = (f.fields ?? []).filter((sf) => !sf.hidden);
         if (rows.length === 0) {
           out.textContent = "—";
           out.classList.add("rec-none");
+        } else if (f.type === "rows" && columns.length > 1) {
+          out.append(viewTable(columns, rows));
         } else {
           // A row each: "de Kiste" (the language as a chip), "MPN:A-100"
           const ul = document.createElement("ul");
@@ -1941,17 +1946,18 @@ export class YawmsRecord extends HTMLElement {
           }
         }
       } else result = await run(a.name, row.id, row.version ?? 0);
-      const { row: saved, secret, completed } = result;
+      const { row: saved, secret, completed, report } = result;
+      const message = report ? strings.actionReport(a.title, name, report) : strings.actionDone(a.title, name);
       this.busy = false;
       this.history = undefined;
       if (!saved) {
         // The record left the list with the action.
-        this.dispatchEvent(new CustomEvent("left", { detail: { row, message: strings.actionDone(a.title, name), completed } }));
+        this.dispatchEvent(new CustomEvent("left", { detail: { row, message, completed } }));
         return;
       }
       this.show(saved);
       if (dialog) this.cfg.related?.[this.relatedOpen]?.refresh?.();
-      this.dispatchEvent(new CustomEvent("saved", { detail: { row: saved, created: false, message: strings.actionDone(a.title, name), completed } }));
+      this.dispatchEvent(new CustomEvent("saved", { detail: { row: saved, created: false, message, completed } }));
       if (secret) await showSecret(a.title, name, secret);
     } catch (err) {
       this.busy = false;
@@ -2498,6 +2504,51 @@ function toCodes(v: unknown): string[] {
 function toValue(f: FieldDef, v: unknown): FieldValue {
   if (isTable(f)) return tableRows(v).map((r) => Object.fromEntries((f.fields ?? []).map((sf) => [sf.name, toScalar(r[sf.name])])));
   return f.type === "codes" ? toCodes(v) : toScalar(v);
+}
+
+/**
+ * The rows of a table field to read: a column per sub-field shown, under its
+ * title (with the unit, so a number shows without it); yes/no as a tick.
+ */
+function viewTable(columns: FieldDef[], rows: Record<string, unknown>[]): HTMLTableElement {
+  const table = document.createElement("table");
+  table.className = "rec-view-table";
+  const head = document.createElement("tr");
+  for (const sf of columns) {
+    const th = document.createElement("th");
+    th.scope = "col";
+    th.textContent = fieldTitle(sf);
+    if (isNumeric(sf)) th.classList.add("rec-vt-num");
+    head.append(th);
+  }
+  const thead = document.createElement("thead");
+  thead.append(head);
+  const tbody = document.createElement("tbody");
+  for (const r of rows) {
+    const tr = document.createElement("tr");
+    for (const sf of columns) {
+      const td = document.createElement("td");
+      const x = r[sf.name];
+      if (sf.type === "bool") {
+        td.classList.add("rec-vt-bool");
+        const said = document.createElement("span");
+        said.className = "visually-hidden";
+        said.textContent = x === true ? strings.yes : strings.no;
+        if (x === true) td.append(icon("check"));
+        td.append(said);
+      } else if (isNumeric(sf)) {
+        td.classList.add("rec-vt-num");
+        td.textContent = numberText(sf, x);
+      } else {
+        if (sf.type === "code") td.classList.add("rec-vt-code");
+        td.textContent = x === null || x === undefined ? "" : formatValue(sf, x);
+      }
+      tr.append(td);
+    }
+    tbody.append(tr);
+  }
+  table.append(thead, tbody);
+  return table;
 }
 
 /** Whether f is a table: its value rows of sub-fields (rows, mltext). */

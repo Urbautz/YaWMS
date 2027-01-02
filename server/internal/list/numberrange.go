@@ -32,6 +32,8 @@ var (
 		{Value: store.DateYear, Title: "YYYY"},
 		{Value: store.DateMonth, Title: "YYYYMM"},
 		{Value: store.DateDay, Title: "YYYYMMDD"},
+		{Value: store.DateMonthDash, Title: "YYYY-MM"},
+		{Value: store.DateDayDash, Title: "YYYY-MM-DD"},
 	}
 	counterTypes = []store.StatusValue{
 		{Value: store.CounterNumeric, Title: "Numeric (0-9)"},
@@ -74,7 +76,7 @@ func numberRangeList() *List {
 				{Name: "length", Title: "Counter length", Type: TypeInt, Min: "1", Max: "12", ShownIf: "fixedLength"},
 				{Name: "last", Title: "Last counter value", Type: TypeCode, Pattern: "^[0-9A-Z]{1,32}$", MaxLength: 32,
 					ShownIf: "type", ShownFor: []string{store.RangeSSCC, store.RangeFlexible}},
-				{Name: "period", Title: "Date of the last counter value", Type: TypeString, Pattern: "^[0-9]{4,8}$", ReadOnly: true, Hidden: true,
+				{Name: "period", Title: "Date of the last counter value", Type: TypeString, Pattern: "^[0-9]{4}(-?[0-9]{2}){0,2}$", ReadOnly: true, Hidden: true,
 					ShownIf: "datePart", ShownFor: datePartSet},
 			},
 			standardFields,
