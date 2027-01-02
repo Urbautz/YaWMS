@@ -7,22 +7,27 @@
 //   base.devicetype scanner               opens it and searches for "scanner"
 //   base.device -v compact -f open        with the saved view "compact" and
 //                                         the saved filter "open" (any order)
+//   base.user -e setPassword ANNA         runs the list's function "Set
+//                                         password" on the user ANNA
+//   mas.itemhut -e recalculate [A, B]     … one for several records on all
+//                                         records with these codes
 //
 // Ctrl+E or a click puts the focus into it. Before anything is typed, the
 // list below shows the latest commands (the history, core/history.ts), the
 // latest objects of the scratchpad and some favorites. While the function
 // is typed, the list suggests the recent commands that start with it, then
 // the matching functions; after -v or -f, the saved views or filters of the function's
-// list. The rest of the first suggestion (a function's id, a name, a recent
+// list; after -e, the functions of its list (its actions, those the role may
+// run). The rest of the first suggestion (a function's id, a name, a recent
 // command), then the options, are shown in light grey after the text (the
 // "ghost").
 //
 // Keys (WAI-ARIA combobox with inline and list autocomplete):
 //   ArrowDown/ArrowUp  move through the suggestions (and open the list)
 //   Tab                takes the highlighted function into the input, with
-//                      a space for the search text; a view or filter name
-//                      in place of the one being typed; a recent command as
-//                      it is; otherwise moves on
+//                      a space for the search text; a view, filter or list
+//                      function name in place of the one being typed; a
+//                      recent command as it is; otherwise moves on
 //   Enter              runs the input, or the suggestion picked with the
 //                      arrow keys; a command that is not clear is reported
 //                      in the message bar, and the input stays
@@ -30,21 +35,41 @@
 //   Escape             closes the list, then clears the input, then leaves
 //
 // Every command that opens a function goes into the history, as the
-// function's id with its search text, view and filter.
+// function's id with its search text, view and filter; not those that run a
+// function of the list (-e).
+//
+// Before a function of the list runs, the command bar checks the command:
+// the function must be one of the list's, the objects named must exist
+// (looked up by their codes, in the company chosen) and, for a function that
+// runs on one record only, be one record. Otherwise it is reported in the
+// message bar, and the input stays.
 //
 // What it opens shows in the shown tab if that is a new tab page, else in
 // a new tab (tabs.ts).
 
-import { type CommandItem, type CommandTarget, idCompletion, parseCommand, resolveCommand, suggest } from "../core/command.ts";
+import {
+  type CommandItem,
+  type CommandRun,
+  type CommandTarget,
+  idCompletion,
+  parseCommand,
+  resolveAction,
+  resolveCommand,
+  suggest,
+  suggestActions,
+} from "../core/command.ts";
 import { byId } from "../core/dom.ts";
 import { getFavorites } from "../core/favorites.ts";
 import { commandText, getHistory, type HistoryCommand, recordCommand, removeCommand } from "../core/history.ts";
 import type { Menu, MenuItem } from "../core/menu.ts";
 import { getScratchpad, type ScratchpadEntry } from "../core/scratchpad.ts";
+import { chosenCompany } from "../core/session.ts";
 import { fold } from "../core/text.ts";
 import { cachedViews, loadViews } from "../core/views.ts";
 import { type SavedView, savedOf } from "../core/viewstate.ts";
-import { loadListMeta } from "./listview.ts";
+import { formatCount } from "../grid/format.ts";
+import type { ListMeta, RecordAction, Row } from "../grid/types.ts";
+import { findByCodes, type ListRun, loadListMeta, reportListError } from "./listview.ts";
 import { loadMenu } from "./menuload.ts";
 import { messageBar } from "./messagebar.ts";
 import { icon, text } from "./newtab.ts";
@@ -64,15 +89,41 @@ const strings = {
   searchHint: "search",
   searchIn: (fields: string[]) => `search ${fields.join(", ")}`,
   flagsHint: "-v view · -f filter",
-  tip: "Type a function, then a space and a search text, e.g. base.device scanner; -v name and -f name open a saved view and filter. Tab completes, Enter opens.",
+  flagsHintRun: "-v view · -f filter · -e function",
+  listFunctions: (list: string) => `Functions of ${list}`,
+  codeHint: "code",
+  codesHint: "code · [code, code]",
+  runOn: (codes: string[]) => `Run on ${named(codes)}`,
+  tip: "Type a function, then a space and a search text, e.g. base.device scanner; -v name and -f name open a saved view and filter; -e name code runs a function of the list on an object. Tab completes, Enter opens.",
   noMatches: "No function matches. Try part of its name or id, e.g. device.",
   noSaved: (kind: "v" | "f") => (kind === "v" ? "The list has no saved views yet: save one with its Views button." : "The list has no saved filters yet: save one with the arrow next to Filter."),
   loading: "Loading the menu …",
   loadingSaved: "Loading the saved views …",
+  loadingFunctions: "Loading the functions …",
+  noActions: (list: string) => `${list} has no functions your role may run.`,
+  noActionMatches: (list: string) => `No function of ${list} matches.`,
+  nameAction: (list: string, names: string[]) => `Name the function of ${list} to run after -e: ${named(names)}.`,
+  unknownAction: (name: string, list: string, names: string[]) => `${list} has no function “${name}”. Its functions: ${named(names)}.`,
+  ambiguousAction: (name: string, names: string[]) => `“${name}” could be ${named(names)}. Type more, or press Tab to complete.`,
+  noCodes: (action: string) => `${action}: name the object after the function, by its code, or several in brackets: [A, B].`,
+  oneOnly: (action: string) => `${action} runs on one object at a time.`,
+  tooMany: (max: number) => `At most ${formatCount(max)} objects at a time.`,
+  notFound: (list: string, codes: string[], company: string) =>
+    `${list} has no ${codes.length === 1 ? "object" : "objects"} ${named(codes.map((c) => `“${c}”`))}${company ? ` in company ${company}` : ""}.`,
+  notUnique: (action: string, code: string, n: number) => `“${code}” names ${formatCount(n)} objects; ${action} runs on one object at a time.`,
   unknown: (name: string) => `There is no function “${name}”. Try part of its name or id, e.g. device.`,
   ambiguous: (name: string, ids: string[], more: number) =>
     `“${name}” could be ${ids.join(", ")}${more > 0 ? ` and ${more} more` : ""}. Type more, or press Tab to complete.`,
 } as const;
+
+/** How many candidates an ambiguous command names in the message bar. */
+const maxNamed = 4;
+
+/** The first of names, and how many more there are: "A, B, C and 2 more". */
+function named(names: string[]): string {
+  const shown = names.slice(0, maxNamed).join(", ");
+  return names.length > maxNamed ? `${shown} and ${names.length - maxNamed} more` : shown;
+}
 
 /** How many objects of the scratchpad, favorites and suggestions the list shows. */
 const examples = 5;
@@ -80,13 +131,11 @@ const maxSuggestions = 8;
 /** Recent commands shown: before anything is typed, and matching the input. */
 const maxRecent = 5;
 const maxRecentMatches = 3;
-/** How many candidates an ambiguous command names in the message bar. */
-const maxNamed = 4;
 
 /** What the command bar asks of the page. */
 export interface CommandHost {
-  /** Opens a function, with search prefilled if it is not empty, and the saved view and filter named. */
-  openFunction(item: MenuItem, target: CommandTarget): void;
+  /** Opens a function, with search prefilled if it is not empty, and the saved view and filter named; with run, its list runs that action. */
+  openFunction(item: MenuItem, target: CommandTarget, run?: ListRun): void;
   /** Opens an object of the scratchpad. */
   openObject(entry: ScratchpadEntry): void;
 }
@@ -97,13 +146,16 @@ interface Fn extends CommandItem {
 
 /**
  * A line of the list: a function, an object of the scratchpad, a recent
- * command, or a saved view or filter of the function being typed.
+ * command, a saved view or filter of the function being typed, or a function
+ * of its list (after -e: while its name is typed, or with the codes to run
+ * it on).
  */
 type Option =
   | { kind: "function"; fn: Fn; search?: string }
   | { kind: "object"; entry: ScratchpadEntry }
   | { kind: "history"; entry: HistoryCommand; command: string }
-  | { kind: "saved"; fn: Fn; saved: SavedView };
+  | { kind: "saved"; fn: Fn; saved: SavedView }
+  | { kind: "action"; fn: Fn; action: RecordAction; codes?: string[] };
 
 /** Wires up the command bar of the current page. Call once. */
 export function initCommandBar(host: CommandHost): void {
@@ -119,9 +171,12 @@ export function initCommandBar(host: CommandHost): void {
   let active = -1;
   /** The highlighted option was chosen with the arrow keys, so Enter runs it. */
   let picked = false;
-  /** The search fields of each list, by menu point id; null: not a list. */
-  const searchFields = new Map<string, string[] | null>();
-  const asked = new Set<string>();
+  /** The description of each function's list, by menu point id; null: not a list. */
+  const metas = new Map<string, ListMeta | null>();
+  /** Descriptions being loaded. */
+  const metaLoads = new Map<string, Promise<ListMeta | undefined>>();
+  /** A function of a list is being checked before it runs (its objects looked up). */
+  let checking = false;
   /** Lists whose saved views were asked for (cachedViews has them once loaded). */
   const askedViews = new Set<string>();
 
@@ -142,24 +197,59 @@ export function initCommandBar(host: CommandHost): void {
     );
   };
 
-  /** The search hint for fn: its search fields once known (asked for on first use), nothing if it has no list. */
-  const searchHint = (fn: Fn): string => {
-    if (!asked.has(fn.id)) {
-      asked.add(fn.id);
-      loadListMeta(fn.id).then(
+  /** The description of fn's list; undefined if it has no list. Throws DataError. */
+  const listMeta = (fn: Fn): Promise<ListMeta | undefined> => {
+    if (metas.has(fn.id)) return Promise.resolve(metas.get(fn.id) ?? undefined);
+    let load = metaLoads.get(fn.id);
+    if (!load) {
+      load = loadListMeta(fn.id).then(
         (meta) => {
-          const titles = meta?.search.map((n) => meta.fields.find((f) => f.name === n)?.title ?? n) ?? null;
-          searchFields.set(fn.id, titles);
-          if (document.activeElement === input) renderGhost();
+          metaLoads.delete(fn.id);
+          metas.set(fn.id, meta ?? null);
+          // A function of the list is being typed: offer it now.
+          if (isOpen() && parseCommand(input.value).exec !== undefined) update();
+          else if (document.activeElement === input) renderGhost();
+          return meta;
         },
-        () => asked.delete(fn.id), // ask again next time
+        (err: unknown) => {
+          metaLoads.delete(fn.id); // ask again next time
+          throw err;
+        },
       );
+      metaLoads.set(fn.id, load);
     }
-    const fields = searchFields.get(fn.id);
-    if (fields === null) return "";
-    const search = fields && fields.length > 0 ? strings.searchIn(fields) : strings.searchHint;
-    return `${search} · ${strings.flagsHint}`;
+    return load;
   };
+
+  /** fn's list description if loaded (asked for on first use); null: not a list. */
+  const cachedMeta = (fn: Fn): ListMeta | null | undefined => {
+    if (!metas.has(fn.id)) listMeta(fn).catch(() => undefined);
+    return metas.get(fn.id);
+  };
+
+  /** The search hint for fn: its search fields once known, nothing if it has no list. */
+  const searchHint = (fn: Fn): string => {
+    const meta = cachedMeta(fn);
+    if (meta === null) return "";
+    const fields = meta?.search.map((n) => meta.fields.find((f) => f.name === n)?.title ?? n);
+    const search = fields && fields.length > 0 ? strings.searchIn(fields) : strings.searchHint;
+    return `${search} · ${meta?.actions?.length ? strings.flagsHintRun : strings.flagsHint}`;
+  };
+
+  /** The functions of fn's list, undefined until its description is loaded. */
+  const actionsOf = (fn: Fn): RecordAction[] | undefined => {
+    const meta = cachedMeta(fn);
+    return meta === undefined ? undefined : (meta?.actions ?? []);
+  };
+
+  /** The function of fn's list that name stands for, if it is clear and the list is loaded. */
+  const actionFor = (fn: Fn, name: string): RecordAction | undefined => {
+    const r = resolveAction(actionsOf(fn) ?? [], name);
+    return r.kind === "action" ? r.action : undefined;
+  };
+
+  /** The hint for the objects after the function a. */
+  const codesHint = (a: RecordAction): string => (a.multi ? strings.codesHint : strings.codeHint);
 
   /** The saved views of fn's list, undefined until loaded (asked for on first use). */
   const savedViews = (fn: Fn): SavedView[] | undefined => {
@@ -208,6 +298,13 @@ export function initCommandBar(host: CommandHost): void {
         .map((fn): Option => ({ kind: "function", fn }));
       return [...recent, ...objects, ...favorites];
     }
+    if (p.pending?.flag === "e") {
+      // A function of the list is being named: the list's functions.
+      const fn = resolvedFn(p.name);
+      const actions = fn && actionsOf(fn);
+      if (!fn || !actions) return [];
+      return suggestActions(actions, p.pending.prefix, maxSuggestions).map((action): Option => ({ kind: "action", fn, action }));
+    }
     if (p.pending) {
       // A view or filter name is being typed: the list's saved ones.
       const fn = resolvedFn(p.name);
@@ -220,6 +317,13 @@ export function initCommandBar(host: CommandHost): void {
         return matching.slice(0, maxSuggestions).map((saved): Option => ({ kind: "saved", fn, saved }));
       }
       return [];
+    }
+    if (p.exec !== undefined) {
+      // A function of the list with its objects: what Enter runs.
+      const r = resolveCommand(fns, value);
+      const a = r.kind === "function" ? actionFor(r.item, p.exec) : undefined;
+      if (r.kind !== "function" || !a) return recentFor(value, maxRecentMatches);
+      return [...recentFor(value, maxRecentMatches), { kind: "action", fn: r.item, action: a, codes: p.codes ?? [] }];
     }
     const recent = recentFor(value, maxRecentMatches);
     if (p.hasSpace) {
@@ -246,6 +350,8 @@ export function initCommandBar(host: CommandHost): void {
         return strings.scratchpad;
       case "saved":
         return o.saved.kind === "view" ? strings.views : strings.filters;
+      case "action":
+        return strings.listFunctions(o.fn.title);
       case "function":
         return empty ? strings.favorites : strings.functions;
     }
@@ -264,10 +370,17 @@ export function initCommandBar(host: CommandHost): void {
     };
     if (!fns) {
       list.append(note(strings.loading));
+    } else if ((p.pending?.flag === "e" || (p.exec !== undefined && !p.pending)) && options.length === 0) {
+      const fn = resolvedFn(p.name);
+      const actions = fn && actionsOf(fn);
+      if (fn && !actions && metaLoads.has(fn.id)) list.append(note(strings.loadingFunctions));
+      else if (fn && actions?.length === 0) list.append(note(strings.noActions(fn.title)));
+      else if (fn && actions) list.append(note(strings.noActionMatches(fn.title)));
+      else list.append(note(strings.noMatches));
     } else if (p.pending && options.length === 0) {
       const fn = resolvedFn(p.name);
       if (fn && !cachedViews(fn.id) && askedViews.has(fn.id)) list.append(note(strings.loadingSaved));
-      else if (fn && cachedViews(fn.id)) list.append(note(strings.noSaved(p.pending.flag)));
+      else if (fn && cachedViews(fn.id)) list.append(note(strings.noSaved(p.pending.flag === "v" ? "v" : "f")));
       else list.append(note(strings.noMatches));
     } else if (!empty && options.length === 0) {
       list.append(note(strings.noMatches));
@@ -308,6 +421,12 @@ export function initCommandBar(host: CommandHost): void {
         const v = o.saved;
         li.append(icon(v.kind === "view" ? "view_quilt" : "bookmarks", "icon-sm cmd-icon"), text("cmd-code", v.name));
         li.append(text("cmd-meta", `${o.fn.title} · ${v.shared ? strings.shared : strings.mine}`));
+        break;
+      }
+      case "action": {
+        const a = o.action;
+        li.append(icon(a.icon || "handyman", "icon-sm cmd-icon"), text("cmd-code", a.name), text("cmd-title", a.title));
+        if (o.codes && o.codes.length > 0) li.append(text("cmd-meta cmd-action", strings.runOn(o.codes)));
         break;
       }
       case "function": {
@@ -362,6 +481,11 @@ export function initCommandBar(host: CommandHost): void {
         if (fold(o.command).startsWith(fold(value))) hint = o.command.slice(value.length);
       } else if (o?.kind === "saved" && p.pending) {
         if (fold(o.saved.name).startsWith(fold(p.pending.prefix))) hint = o.saved.name.slice(p.pending.prefix.length);
+      } else if (o?.kind === "action" && p.pending) {
+        if (fold(o.action.name).startsWith(fold(p.pending.prefix))) hint = `${o.action.name.slice(p.pending.prefix.length)} ${codesHint(o.action)}`;
+      } else if (o?.kind === "action") {
+        // After "-e name ": what comes next.
+        if (o.codes?.length === 0) hint = codesHint(o.action);
       } else if (!p.hasSpace && o?.kind === "function") {
         const rest = idCompletion(o.fn, p.name);
         const resolved = resolveCommand(fns, p.name);
@@ -409,12 +533,63 @@ export function initCommandBar(host: CommandHost): void {
       return messageBar.info(strings.loading);
     }
     const r = resolveCommand(fns, value);
+    if (r.kind === "function" && r.run) return void runAction(r.item, r.run, { search: "", ...(r.view ? { view: r.view } : {}), ...(r.filter ? { filter: r.filter } : {}) });
     if (r.kind === "function") return openFn(r.item, { search: r.search, ...(r.view ? { view: r.view } : {}), ...(r.filter ? { filter: r.filter } : {}) });
     if (r.kind === "unknown") return messageBar.error(strings.unknown(r.name));
     if (r.kind === "ambiguous") {
       const named = r.candidates.slice(0, maxNamed).map((c) => c.id);
       messageBar.info(strings.ambiguous(r.name, named, r.candidates.length - named.length));
       if (!isOpen()) open();
+    }
+  };
+
+  /**
+   * Runs the function run.action of fn's list on the objects with the codes
+   * run.codes, after checking them (see the top): the list opens with target
+   * and runs it. What is wrong is reported, and the input stays.
+   */
+  const runAction = async (fn: Fn, run: CommandRun, target: CommandTarget): Promise<void> => {
+    if (checking) return;
+    checking = true;
+    const typed = input.value;
+    try {
+      let meta: ListMeta | undefined;
+      try {
+        meta = await listMeta(fn);
+      } catch (err) {
+        return reportListError(err);
+      }
+      const actions = meta?.actions ?? [];
+      if (!meta || actions.length === 0) return messageBar.error(strings.noActions(fn.title));
+      const names = actions.map((a) => a.name);
+      const r = resolveAction(actions, run.action);
+      if (r.kind === "empty") return messageBar.error(strings.nameAction(fn.title, names));
+      if (r.kind === "unknown") return messageBar.error(strings.unknownAction(run.action, fn.title, names));
+      if (r.kind === "ambiguous") return messageBar.info(strings.ambiguousAction(run.action, r.candidates.map((a) => a.name)));
+      const a = r.action;
+      const codes = run.codes;
+      if (codes.length === 0) return messageBar.error(strings.noCodes(a.title));
+      if (codes.length > 1 && !a.multi) return messageBar.error(strings.oneOnly(a.title));
+      const max = Math.min(meta.limits.maxValues, meta.limits.maxLimit);
+      if (codes.length > max) return messageBar.error(strings.tooMany(max));
+      let found: { rows: Row[]; total: number };
+      try {
+        found = await findByCodes(meta, codes);
+      } catch (err) {
+        return reportListError(err);
+      }
+      const key = meta.key;
+      const missing = codes.filter((c) => !found.rows.some((row) => String(row[key] ?? "") === c));
+      if (missing.length > 0) return messageBar.error(strings.notFound(meta.title, missing, meta.companyField ? chosenCompany() : ""));
+      if (!a.multi && found.total > 1) return messageBar.error(strings.notUnique(a.title, codes[0]!, found.total));
+      if (found.total > found.rows.length) return messageBar.error(strings.tooMany(found.rows.length));
+      if (input.value === typed) {
+        input.value = "";
+        close();
+      }
+      host.openFunction(fn.item, target, { action: a.name, rows: found.rows });
+    } finally {
+      checking = false;
     }
   };
 
@@ -432,6 +607,13 @@ export function initCommandBar(host: CommandHost): void {
         const p = parseCommand(input.value);
         input.value = withName(input.value, p.pending?.prefix ?? "", o.saved.name);
         return runText(input.value);
+      }
+      case "action": {
+        if (o.codes !== undefined) return runText(input.value);
+        // Its name into the input: the objects come next.
+        const p = parseCommand(input.value);
+        input.value = withName(input.value, p.pending?.prefix ?? "", o.action.name);
+        return update();
       }
       case "function": {
         const p = parseCommand(input.value);
@@ -459,8 +641,8 @@ export function initCommandBar(host: CommandHost): void {
     if (!isOpen() || !o) return false;
     if (o.kind === "history") {
       input.value = o.command;
-    } else if (o.kind === "saved" && p.pending) {
-      input.value = withName(input.value, p.pending.prefix, o.saved.name);
+    } else if ((o.kind === "saved" || (o.kind === "action" && o.codes === undefined)) && p.pending) {
+      input.value = withName(input.value, p.pending.prefix, o.kind === "saved" ? o.saved.name : o.action.name);
     } else if (o.kind === "function" && !p.hasSpace) {
       input.value = `${o.fn.id} `;
     } else {
@@ -557,8 +739,8 @@ export function initCommandBar(host: CommandHost): void {
   for (const type of ["yawms:selection", "yawms:definitions"]) {
     document.addEventListener(type, () => {
       fns = undefined;
-      searchFields.clear();
-      asked.clear();
+      metas.clear();
+      metaLoads.clear();
       askedViews.clear();
       if (isOpen()) open();
     });

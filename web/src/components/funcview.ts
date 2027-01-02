@@ -5,14 +5,16 @@
 //
 // A list opened anew (from the menu, or by the command bar with -v and -f)
 // starts with the saved view and filter named, else with the user's own
-// defaults, else with those for everyone (viewmenu.ts initialState).
+// defaults, else with those for everyone (viewmenu.ts initialState). A
+// function of the list that the command bar asked to run (-e) runs once the
+// list is shown (FunctionHost.takeRun, listview.ts ListHost.run).
 
 import { findItem, type Menu } from "../core/menu.ts";
 import { query } from "../core/dom.ts";
 import { chosenCompany, presetCompany } from "../core/session.ts";
 import type { ListState } from "../core/viewstate.ts";
 import type { ListMeta } from "../grid/types.ts";
-import { type ListHost, loadListMeta, type OpenRecord, renderList, reportListError } from "./listview.ts";
+import { type ListHost, type ListRun, loadListMeta, type OpenRecord, renderList, reportListError } from "./listview.ts";
 import { collectionsItem, loadCollections, renderCollections } from "./collections.ts";
 import { loadMenu } from "./menuload.ts";
 import type { View } from "./newtab.ts";
@@ -50,6 +52,8 @@ export interface FunctionHost {
   openPart(part: OpenPart): void;
   /** The part sub-tabs of this tab: whether one has unsaved changes; closes them all, without asking. */
   parts: Parts;
+  /** The function of the list to run on some objects (the command bar's -e), once: later calls give nothing. */
+  takeRun?(): ListRun | undefined;
 }
 
 /** A part to open in a sub-tab: the sub-tab with its key is shown if it is open already. */
@@ -128,8 +132,10 @@ export function renderFunction(panel: HTMLElement, template: HTMLTemplateElement
           return;
         }
         const render = (state: ListState | undefined): void => {
+          const run = host.takeRun?.();
           const listHost: ListHost = {
             state,
+            ...(run ? { run } : {}),
             saveState: (st) => {
               host.state = st;
               host.saveState(st);

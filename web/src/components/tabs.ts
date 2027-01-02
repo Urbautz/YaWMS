@@ -18,6 +18,8 @@
 // The command bar (commandbar.ts) opens a function, with a search text
 // prefilled, or an object of the scratchpad through openFunction() and
 // openObject(): in the shown tab if it is a new tab page, else in a new tab.
+// A function of the list to run there (-e) goes to the list once, when it
+// is shown; it is not saved with the tabs, so a reload does not run it again.
 //
 // Every tab has a history of its own: going back (goBack(): the browser's
 // Back button through backnav.ts, or "Menu" in a function's breadcrumb)
@@ -61,7 +63,7 @@ import type { YawmsRecord } from "../grid/record.ts";
 import type { Row } from "../grid/types.ts";
 import { renderCollectionPart } from "./collections.ts";
 import { type OpenPart, renderFunction } from "./funcview.ts";
-import type { OpenRecord } from "./listview.ts";
+import type { ListRun, OpenRecord } from "./listview.ts";
 import { messageBar } from "./messagebar.ts";
 import { renderNewTab, type View } from "./newtab.ts";
 import { maxSelection, renderRecordTab, type RecordState } from "./recordview.ts";
@@ -295,13 +297,17 @@ function objectContent(entry: ScratchpadEntry): Content {
   return { kind: "record", item: entry.list, record: entry.id, title: entry.code || strings.linked, icon: recordIcon, state: {} };
 }
 
+/** Function tabs (ids) whose list runs a function of its own on some objects when shown next (the command bar's -e); not saved with the tabs. */
+const runOnce = new Map<string, ListRun>();
+
 /**
  * Opens the function item, with state for its view (e.g. { search } to
  * prefill a list's simple search): in the shown tab if it is a new tab
- * page, else in a new tab. The focus goes into it.
+ * page, else in a new tab. The focus goes into it. With run, its list runs
+ * that function of its own on the records given, once.
  */
-export function openFunction(item: MenuItem, state?: unknown): void {
-  show(state === undefined ? functionContent(item) : { ...functionContent(item), state });
+export function openFunction(item: MenuItem, state?: unknown, run?: ListRun): void {
+  show(state === undefined ? functionContent(item) : { ...functionContent(item), state }, run);
 }
 
 /** Opens an object of the scratchpad, like openFunction(). */
@@ -309,11 +315,16 @@ export function openObject(entry: ScratchpadEntry): void {
   show(objectContent(entry));
 }
 
-function show(content: Content): void {
+function show(content: Content, run?: ListRun): void {
   const shown = tabs.find((t) => t.id === active);
-  if (shown?.kind === "start") return navigate(shown.id, content);
+  if (shown?.kind === "start") {
+    if (run) runOnce.set(shown.id, run);
+    return navigate(shown.id, content);
+  }
   const tab: Tab = { ...content, id: newId(), back: [] };
+  if (run) runOnce.set(tab.id, run);
   if (openTab(tab, { focus: false })) views.get(tab.id)?.focus();
+  else runOnce.delete(tab.id);
 }
 
 function contentOf(t: Tab): Content {
@@ -542,6 +553,7 @@ function closeTab(id: string, fromKeyboard: boolean, force = false): boolean {
     panels.get(g)?.remove();
     panels.delete(g);
     views.delete(g);
+    runOnce.delete(g);
   }
   if (gone.has(active)) {
     // A sub-tab: back to its list. Else like browsers: the tab below, else the one above.
@@ -713,6 +725,11 @@ function fill(panel: HTMLElement, t: Tab): void {
         },
         openPart: (part) => {
           if (tabs.includes(t)) openPartFrom(t, part);
+        },
+        takeRun: () => {
+          const run = runOnce.get(t.id);
+          runOnce.delete(t.id);
+          return run;
         },
         parts: {
           dirty: () => partsOf(t.id).some((p) => views.get(p.id)?.dirty === true),

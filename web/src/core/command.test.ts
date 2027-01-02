@@ -1,6 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type CommandItem, formatCommand, idCompletion, parseCommand, resolveCommand, suggest } from "./command.ts";
+import {
+  type CommandItem,
+  formatCommand,
+  idCompletion,
+  parseCodes,
+  parseCommand,
+  resolveAction,
+  resolveCommand,
+  suggest,
+  suggestActions,
+} from "./command.ts";
 
 const items: CommandItem[] = [
   { id: "base.company", title: "Companies", icon: "domain", area: "Base" },
@@ -93,4 +103,57 @@ test("idCompletion: the rest of the id, as typed so far", () => {
   assert.equal(idCompletion(items[2]!, "stock.dev"), undefined);
   assert.equal(idCompletion(items[2]!, "types"), undefined);
   assert.equal(idCompletion(items[2]!, ""), undefined);
+});
+
+test("parseCommand: -e names a function of the list, the rest are the objects", () => {
+  assert.deepEqual(parseCommand("base.user -e setPassword ADMIN"), { name: "base.user", hasSpace: true, search: "", exec: "setPassword", codes: ["ADMIN"] });
+  assert.deepEqual(parseCommand("mas.itemhut -e recalculate [A, B  C,A]").codes, ["A", "B", "C"], "in brackets, each once");
+  assert.deepEqual(parseCommand("mas.itemhut A -e recalculate").codes, ["A"], "before the flag too");
+  assert.deepEqual(parseCommand("mas.itemhut -e recalculate").pending, { flag: "e", prefix: "recalculate" });
+  const none = parseCommand("base.user -e ");
+  assert.deepEqual([none.exec, none.codes, none.pending], ["", [], { flag: "e", prefix: "" }]);
+  assert.equal(parseCommand("base.user -e").exec, undefined, "the flag itself is still being typed");
+});
+
+test("parseCodes: one code, or several in brackets", () => {
+  assert.deepEqual(parseCodes(""), []);
+  assert.deepEqual(parseCodes(" BOX 1 "), ["BOX 1"], "without brackets: one code");
+  assert.deepEqual(parseCodes("[A,B;C D]"), ["A", "B", "C", "D"]);
+  assert.deepEqual(parseCodes("[A, B"), ["A", "B"], "the closing bracket may be missing");
+  assert.deepEqual(parseCodes("[ ]"), []);
+});
+
+test("resolveCommand: -e gives the function to run and the codes", () => {
+  const r = resolveCommand(items, "user -e setPassword [A, B] -v compact");
+  assert.deepEqual(r.kind === "function" && [r.item.id, r.search, r.view, r.run], ["base.user", "", "compact", { action: "setPassword", codes: ["A", "B"] }]);
+  const plain = resolveCommand(items, "base.user x");
+  assert.equal(plain.kind === "function" && plain.run, undefined);
+});
+
+const actions = [
+  { name: "setPassword", title: "Set password" },
+  { name: "recalculate", title: "Recalculate max. quantity" },
+  { name: "retry", title: "Retry workflow" },
+];
+const names = (xs: { name: string }[]) => xs.map((x) => x.name);
+
+test("suggestActions: by name, then by a word of the title", () => {
+  assert.deepEqual(names(suggestActions(actions, "")), ["setPassword", "recalculate", "retry"]);
+  assert.deepEqual(names(suggestActions(actions, "re")), ["recalculate", "retry"]);
+  assert.deepEqual(names(suggestActions(actions, "pass")), ["setPassword"], "a word of the title");
+  assert.deepEqual(names(suggestActions(actions, "work")), ["retry"]);
+  assert.deepEqual(suggestActions(actions, "xyz"), []);
+});
+
+test("resolveAction: clear, unknown or ambiguous", () => {
+  assert.deepEqual(resolveAction(actions, ""), { kind: "empty" });
+  const t = resolveAction(actions, "SETPASSWORD");
+  assert.equal(t.kind === "action" && t.action.name, "setPassword", "ignoring case");
+  const w = resolveAction(actions, "retryworkflow");
+  assert.equal(w.kind === "action" && w.action.name, "retry", "the title without spaces");
+  const one = resolveAction(actions, "recalc");
+  assert.equal(one.kind === "action" && one.action.name, "recalculate", "the only match");
+  const amb = resolveAction(actions, "re");
+  assert.deepEqual(amb.kind === "ambiguous" && names(amb.candidates), ["recalculate", "retry"]);
+  assert.deepEqual(resolveAction(actions, "xyz"), { kind: "unknown" });
 });

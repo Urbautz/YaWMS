@@ -24,10 +24,10 @@ initTabs(takeRecordLink());
 initBackNavigation({ back: () => goBack(), reload: reloadTabs });
 // Ctrl+E: open a function, with its list's simple search prefilled and the
 // saved view and filter named (-v, -f), else the list's defaults
-// (funcview.ts).
+// (funcview.ts); with -e, a function of the list runs on the objects named.
 initCommandBar({
-  openFunction: (item, { search, view, filter }) =>
-    openFunction(item, { ...(search ? { search } : {}), request: { ...(view ? { view } : {}), ...(filter ? { filter } : {}) } }),
+  openFunction: (item, { search, view, filter }, run) =>
+    openFunction(item, { ...(search ? { search } : {}), request: { ...(view ? { view } : {}), ...(filter ? { filter } : {}) } }, run),
   openObject,
 });
 // The bell of My tasks: opens the list.

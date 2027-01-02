@@ -29,7 +29,10 @@
 // and those for all selected rows (RecordAction.multi, e.g. Recalculate max.
 // quantity; also in the row menu), run one after the other with the progress
 // and the result in the message bar (multiaction.ts); copying the selected
-// rows, and the host's own functions. A host can also
+// rows, and the host's own functions. The command bar can run one of the
+// list's actions too (-e, ListHost.run): once the list is shown, on the
+// records it looked up by their codes (findByCodes), a single one in the
+// detail panel, those for several records on all of them. A host can also
 // show the rows in a panel of its own instead of the record form
 // (ListHost.panel): "Collections" does both (collections.ts).
 //
@@ -84,6 +87,7 @@ import {
   DataError,
   type DataSource,
   type FilterGroup,
+  type FilterNode,
   type HistoryResult,
   type ListMeta,
   type RecordAction,
@@ -264,6 +268,34 @@ export function remoteSource(id: string): DataSource {
   };
 }
 
+/**
+ * The records of list meta whose key (its code) is one of codes, in the
+ * company chosen in the session if the list has records of companies; at
+ * most limits.maxLimit of them, total says how many there are. Throws
+ * DataError.
+ */
+export async function findByCodes(meta: ListMeta, codes: readonly string[], signal?: AbortSignal): Promise<{ rows: Row[]; total: number }> {
+  const key = meta.fields.find((f) => f.name === meta.key);
+  const byKey: FilterNode = key?.ops.includes("in")
+    ? { field: meta.key, op: "in", values: [...codes] }
+    : { op: "or", items: codes.map((c): FilterNode => ({ field: meta.key, op: "eq", value: c })) };
+  const company = meta.companyField ? chosenCompany() : "";
+  const items: FilterNode[] = [byKey, ...(company ? [{ field: meta.companyField!, op: "eq" as const, value: company }] : [])];
+  const res = await remoteSource(meta.id).query(
+    { filter: { op: "and", items }, offset: 0, limit: meta.limits.maxLimit, aggregate: [] },
+    signal ?? new AbortController().signal,
+  );
+  return { rows: res.rows ?? [], total: res.total };
+}
+
+/** An action of the list to run on records once the list is shown (the command bar's -e). */
+export interface ListRun {
+  /** RecordAction.name. */
+  action: string;
+  /** One record, or several for an action that runs on several (RecordAction.multi). */
+  rows: Row[];
+}
+
 /** A record to open in a sub-tab: of the list, or (list) of another one, e.g. a related list. */
 export interface OpenRecord {
   /** The record's list, if it is not the list's own. */
@@ -319,6 +351,8 @@ export interface ListHost {
   functions?(selected: readonly Row[]): (MenuEntry | typeof separator)[];
   /** Start with a new record, or a copy of the row (once: not when a saved view rebuilds the list). */
   startNew?: true | Row;
+  /** Run an action on records when shown (once, like startNew). */
+  run?: ListRun;
 }
 
 /** Shows the detail panel's messages (e.g. "Link copied:" with the link) in the message bar. */
@@ -357,7 +391,7 @@ export function renderList(content: HTMLElement, meta: ListMeta, host: ListHost,
   const build = (h: ListHost): void => {
     current = buildList(content, meta, h, scope, (st) => {
       h.saveState(st);
-      const { startNew: _, ...rest } = h;
+      const { startNew: _, run: __, ...rest } = h;
       build({ ...rest, state: st });
       current?.focus();
     });
@@ -508,6 +542,24 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
       if (shown && !record.hidden && !record.dirty) record.show(shown);
     }
     updateToolbar();
+  }
+
+  /**
+   * The command bar's -e: the action run.action on run.rows, a single one
+   * in the detail panel (with its question, dialog and result, as from
+   * Functions), one for several records on all of them.
+   */
+  function runCommand(run: ListRun): void {
+    const a = (meta.actions ?? []).find((x) => x.name === run.action);
+    const one = run.rows.length === 1 ? run.rows[0] : undefined;
+    if (!a || state.asOf || run.rows.length === 0) return;
+    if (a.multi) {
+      void runOnSelected(a, run.rows);
+      return;
+    }
+    if (!one || host.panel || !record.confirmDiscard()) return;
+    showRow(one, false);
+    (record as YawmsRecord).action(a.name);
   }
 
   // Saved views and filters (viewmenu.ts).
@@ -1057,6 +1109,7 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
   if (host.panel?.creating()) newRecord();
   else if (host.startNew && canCreate) newRecord(host.startNew === true ? undefined : host.startNew);
   else reopenRecord();
+  if (host.run) runCommand(host.run);
 
   return { focus: () => grid.focusGrid() };
 }
