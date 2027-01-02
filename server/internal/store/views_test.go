@@ -65,6 +65,23 @@ func TestSavedViewSchema(t *testing.T) {
 							Search struct{ MaxLength int }  `json:"search"`
 							View   struct{ Pattern string } `json:"view"`
 							Filter struct{ Pattern string } `json:"filter"`
+							Exec   struct{ Pattern string } `json:"exec"`
+							Set    struct {
+								MaxItems int
+								Items    struct {
+									Properties struct {
+										Field struct{ Pattern string } `json:"field"`
+										Value struct{ MaxLength int }  `json:"value"`
+									} `json:"properties"`
+								} `json:"items"`
+							} `json:"set"`
+							Objects struct {
+								MaxItems int
+								Items    struct {
+									MaxItems int
+									Items    struct{ MaxLength int } `json:"items"`
+								} `json:"items"`
+							} `json:"objects"`
 						} `json:"properties"`
 					} `json:"items"`
 				} `json:"entries"`
@@ -75,7 +92,10 @@ func TestSavedViewSchema(t *testing.T) {
 	en := hist.JSONSchema.Properties.Entries
 	if p := en.Items.Properties; en.MaxItems != MaxCommandHistory || p.Search.MaxLength != MaxCommandSearch ||
 		p.Fn.Pattern != commandFnPattern.String() || p.Fn.MaxLength != maxCommandFn ||
-		p.View.Pattern != viewNamePattern.String() || p.Filter.Pattern != viewNamePattern.String() {
+		p.View.Pattern != viewNamePattern.String() || p.Filter.Pattern != viewNamePattern.String() ||
+		p.Exec.Pattern != commandExecPattern.String() || p.Set.MaxItems != MaxCommandSet ||
+		p.Set.Items.Properties.Field.Pattern != commandFieldPattern.String() || p.Set.Items.Properties.Value.MaxLength != MaxCommandSearch ||
+		p.Objects.MaxItems != MaxCommandObjects || p.Objects.Items.MaxItems != MaxCommandKeys || p.Objects.Items.Items.MaxLength != MaxCommandKey {
 		t.Errorf("sys.commandhistory schema %+v does not match the Go limits", en)
 	}
 }
@@ -90,7 +110,7 @@ func TestParseCommandText(t *testing.T) {
 		"base.device scanner -v":                 {Fn: "base.device", Search: "scanner -v"},
 		"":                                       {},
 	} {
-		if got := ParseCommandText(text); got != want {
+		if got := ParseCommandText(text); !got.Same(want) {
 			t.Errorf("ParseCommandText(%q) = %+v, want %+v", text, got, want)
 		}
 	}

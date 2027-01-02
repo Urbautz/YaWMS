@@ -1,7 +1,8 @@
 // The command bar's language (components/commandbar.ts), without the DOM:
 //
 //   <function> [<search text>] [-v <view>] [-f <filter>]
-//   <function> -e <list function> <code> | [<code>, <code> …]
+//   <function> -e <list function> <object> | [<object>; <object> …]
+//   <function> -e set <field>=<value> … <object> | [<object>; …]
 //
 // The function is the first word: a menu point id ("base.devicetype"), the
 // part after its dot ("devicetype"), or its title without spaces
@@ -9,12 +10,17 @@
 //   -v <view>    open the list with this saved view (its layout)
 //   -f <filter>  … and with this saved filter
 //   -e <name>    run this function of the list (RecordAction, e.g.
-//                setPassword) on the objects named by the rest
-// The rest is the search text, which prefills the list's simple search;
-// with -e, the object: its code, or several codes in brackets, separated by
-// commas or spaces ("mas.itemhut -e recalculate [SKU-1, SKU-2]").
-// Names of views, filters and list functions have no spaces (sys.view in
-// the server).
+//                setPassword, or the standard function set) on the objects
+//                named by the rest
+// The rest is the search text, which prefills the list's simple search.
+// With -e, it names the objects instead: an object by the values of the
+// list's key fields, separated by commas ("SKU-1,BOX" where an SKU and a HU
+// type name it), several objects in brackets, separated by semicolons
+// ("[SKU-1,BOX;SKU-2,BOX]"). With set, the words field=value before them
+// are the values to set ("maxQty=12", "name=\"Box 1\"").
+// A part in double quotes keeps its spaces (\" and \\ inside: a quote and a
+// backslash). Names of views, filters and list functions have no spaces
+// (sys.view in the server).
 
 import { fold } from "./text.ts";
 
@@ -31,17 +37,29 @@ export interface CommandItem {
 /** The flags of a command: -v names a saved view, -f a saved filter, -e a function of the list to run. */
 export type CommandFlag = "v" | "f" | "e";
 
-/** A function of a list that the command bar can run (RecordAction). */
+/** The standard function of every list the role may change: it sets values of fields (-e set field=value). */
+export const setFunction = "set";
+
+/** A function of a list that the command bar can run (RecordAction), or a field it can set. */
 export interface CommandAction {
   name: string;
   title: string;
 }
 
-/** A function of the list to run on the objects with these codes (-e). */
+/** A value set with -e set: the field as typed, and the value, without its quotes ("" for none). */
+export interface Assignment {
+  field: string;
+  value: string;
+}
+
+/** A function of the list to run on objects (-e). */
 export interface CommandRun {
   /** The function as typed ("" if none is named yet). */
   action: string;
-  codes: string[];
+  /** The objects, each the values of the list's key fields as typed (see parseObjects). */
+  objects: string[][];
+  /** With set: the values to set. */
+  set?: Assignment[];
 }
 
 export interface ParsedCommand {
@@ -57,13 +75,21 @@ export interface ParsedCommand {
   filter?: string;
   /** The function of the list named with -e ("" for "-e " with no name yet); search is then empty. */
   exec?: string;
-  /** With -e: the codes of the objects (the rest of the input, see parseCodes). */
-  codes?: string[];
+  /** With -e: the objects (the rest of the input, see parseObjects). */
+  objects?: string[][];
+  /** With -e set: the values to set, the words field=value. */
+  set?: Assignment[];
   /**
    * A flag whose name is being typed at the end of the input ("-f " or
    * "-f op"), for the completion: the name typed so far.
    */
   pending?: { flag: CommandFlag; prefix: string };
+  /**
+   * With -e set, for the completion: a field being named at the end of the
+   * input (field undefined: the name typed so far; "" after a space, before
+   * any object), or its value being typed (the value so far).
+   */
+  assigning?: { field?: string; prefix: string };
 }
 
 /** What to open: a function with its search text and saved view and filter, or a function of its list to run. */
@@ -82,23 +108,56 @@ export type Resolution<T extends CommandItem = CommandItem> =
   | { kind: "ambiguous"; name: string; candidates: T[] };
 
 const flagToken = /^-([vfe])$/;
+const assignmentToken = /^([A-Za-z_][A-Za-z0-9_.]*)=([\s\S]*)$/;
+
+/** The words of text: runs of characters other than spaces; a part in double quotes counts as one with its spaces (an unclosed one runs to the end). */
+function tokenize(text: string): string[] {
+  return text.match(/(?:"(?:[^"\\]|\\[\s\S]?)*"?|[^\s"])+/g) ?? [];
+}
+
+/** s without its double quotes, \" and \\ inside it as a quote and a backslash; s itself if it does not start with a quote. */
+export function unquote(s: string): string {
+  if (!s.startsWith('"')) return s;
+  let out = "";
+  for (let i = 1; i < s.length; i++) {
+    const c = s[i]!;
+    if (c === "\\" && i + 1 < s.length) out += s[++i];
+    else if (c === '"') break;
+    else out += c;
+  }
+  return out;
+}
+
+/** s in double quotes if it has to be (where it is empty or has a space, a quote, a backslash or a character of special), else as it is. */
+function quoted(s: string, special: RegExp): string {
+  return s === "" || /[\s"\\]/.test(s) || special.test(s) ? `"${s.replace(/[\\"]/g, "\\$&")}"` : s;
+}
+
+/** A value to set as the command bar writes it: in double quotes where it has to be (field="Box 1"). */
+export function quoteValue(v: string): string {
+  return quoted(v, /(?!)/);
+}
 
 export function parseCommand(input: string): ParsedCommand {
   const text = input.trimStart();
   const m = /^(\S*)(\s+)?([\s\S]*)$/.exec(text);
   const out: ParsedCommand = { name: m?.[1] ?? "", hasSpace: m?.[2] !== undefined, search: "" };
   const rest = m?.[3] ?? "";
-  const tokens = rest.split(/\s+/).filter((t) => t !== "");
+  const tokens = tokenize(rest);
   if (!tokens.some((t) => flagToken.test(t))) {
     out.search = rest.trim();
     return out;
   }
-  const endsWithSpace = /\s$/.test(rest);
+  // A space after the last word, not one inside an unclosed quote: the next word starts.
+  const endsWithSpace = /\s$/.test(rest) && !/\s$/.test(tokens.at(-1)!);
   const words: string[] = [];
+  /** The last word of the input, if it is still being typed. */
+  let typing: string | undefined;
   for (let i = 0; i < tokens.length; i++) {
     const flag = flagToken.exec(tokens[i]!)?.[1] as CommandFlag | undefined;
     if (!flag) {
       words.push(tokens[i]!);
+      if (i === tokens.length - 1 && !endsWithSpace) typing = tokens[i];
       continue;
     }
     const value = tokens[i + 1];
@@ -116,29 +175,112 @@ export function parseCommand(input: string): ParsedCommand {
     i++;
     if (i === tokens.length - 1 && !endsWithSpace) out.pending = { flag, prefix: value };
   }
-  if (out.exec !== undefined) out.codes = parseCodes(words.join(" "));
-  else out.search = words.join(" ");
+  if (out.exec === undefined) {
+    out.search = words.join(" ");
+    return out;
+  }
+  let objects = words;
+  if (fold(out.exec) === setFunction && out.pending?.flag !== "e") {
+    const set: Assignment[] = [];
+    objects = [];
+    for (const w of words) {
+      const a = assignmentToken.exec(w);
+      if (a) set.push({ field: a[1]!, value: unquote(a[2]!) });
+      else objects.push(w);
+    }
+    out.set = set;
+    const a = typing !== undefined ? assignmentToken.exec(typing) : null;
+    if (out.pending) {
+      // A view or filter is being named.
+    } else if (a) out.assigning = { field: a[1]!, prefix: unquote(a[2]!) };
+    // A name at the end, before any object: maybe a field.
+    else if (typing !== undefined && objects.length === 1 && /^[A-Za-z_][A-Za-z0-9_.]*$/.test(typing)) out.assigning = { prefix: typing };
+    else if (endsWithSpace && objects.length === 0) out.assigning = { prefix: "" };
+  }
+  out.objects = parseObjects(objects.join(" "));
   return out;
 }
 
 /**
- * The codes of the objects of a command with -e: "[A, B C]" (commas or
- * spaces between them, the closing bracket may be missing) gives A, B and
- * C; without brackets, the text is one code. Each code once.
+ * The objects of a command with -e: the values of their key fields,
+ * separated by commas, the objects by semicolons; in brackets or not (the
+ * closing bracket may be missing): "[SKU-1,BOX; SKU-2,BOX]" gives
+ * [SKU-1, BOX] and [SKU-2, BOX]. A value in double quotes may hold commas
+ * and semicolons. Values are trimmed, empty ones left out; each object once.
  */
-export function parseCodes(text: string): string[] {
-  const t = text.trim();
-  if (t === "") return [];
-  const codes = t.startsWith("[") ? t.slice(1, t.endsWith("]") ? -1 : undefined).split(/[\s,;]+/) : [t];
-  return [...new Set(codes.filter((c) => c !== ""))];
+export function parseObjects(text: string): string[][] {
+  let t = text.trim();
+  if (t.startsWith("[")) {
+    t = t.slice(1);
+    if (t.endsWith("]")) t = t.slice(0, -1);
+  }
+  const objects: string[][] = [];
+  const seen = new Set<string>();
+  let parts: string[] = [];
+  let cur = "";
+  let isQuoted = false;
+  let inQuote = false;
+  const endPart = (): void => {
+    const p = isQuoted ? cur : cur.trim();
+    if (p !== "") parts.push(p);
+    cur = "";
+    isQuoted = false;
+  };
+  const endObject = (): void => {
+    endPart();
+    const key = JSON.stringify(parts);
+    if (parts.length > 0 && !seen.has(key)) {
+      seen.add(key);
+      objects.push(parts);
+    }
+    parts = [];
+  };
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i]!;
+    if (inQuote) {
+      if (c === "\\" && i + 1 < t.length) cur += t[++i];
+      else if (c === '"') inQuote = false;
+      else cur += c;
+    } else if (c === '"') {
+      inQuote = true;
+      if (!isQuoted) {
+        cur = "";
+        isQuoted = true;
+      }
+    } else if (c === ",") endPart();
+    else if (c === ";") endObject();
+    else if (!(isQuoted && /\s/.test(c))) cur += c;
+  }
+  endObject();
+  return objects;
+}
+
+/** The text of objects, as parseObjects reads it: "ANNA", "SKU-1,BOX", "[A;B]". */
+export function formatObjects(objects: readonly (readonly string[])[]): string {
+  const text = objects.map((o) => o.map((p) => quoted(p, /[,;[\]]/)).join(",")).join(";");
+  return objects.length > 1 ? `[${text}]` : text;
 }
 
 /**
- * The command for a target: "<id> [<search>] [-v <view>] [-f <filter>]",
- * e.g. for the command history.
+ * The command for a target: "<id> [<search>] [-v <view>] [-f <filter>]
+ * [-e <function> [<field>=<value> …] <objects>]", e.g. for the command
+ * history; parseCommand reads it back.
  */
-export function formatCommand(id: string, target: { search?: string | undefined; view?: string | undefined; filter?: string | undefined }): string {
-  return [id, target.search?.trim() || "", target.view ? `-v ${target.view}` : "", target.filter ? `-f ${target.filter}` : ""]
+export function formatCommand(
+  id: string,
+  target: {
+    search?: string | undefined;
+    view?: string | undefined;
+    filter?: string | undefined;
+    exec?: string | undefined;
+    set?: readonly Assignment[] | undefined;
+    objects?: readonly (readonly string[])[] | undefined;
+  },
+): string {
+  const run = target.exec
+    ? [`-e ${target.exec}`, ...(target.set ?? []).map((a) => `${a.field}=${quoteValue(a.value)}`), formatObjects(target.objects ?? [])]
+    : [];
+  return [id, target.exec ? "" : target.search?.trim() || "", target.view ? `-v ${target.view}` : "", target.filter ? `-f ${target.filter}` : "", ...run]
     .filter((p) => p !== "")
     .join(" ");
 }
@@ -203,7 +345,7 @@ export function resolveCommand<T extends CommandItem>(items: readonly T[], input
     search: p.search,
     ...(p.view ? { view: p.view } : {}),
     ...(p.filter ? { filter: p.filter } : {}),
-    ...(p.exec !== undefined ? { run: { action: p.exec, codes: p.codes ?? [] } } : {}),
+    ...(p.exec !== undefined ? { run: { action: p.exec, objects: p.objects ?? [], ...(p.set ? { set: p.set } : {}) } } : {}),
   };
 }
 

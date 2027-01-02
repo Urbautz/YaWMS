@@ -5,8 +5,10 @@
 // follows them to every device.
 //
 // A command is kept in its parts (HistoryCommand: the function, and the
-// search text, view and filter it opens with), not as text; commandText
-// writes it the way the command bar reads it.
+// search text, view and filter it opens with, or the function of its list it
+// runs with the values it sets and the objects), not as text; commandText
+// writes it the way the command bar reads it. A command beyond the limits
+// of the server (store.MaxCommandObjects …) is not kept.
 //
 // Commands are added when the command bar runs one, and when a list view
 // saves or loads a saved filter or saves a view (the command that opens
@@ -14,17 +16,31 @@
 // "yawms:commandhistory" on document.
 
 import { api } from "./api.ts";
-import { formatCommand } from "./command.ts";
+import { type Assignment, formatCommand } from "./command.ts";
 
 /** How many commands are kept (store.MaxCommandHistory). */
 const maxEntries = 50;
 
-/** One command: the function (menu point id) and what it opens with; absent: not given. */
+/** The limits of a command that runs a function (store.MaxCommandObjects, MaxCommandKeys, MaxCommandKey, MaxCommandSet, MaxCommandSearch). */
+const maxObjects = 100;
+const maxKeys = 4;
+const maxKey = 100;
+const maxSet = 10;
+const maxValue = 200;
+
+/**
+ * One command: the function (menu point id) and what it opens with; absent:
+ * not given. With exec, the function of its list it runs on objects (the
+ * values of their key fields), setting set if it is "set".
+ */
 export interface HistoryCommand {
   fn: string;
   search?: string;
   view?: string;
   filter?: string;
+  exec?: string;
+  set?: Assignment[];
+  objects?: string[][];
 }
 
 let entries: readonly HistoryCommand[] = [];
@@ -37,7 +53,10 @@ export function commandText(c: HistoryCommand): string {
   return formatCommand(c.fn, c);
 }
 
-/** c with its parts trimmed and empty ones left out; undefined without a function. */
+/**
+ * c with its parts trimmed and empty ones left out; undefined without a
+ * function, for a function to run without objects, and beyond the limits.
+ */
 function normalize(c: unknown): HistoryCommand | undefined {
   if (typeof c !== "object" || c === null) return undefined;
   const o = c as Record<string, unknown>;
@@ -45,15 +64,36 @@ function normalize(c: unknown): HistoryCommand | undefined {
   const fn = part("fn");
   if (fn === "") return undefined;
   const out: HistoryCommand = { fn };
-  for (const k of ["search", "view", "filter"] as const) {
+  for (const k of ["search", "view", "filter", "exec"] as const) {
     const v = part(k);
     if (v !== "") out[k] = v;
   }
+  if (!out.exec) return out;
+  delete out.search;
+  const objects = (Array.isArray(o.objects) ? o.objects : [])
+    .map((obj) => (Array.isArray(obj) ? obj.map((k) => (typeof k === "string" ? k.trim() : "")).filter((k) => k !== "") : []))
+    .filter((obj) => obj.length > 0);
+  if (objects.length === 0 || objects.length > maxObjects || objects.some((obj) => obj.length > maxKeys || obj.some((k) => k.length > maxKey))) return undefined;
+  out.objects = objects;
+  const set = (Array.isArray(o.set) ? o.set : [])
+    .map((a) => (a as Partial<Assignment> | null) ?? {})
+    .filter((a): a is Assignment => typeof a.field === "string" && typeof a.value === "string")
+    .map((a) => ({ field: a.field.trim(), value: a.value }));
+  if (set.length > maxSet || set.some((a) => a.value.length > maxValue)) return undefined;
+  if (set.length > 0) out.set = set;
   return out;
 }
 
 function same(a: HistoryCommand, b: HistoryCommand): boolean {
-  return a.fn === b.fn && (a.search ?? "") === (b.search ?? "") && (a.view ?? "") === (b.view ?? "") && (a.filter ?? "") === (b.filter ?? "");
+  return (
+    a.fn === b.fn &&
+    (a.search ?? "") === (b.search ?? "") &&
+    (a.view ?? "") === (b.view ?? "") &&
+    (a.filter ?? "") === (b.filter ?? "") &&
+    (a.exec ?? "") === (b.exec ?? "") &&
+    JSON.stringify(a.set ?? []) === JSON.stringify(b.set ?? []) &&
+    JSON.stringify(a.objects ?? []) === JSON.stringify(b.objects ?? [])
+  );
 }
 
 function parse(raw: unknown): HistoryCommand[] {

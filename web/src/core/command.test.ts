@@ -4,8 +4,9 @@ import {
   type CommandItem,
   formatCommand,
   idCompletion,
-  parseCodes,
+  formatObjects,
   parseCommand,
+  parseObjects,
   resolveAction,
   resolveCommand,
   suggest,
@@ -106,26 +107,71 @@ test("idCompletion: the rest of the id, as typed so far", () => {
 });
 
 test("parseCommand: -e names a function of the list, the rest are the objects", () => {
-  assert.deepEqual(parseCommand("base.user -e setPassword ADMIN"), { name: "base.user", hasSpace: true, search: "", exec: "setPassword", codes: ["ADMIN"] });
-  assert.deepEqual(parseCommand("mas.itemhut -e recalculate [A, B  C,A]").codes, ["A", "B", "C"], "in brackets, each once");
-  assert.deepEqual(parseCommand("mas.itemhut A -e recalculate").codes, ["A"], "before the flag too");
+  assert.deepEqual(parseCommand("base.user -e setPassword ANNA"), { name: "base.user", hasSpace: true, search: "", exec: "setPassword", objects: [["ANNA"]] });
+  assert.deepEqual(parseCommand("mas.itemhut -e recalculate [A,BOX; B,BOX;A,BOX]").objects, [["A", "BOX"], ["B", "BOX"]], "in brackets, each once");
+  assert.deepEqual(parseCommand("mas.itemhut -e recalculate SKU-1,BOX").objects, [["SKU-1", "BOX"]], "one object without brackets");
+  assert.deepEqual(parseCommand("mas.itemhut A -e recalculate").objects, [["A"]], "before the flag too");
   assert.deepEqual(parseCommand("mas.itemhut -e recalculate").pending, { flag: "e", prefix: "recalculate" });
   const none = parseCommand("base.user -e ");
-  assert.deepEqual([none.exec, none.codes, none.pending], ["", [], { flag: "e", prefix: "" }]);
+  assert.deepEqual([none.exec, none.objects, none.pending], ["", [], { flag: "e", prefix: "" }]);
   assert.equal(parseCommand("base.user -e").exec, undefined, "the flag itself is still being typed");
+  assert.equal(parseCommand("base.user -e setPassword ANNA").set, undefined, "values only for set");
 });
 
-test("parseCodes: one code, or several in brackets", () => {
-  assert.deepEqual(parseCodes(""), []);
-  assert.deepEqual(parseCodes(" BOX 1 "), ["BOX 1"], "without brackets: one code");
-  assert.deepEqual(parseCodes("[A,B;C D]"), ["A", "B", "C", "D"]);
-  assert.deepEqual(parseCodes("[A, B"), ["A", "B"], "the closing bracket may be missing");
-  assert.deepEqual(parseCodes("[ ]"), []);
+test("parseCommand: -e set, the values to set before the objects", () => {
+  const p = parseCommand('mas.itemhut -e set maxQty=12 pattern="2 x 3; flat" [SKU-1,BOX;SKU-2,BOX]');
+  assert.deepEqual(p.set, [
+    { field: "maxQty", value: "12" },
+    { field: "pattern", value: "2 x 3; flat" },
+  ]);
+  assert.deepEqual(p.objects, [
+    ["SKU-1", "BOX"],
+    ["SKU-2", "BOX"],
+  ]);
+  assert.equal(p.assigning, undefined);
+  assert.deepEqual(parseCommand('x -e set name="say \\"hi\\"" A').set, [{ field: "name", value: 'say "hi"' }], "escaped quotes");
+  assert.deepEqual(parseCommand("x -e set name= A").set, [{ field: "name", value: "" }], "no value");
+  assert.deepEqual(parseCommand("x -e set max").assigning, { prefix: "max" }, "a field being named");
+  assert.deepEqual(parseCommand("x -e set outer.length=600mm A").set, [{ field: "outer.length", value: "600mm" }], "a field of a group");
+  assert.deepEqual(parseCommand("x -e set outer.le").assigning, { prefix: "outer.le" });
+  assert.deepEqual(parseCommand("x -e set ").assigning, { prefix: "" });
+  assert.deepEqual(parseCommand("x -e set a=1 ").assigning, { prefix: "" }, "the next field, before any object");
+  assert.deepEqual(parseCommand('x -e set name="Box 1').assigning, { field: "name", prefix: "Box 1" }, "a value being typed, in an open quote");
+  assert.deepEqual(parseCommand('x -e set name="Box ').assigning, { field: "name", prefix: "Box " }, "the space is inside the quote");
+  assert.equal(parseCommand("x -e set a=1 SKU-1,BOX").assigning, undefined, "an object");
+  assert.equal(parseCommand("x -e set a=1 A B").assigning, undefined, "not after an object");
+  assert.deepEqual(parseCommand("x -e set a=1 A -v co").set, [{ field: "a", value: "1" }], "while a view is named");
 });
 
-test("resolveCommand: -e gives the function to run and the codes", () => {
-  const r = resolveCommand(items, "user -e setPassword [A, B] -v compact");
-  assert.deepEqual(r.kind === "function" && [r.item.id, r.search, r.view, r.run], ["base.user", "", "compact", { action: "setPassword", codes: ["A", "B"] }]);
+test("parseObjects: key values by commas, objects by semicolons", () => {
+  assert.deepEqual(parseObjects(""), []);
+  assert.deepEqual(parseObjects(" BOX 1 "), [["BOX 1"]]);
+  assert.deepEqual(parseObjects("[A,B;C , D]"), [
+    ["A", "B"],
+    ["C", "D"],
+  ]);
+  assert.deepEqual(parseObjects("[A, B"), [["A", "B"]], "the closing bracket may be missing");
+  assert.deepEqual(parseObjects("[ ; ]"), []);
+  assert.deepEqual(parseObjects('["a,b";" c;d "]'), [["a,b"], [" c;d "]], "quoted: commas, semicolons and spaces kept");
+});
+
+test("formatObjects, formatCommand: read back by parseCommand", () => {
+  assert.equal(formatObjects([["ANNA"]]), "ANNA");
+  assert.equal(formatObjects([["SKU-1", "BOX"]]), "SKU-1,BOX");
+  assert.equal(formatObjects([["A"], ["B C"]]), '[A;"B C"]');
+  const run = { exec: "set", set: [{ field: "name", value: 'Box "1"' }, { field: "qty", value: "" }], objects: [["a,b", "X"], ["c", "Y"]], view: "v1" };
+  const text = formatCommand("mas.itemhut", run);
+  assert.equal(text, 'mas.itemhut -v v1 -e set name="Box \\"1\\"" qty="" ["a,b",X;c,Y]');
+  const p = parseCommand(text);
+  assert.deepEqual([p.view, p.exec, p.set, p.objects], ["v1", "set", run.set, run.objects], "round trip");
+  assert.equal(formatCommand("base.user", { search: "ignored", exec: "setPassword", objects: [["ANNA"]] }), "base.user -e setPassword ANNA");
+});
+
+test("resolveCommand: -e gives the function to run and the objects", () => {
+  const r = resolveCommand(items, "user -e setPassword [A; B] -v compact");
+  assert.deepEqual(r.kind === "function" && [r.item.id, r.search, r.view, r.run], ["base.user", "", "compact", { action: "setPassword", objects: [["A"], ["B"]] }]);
+  const s = resolveCommand(items, "user -e set name=x A");
+  assert.deepEqual(s.kind === "function" && s.run, { action: "set", objects: [["A"]], set: [{ field: "name", value: "x" }] });
   const plain = resolveCommand(items, "base.user x");
   assert.equal(plain.kind === "function" && plain.run, undefined);
 });

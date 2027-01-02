@@ -319,6 +319,10 @@ type List struct {
 	// Key is the field that names a document (its code); Label a second,
 	// descriptive one (its name). The detail panel shows "Key · Label".
 	Key, Label string
+	// KeyFields are the fields that name a document together, where Key
+	// alone does not, e.g. the SKU and the HU type of an item HU type; the
+	// company (CompanyField) is not one of them. Empty: Key alone.
+	KeyFields []string
 	// DefaultSort applies when the request names no sort.
 	DefaultSort []Sort
 	// Search are the fields the quick search looks in.
@@ -577,6 +581,9 @@ type Meta struct {
 	// Unique are the fields no two records may share (List.Unique): a new
 	// record made from another one starts without them.
 	Unique []string `json:"unique"`
+	// KeyFields name a record together (List.KeyFields, else Key): the
+	// command bar names objects by them.
+	KeyFields []string `json:"keyFields"`
 	// Opens is List.Opens.
 	Opens *Opens `json:"opens,omitempty"`
 	// NoNotes is List.NoNotes.
@@ -606,10 +613,18 @@ var limits = Limits{
 	MaxValueLen: maxValueLen, MaxGroup: maxGroup, MaxLimit: maxLimit,
 }
 
+// keyFields are the fields that name a document together: KeyFields, else Key.
+func (l *List) keyFields() []string {
+	if len(l.KeyFields) > 0 {
+		return append([]string{}, l.KeyFields...)
+	}
+	return []string{l.Key}
+}
+
 // Meta returns the list's description for the client.
 func (l *List) Meta() Meta {
 	m := Meta{ID: l.ID, Title: l.Title, Key: l.Key, Label: l.Label, DefaultSort: l.DefaultSort, Search: l.Search, History: l.History, Limits: limits,
-		CompanyField: l.CompanyField, Unique: append([]string{}, l.Unique...), Opens: l.Opens, NoNotes: l.NoNotes}
+		CompanyField: l.CompanyField, Unique: append([]string{}, l.Unique...), KeyFields: l.keyFields(), Opens: l.Opens, NoNotes: l.NoNotes}
 	for _, f := range l.Fields {
 		m.Fields = append(m.Fields, metaField(f))
 	}

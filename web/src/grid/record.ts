@@ -1771,18 +1771,8 @@ export class YawmsRecord extends HTMLElement {
    * confirmed before (confirmed, which it adds to) are not asked again.
    * Rejects with DataError "cancelled" if the user does not confirm.
    */
-  private async saveConfirmed(req: SaveRequest, confirmed: string[]): Promise<SaveResult> {
-    for (;;) {
-      try {
-        return await this.cfg.source.save(confirmed.length > 0 ? { ...req, confirmed: [...confirmed] } : req);
-      } catch (err) {
-        if (!(err instanceof DataError) || err.code !== "warnings") throw err;
-        const rules = ((err.details.rules ?? []) as RuleViolation[]).filter((r) => !confirmed.includes(r.code));
-        if (rules.length === 0) throw err;
-        if (!window.confirm(strings.warnings(rules.map((r) => r.message)))) throw new DataError("cancelled");
-        confirmed.push(...rules.map((r) => r.code));
-      }
-    }
+  private saveConfirmed(req: SaveRequest, confirmed: string[]): Promise<SaveResult> {
+    return saveConfirmed(this.cfg.source, req, confirmed);
   }
 
   /**
@@ -2348,6 +2338,27 @@ function prettyJSON(text: string): string {
 export function recordName(row: Row | undefined, keyField: string, labelField: string): string {
   const key = row?.[keyField];
   return [typeof key === "string" ? rangeText(key) : key, mltextShown(row?.[labelField])].filter((x) => x !== undefined && x !== null && x !== "").join(" · ");
+}
+
+/**
+ * Saves req with source; where plausibility rules warn, asks the user and
+ * saves again with them confirmed (and so on, if the save brings up new
+ * ones). Warnings confirmed before (confirmed, which it adds to) are not
+ * asked again. Rejects with DataError "cancelled" if the user does not
+ * confirm.
+ */
+export async function saveConfirmed(source: DataSource, req: SaveRequest, confirmed: string[]): Promise<SaveResult> {
+  for (;;) {
+    try {
+      return await source.save(confirmed.length > 0 ? { ...req, confirmed: [...confirmed] } : req);
+    } catch (err) {
+      if (!(err instanceof DataError) || err.code !== "warnings") throw err;
+      const rules = ((err.details.rules ?? []) as RuleViolation[]).filter((r) => !confirmed.includes(r.code));
+      if (rules.length === 0) throw err;
+      if (!window.confirm(strings.warnings(rules.map((r) => r.message)))) throw new DataError("cancelled");
+      confirmed.push(...rules.map((r) => r.code));
+    }
+  }
 }
 
 /** Why the server refused an action ("invalid"), from the reason of its first field; undefined for other errors. */

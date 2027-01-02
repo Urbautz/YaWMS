@@ -150,6 +150,8 @@ func storeSavedViews(t *TB) {
 	}
 }
 
+func sameCommand(a, b store.Command) bool { return a.Same(b) }
+
 func storeCommandHistory(t *TB) {
 	ctx, db := testDB(t)
 	defs := loadDefs(t)
@@ -174,21 +176,40 @@ func storeCommandHistory(t *TB) {
 	}
 	cmds(s.AddCommand(ctx, user, dev))
 	cmds(s.AddCommand(ctx, user, store.Command{Fn: " base.device ", Filter: " open"}))
-	if got, want := cmds(s.AddCommand(ctx, user, dev)), []store.Command{dev, open}; !slices.Equal(got, want) {
+	if got, want := cmds(s.AddCommand(ctx, user, dev)), []store.Command{dev, open}; !slices.EqualFunc(got, want, sameCommand) {
 		t.Errorf("again: %v, want %v", got, want)
 	}
 	// Values are data: $-strings are not field paths.
 	odd := store.Command{Fn: "base.device", Search: "$entries"}
-	if got := cmds(s.AddCommand(ctx, user, odd)); got[0] != odd || len(got) != 3 {
+	if got := cmds(s.AddCommand(ctx, user, odd)); !got[0].Same(odd) || len(got) != 3 {
 		t.Errorf("$ search: %v", got)
 	}
-	if got, want := cmds(s.RemoveCommand(ctx, user, odd)), []store.Command{dev, open}; !slices.Equal(got, want) {
+	if got, want := cmds(s.RemoveCommand(ctx, user, odd)), []store.Command{dev, open}; !slices.EqualFunc(got, want, sameCommand) {
 		t.Errorf("removed: %v, want %v", got, want)
 	}
 	// Removing base.device takes only that one, not every command of base.device.
-	if got, want := cmds(s.RemoveCommand(ctx, user, dev)), []store.Command{open}; !slices.Equal(got, want) {
+	if got, want := cmds(s.RemoveCommand(ctx, user, dev)), []store.Command{open}; !slices.EqualFunc(got, want, sameCommand) {
 		t.Errorf("removed: %v, want %v", got, want)
 	}
+	// A command that runs a function of the list: its values and objects
+	// are parts of it; the same one again moves to the top, and the order of
+	// the objects counts.
+	run := store.Command{Fn: "mas.itemhut", Exec: "set", Set: []store.CommandSet{{Field: "maxQty", Value: "12"}, {Field: "outer.length", Value: "600mm"}, {Field: "pattern", Value: ""}},
+		Objects: [][]string{{"SKU-1", "BOX"}, {"SKU-2", "$entries"}}}
+	other := store.Command{Fn: "mas.itemhut", Exec: "set", Set: run.Set, Objects: [][]string{{"SKU-2", "$entries"}, {"SKU-1", "BOX"}}}
+	cmds(s.AddCommand(ctx, user, run))
+	cmds(s.AddCommand(ctx, user, store.Command{Fn: "mas.itemhut", Exec: " recalculate ", Objects: [][]string{{" SKU-1 ", "BOX"}}}))
+	cmds(s.AddCommand(ctx, user, other))
+	got := cmds(s.AddCommand(ctx, user, run))
+	want := []store.Command{run, other, {Fn: "mas.itemhut", Exec: "recalculate", Objects: [][]string{{"SKU-1", "BOX"}}}, open}
+	if !slices.EqualFunc(got, want, sameCommand) {
+		t.Errorf("functions run: %+v, want %+v", got, want)
+	}
+	if got := cmds(s.RemoveCommand(ctx, user, other)); len(got) != 3 || !got[0].Same(run) {
+		t.Errorf("removed a function run: %+v", got)
+	}
+	cmds(s.RemoveCommand(ctx, user, run))
+	cmds(s.RemoveCommand(ctx, user, want[2]))
 	if got := cmds(s.RemoveCommand(ctx, bson.NewObjectID(), dev)); len(got) != 0 {
 		t.Errorf("remove from no history: %v", got)
 	}
@@ -199,7 +220,20 @@ func storeCommandHistory(t *TB) {
 		t.Errorf("full history: %d entries, first %v", len(got), got[0])
 	}
 	for _, bad := range []store.Command{{}, {Fn: "   "}, {Fn: "Base.Device"}, {Fn: "device"}, {Fn: "base.device", View: "a b"},
-		{Fn: "base.device", Filter: "-x"}, {Fn: "base.device", Search: "a\nb"}, {Fn: "base.device", Search: strings.Repeat("x", store.MaxCommandSearch+1)}} {
+		{Fn: "base.device", Filter: "-x"}, {Fn: "base.device", Search: "a\nb"}, {Fn: "base.device", Search: strings.Repeat("x", store.MaxCommandSearch+1)},
+		// Functions to run: objects needed, no search, values only for set, within the limits.
+		{Fn: "base.user", Exec: "setPassword"}, {Fn: "base.user", Exec: "setPassword", Search: "x", Objects: [][]string{{"ANNA"}}},
+		{Fn: "base.user", Objects: [][]string{{"ANNA"}}}, {Fn: "base.user", Exec: "set password", Objects: [][]string{{"ANNA"}}},
+		{Fn: "base.user", Exec: "setPassword", Objects: [][]string{{}}}, {Fn: "base.user", Exec: "setPassword", Objects: [][]string{{" "}}},
+		{Fn: "base.user", Exec: "setPassword", Objects: [][]string{{"A\tB"}}},
+		{Fn: "base.user", Exec: "setPassword", Objects: [][]string{{strings.Repeat("x", store.MaxCommandKey+1)}}},
+		{Fn: "base.user", Exec: "setPassword", Objects: [][]string{{"A", "B", "C", "D", "E"}}},
+		{Fn: "base.user", Exec: "setPassword", Objects: make([][]string, store.MaxCommandObjects+1)},
+		{Fn: "base.user", Exec: "set", Objects: [][]string{{"ANNA"}}},
+		{Fn: "base.user", Exec: "setPassword", Set: []store.CommandSet{{Field: "name", Value: "x"}}, Objects: [][]string{{"ANNA"}}},
+		{Fn: "base.user", Exec: "set", Set: []store.CommandSet{{Field: "a b", Value: "x"}}, Objects: [][]string{{"ANNA"}}},
+		{Fn: "base.user", Exec: "set", Set: []store.CommandSet{{Field: "name", Value: "a\nb"}}, Objects: [][]string{{"ANNA"}}},
+		{Fn: "base.user", Exec: "set", Set: make([]store.CommandSet, store.MaxCommandSet+1), Objects: [][]string{{"ANNA"}}}} {
 		if _, err := s.AddCommand(ctx, user, bad); !errors.Is(err, store.ErrInvalidCommand) {
 			t.Errorf("AddCommand(%+v): %v", bad, err)
 		}
@@ -246,7 +280,7 @@ func storeUpgradeCommandHistory(t *TB) {
 				t.Errorf("at %v, want %v", e.At, at)
 			}
 		}
-		if !slices.Equal(got, want) {
+		if !slices.EqualFunc(got, want, sameCommand) {
 			t.Errorf("upgraded: %+v, want %+v", got, want)
 		}
 	}

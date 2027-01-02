@@ -478,6 +478,58 @@ export function formatDate(day: string, p: Preferences = current): string {
   return m ? dayText(Number(m[1]), Number(m[2]), Number(m[3]), p) : day;
 }
 
+/**
+ * A day typed in the preferred date format (day and month may have one
+ * digit, the year two: 2000 onwards), or as YYYY-MM-DD, as "YYYY-MM-DD";
+ * undefined if it is no day. "." "/" and "-" count as separators in either.
+ */
+export function parseDate(text: string, p: Preferences = current): string | undefined {
+  const t = text.trim();
+  let y: number, mo: number, d: number;
+  const iso = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(t);
+  if (iso) {
+    [y, mo, d] = [Number(iso[1]), Number(iso[2]), Number(iso[3])];
+  } else {
+    const parts = t.split(/[./-]/);
+    const order = p.dateFormat.match(/YYYY|MM|DD/g) ?? ["YYYY", "MM", "DD"];
+    if (parts.length !== 3 || parts.some((x) => !/^\d{1,4}$/.test(x))) return undefined;
+    const at = (k: string) => parts[order.indexOf(k)]!;
+    const year = at("YYYY");
+    if (year.length !== 4 && year.length !== 2) return undefined;
+    [y, mo, d] = [year.length === 2 ? 2000 + Number(year) : Number(year), Number(at("MM")), Number(at("DD"))];
+  }
+  const date = new Date(Date.UTC(y, mo - 1, d));
+  if (date.getUTCFullYear() !== y || date.getUTCMonth() !== mo - 1 || date.getUTCDate() !== d) return undefined;
+  return `${pad(y, 4)}-${pad(mo)}-${pad(d)}`;
+}
+
+/** A clock time typed as 14:30, 14:30:15, 2:30 PM or 2 pm (either clock, whatever the preference); undefined if it is none. */
+export function parseClock(text: string): { h: number; mi: number; s: number } | undefined {
+  const m = /^(\d{1,2})(?::(\d{2}))?(?::(\d{2}))?\s*([ap])\.?\s*m\.?$/i.exec(text.trim()) ?? /^(\d{1,2}):(\d{2})(?::(\d{2}))?()$/.exec(text.trim());
+  if (!m) return undefined;
+  let h = Number(m[1]);
+  const mi = Number(m[2] ?? 0);
+  const s = Number(m[3] ?? 0);
+  if (m[4]) {
+    if (h < 1 || h > 12) return undefined;
+    h = (h % 12) + (m[4].toLowerCase() === "p" ? 12 : 0);
+  }
+  return h < 24 && mi < 60 && s < 60 ? { h, mi, s } : undefined;
+}
+
+/**
+ * A point in time typed as a day (parseDate) and a clock time (parseClock),
+ * separated by a space or a T, as wall time in the preferred time zone: as
+ * RFC 3339 in UTC; undefined if it is none.
+ */
+export function parseDateTime(text: string, p: Preferences = current): string | undefined {
+  const m = /^(\S+?)(?:\s+|T)(\d[\s\S]*)$/.exec(text.trim());
+  const day = m && parseDate(m[1]!, p);
+  const clock = m && parseClock(m[2]!);
+  if (!day || !clock) return undefined;
+  return fromZonedInput(`${day}T${pad(clock.h)}:${pad(clock.mi)}:${pad(clock.s)}`, p) || undefined;
+}
+
 /** The pattern of the preferred date format for people: "DD.MM.YYYY" → "dd.mm.yyyy". */
 export function datePlaceholder(p: Preferences = current): string {
   return p.dateFormat.toLowerCase();

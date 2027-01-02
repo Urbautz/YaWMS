@@ -616,6 +616,65 @@ func TestReferences(t *testing.T) {
 	}
 }
 
+// TestKeyFields: the fields that name a record together are fields of the
+// list, the first of them its Key, and with its company unique (an index of
+// the collection has exactly them, with the company if the list has one).
+func TestKeyFields(t *testing.T) {
+	for id, l := range testCatalog(t).lists {
+		kf := l.keyFields()
+		if kf[0] != l.Key {
+			t.Errorf("%s: key fields %v do not start with the key %s", id, kf, l.Key)
+		}
+		for _, n := range kf {
+			if _, ok := l.Field(n); !ok {
+				t.Errorf("%s: key field %s is no field of the list", id, n)
+			}
+		}
+		if len(l.KeyFields) == 0 {
+			continue
+		}
+		want := append([]string{}, kf...)
+		if l.CompanyField != "" {
+			want = append([]string{l.CompanyField}, want...)
+		}
+		slices.Sort(want)
+		if !slices.Contains(uniqueIndexes(t, l.Collection), strings.Join(want, ",")) {
+			t.Errorf("%s: no unique index of %s on %v", id, l.Collection, want)
+		}
+	}
+}
+
+// uniqueIndexes are the keys of the unique indexes of coll's schema file, each sorted and joined by commas.
+func uniqueIndexes(t *testing.T, coll string) []string {
+	t.Helper()
+	raw, err := schema.FS.ReadFile("collections/" + coll + ".json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var def struct {
+		Indexes []struct {
+			Keys   map[string]any `json:"keys"`
+			Unique bool           `json:"unique"`
+		} `json:"indexes"`
+	}
+	if err := json.Unmarshal(raw, &def); err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, ix := range def.Indexes {
+		if !ix.Unique {
+			continue
+		}
+		var keys []string
+		for k := range ix.Keys {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys)
+		out = append(out, strings.Join(keys, ","))
+	}
+	return out
+}
+
 // TestSelectorFields: the selector fields of the lists of YaWMS are those
 // that store.SelectorFields names (the upgrade of base.selector uses them).
 func TestSelectorFields(t *testing.T) {

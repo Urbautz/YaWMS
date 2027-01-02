@@ -113,7 +113,7 @@ func (f *fakeBackend) AddCommand(_ context.Context, _ bson.ObjectID, c store.Com
 	if err != nil {
 		return nil, err
 	}
-	rest := slices.DeleteFunc(slices.Clone(f.history), func(e store.CommandEntry) bool { return e.Command == c })
+	rest := slices.DeleteFunc(slices.Clone(f.history), func(e store.CommandEntry) bool { return e.Command.Same(c) })
 	f.history = append([]store.CommandEntry{{Command: c}}, rest...)
 	return slices.Clone(f.history), nil
 }
@@ -125,7 +125,7 @@ func (f *fakeBackend) RemoveCommand(_ context.Context, _ bson.ObjectID, c store.
 	if err != nil {
 		return nil, err
 	}
-	f.history = slices.DeleteFunc(slices.Clone(f.history), func(e store.CommandEntry) bool { return e.Command == c })
+	f.history = slices.DeleteFunc(slices.Clone(f.history), func(e store.CommandEntry) bool { return e.Command.Same(c) })
 	return slices.Clone(f.history), nil
 }
 
@@ -232,6 +232,11 @@ func TestCommandHistoryAPI(t *testing.T) {
 	c.expect("POST", "/api/commandhistory", `{"add":{"fn":"base.device","filter":"open"}}`, http.StatusOK,
 		`{"entries":[{"fn":"base.device","filter":"open"},{"fn":"base.devicetype","search":"fork"}]}`)
 	c.expect("POST", "/api/commandhistory", `{"remove":{"fn":"base.devicetype","search":"fork"}}`, http.StatusOK, `{"entries":[{"fn":"base.device","filter":"open"}]}`)
+	// A function run: its values and objects come back as parts.
+	run := `{"fn":"mas.itemhut","exec":"set","set":[{"field":"maxQty","value":"12"}],"objects":[["SKU-1","BOX"]]}`
+	c.expect("POST", "/api/commandhistory", `{"add":`+run+`}`, http.StatusOK, `{"entries":[`+run+`,{"fn":"base.device","filter":"open"}]}`)
+	c.expect("POST", "/api/commandhistory", `{"add":{"fn":"mas.itemhut","exec":"recalculate"}}`, http.StatusUnprocessableEntity, `"invalidCommand"`)
+	c.expect("POST", "/api/commandhistory", `{"remove":`+run+`}`, http.StatusOK, `{"entries":[{"fn":"base.device","filter":"open"}]}`)
 
 	c.expect("POST", "/api/session/selection", `{"warehouse":"WH1","role":"ADMIN"}`, http.StatusNoContent)
 	c.expect("GET", "/", "", http.StatusOK, `<script type="application/json" id="commandhistory">[{"fn":"base.device","filter":"open"}]</script>`)

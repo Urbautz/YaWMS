@@ -34,8 +34,9 @@ func itemHUTList() *List {
 		Collection: store.CollItemHUT,
 		Title:      "Item HU types",
 		// No code of its own: an entry is the item (company and SKU) and the type.
-		Key:   "sku",
-		Label: "hut",
+		Key:       "sku",
+		Label:     "hut",
+		KeyFields: []string{"sku", "hut"},
 		Fields: fields(
 			[]Field{
 				{Name: "company", Title: "Company", Type: TypeCode, Required: true, Immutable: true, Pattern: codePattern, MaxLength: 32,

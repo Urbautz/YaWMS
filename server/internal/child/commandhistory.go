@@ -14,11 +14,15 @@ import (
 // writes the text from them:
 //
 //	command = {"fn": "base.device", "search"?: "scanner", "view"?: "compact", "filter"?: "open"}
+//	        | {"fn": "mas.itemhut", "view"?, "filter"?, "exec": "set",
+//	           "set"?: [{"field": "maxQty", "value": "12"}], "objects": [["SKU-1", "BOX"], …]}
 //
 //	GET  /api/commandhistory  → {"entries": [command, …]}
 //	POST /api/commandhistory  {"add": command} | {"remove": command} → {"entries"}
 //	                          422 {"error": "invalidCommand"}: fn not a menu point id, view or
-//	                          filter not a saved name, search too long or with control characters
+//	                          filter not a saved name, search too long or with control characters;
+//	                          exec without objects or with a search, set with another exec, or
+//	                          beyond the limits (store.MaxCommandObjects …)
 
 type commandHistoryRequest struct {
 	Add    *store.Command `json:"add"`

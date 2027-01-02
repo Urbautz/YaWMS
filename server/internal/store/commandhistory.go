@@ -2,9 +2,11 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -21,8 +23,11 @@ import (
 // only bury the real changes.
 //
 // A command is kept in its parts (Command), not as the text typed: the
-// function and the search text, view and filter it opens with. The command
-// bar writes the text from them (base.device scanner -v compact -f open).
+// function and the search text, view and filter it opens with, or the
+// function of its list it runs (-e), with the values it sets (-e set) and
+// the objects, each named by the values of its key fields. The command bar
+// writes the text from them (base.device scanner -v compact -f open,
+// mas.itemhut -e set maxQty=12 [SKU-1,BOX;SKU-2,BOX]).
 
 // MaxCommandHistory is how many commands the history keeps; kept equal to
 // maxItems of entries in schema/collections/sys.commandhistory.json (a test
@@ -40,17 +45,65 @@ const maxCommandFn = 64
 // checks it).
 var commandFnPattern = regexp.MustCompile(`^[a-z][a-z0-9]*(\.[a-zA-Z][a-zA-Z0-9_-]*)+$`)
 
+// commandExecPattern is the schema's pattern of exec: the name of a
+// function of a list (list.Action.Name), or SetFunction.
+var commandExecPattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{0,39}$`)
+
+// commandFieldPattern is the schema's pattern of the field a command sets
+// (a field of a group is named with a dot: outer.length).
+var commandFieldPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.]{0,63}$`)
+
+// SetFunction is the standard function of every list the role may change,
+// besides its own: it sets the values of fields (Command.Set).
+const SetFunction = "set"
+
+// The limits of a command that runs a function (the schema's maxItems and
+// maxLength; a test checks them): objects, values of key fields per object
+// and their length, values set.
+const (
+	MaxCommandObjects = 100
+	MaxCommandKeys    = 4
+	MaxCommandKey     = 100
+	MaxCommandSet     = 10
+)
+
 // ErrInvalidCommand: the function is not a menu point id, the view or filter
-// not a saved name, or the search text too long or with control characters.
+// not a saved name, the search text too long or with control characters;
+// or a function to run without objects, with a search text, with values
+// other than set, or beyond the limits.
 var ErrInvalidCommand = errors.New("invalid command")
 
 // Command is one command of the command bar: the function (menu point id)
-// and what it opens with; empty: not given.
+// and what it opens with; empty: not given. With Exec, the function of its
+// list it runs on Objects (each the values of the list's key fields, in
+// their order), setting Set if it is SetFunction; Search is empty then.
 type Command struct {
-	Fn     string `bson:"fn" json:"fn"`
-	Search string `bson:"search,omitempty" json:"search,omitempty"`
-	View   string `bson:"view,omitempty" json:"view,omitempty"`
-	Filter string `bson:"filter,omitempty" json:"filter,omitempty"`
+	Fn      string       `bson:"fn" json:"fn"`
+	Search  string       `bson:"search,omitempty" json:"search,omitempty"`
+	View    string       `bson:"view,omitempty" json:"view,omitempty"`
+	Filter  string       `bson:"filter,omitempty" json:"filter,omitempty"`
+	Exec    string       `bson:"exec,omitempty" json:"exec,omitempty"`
+	Set     []CommandSet `bson:"set,omitempty" json:"set,omitempty"`
+	Objects [][]string   `bson:"objects,omitempty" json:"objects,omitempty"`
+}
+
+// CommandSet is a value a command sets: the field, and the value as typed
+// ("" clears it).
+type CommandSet struct {
+	Field string `bson:"field" json:"field"`
+	Value string `bson:"value" json:"value"`
+}
+
+// Same reports whether c and o are the same command: all parts equal.
+func (c Command) Same(o Command) bool {
+	return c.Fn == o.Fn && c.Search == o.Search && c.View == o.View && c.Filter == o.Filter && c.Exec == o.Exec &&
+		slices.Equal(c.Set, o.Set) && slices.EqualFunc(c.Objects, o.Objects, func(a, b []string) bool { return slices.Equal(a, b) })
+}
+
+// key is c as text, the same for the same commands.
+func (c Command) key() string {
+	b, _ := json.Marshal(c)
+	return string(b)
 }
 
 // CommandEntry is one command of the history, with when it was run last.
@@ -66,40 +119,106 @@ type commandHistory struct {
 // NormalizeCommand trims the parts of c and checks them; ErrInvalidCommand
 // if it cannot be kept.
 func NormalizeCommand(c Command) (Command, error) {
-	c = Command{
+	out := Command{
 		Fn:     strings.TrimSpace(c.Fn),
 		Search: strings.TrimSpace(c.Search),
 		View:   strings.TrimSpace(c.View),
 		Filter: strings.TrimSpace(c.Filter),
+		Exec:   strings.TrimSpace(c.Exec),
 	}
-	if len(c.Fn) > maxCommandFn || !commandFnPattern.MatchString(c.Fn) ||
-		(c.View != "" && !ValidViewName(c.View)) || (c.Filter != "" && !ValidViewName(c.Filter)) ||
-		!utf8.ValidString(c.Search) || utf8.RuneCountInString(c.Search) > MaxCommandSearch ||
-		strings.ContainsFunc(c.Search, unicode.IsControl) {
+	if len(out.Fn) > maxCommandFn || !commandFnPattern.MatchString(out.Fn) ||
+		(out.View != "" && !ValidViewName(out.View)) || (out.Filter != "" && !ValidViewName(out.Filter)) ||
+		!commandText(out.Search, MaxCommandSearch) {
 		return Command{}, ErrInvalidCommand
 	}
-	return c, nil
+	if out.Exec == "" {
+		if len(c.Set) > 0 || len(c.Objects) > 0 {
+			return Command{}, ErrInvalidCommand
+		}
+		return out, nil
+	}
+	if !commandExecPattern.MatchString(out.Exec) || out.Search != "" || len(c.Objects) == 0 || len(c.Objects) > MaxCommandObjects ||
+		(out.Exec == SetFunction) != (len(c.Set) > 0) || len(c.Set) > MaxCommandSet {
+		return Command{}, ErrInvalidCommand
+	}
+	for _, obj := range c.Objects {
+		if len(obj) == 0 || len(obj) > MaxCommandKeys {
+			return Command{}, ErrInvalidCommand
+		}
+		keys := make([]string, 0, len(obj))
+		for _, k := range obj {
+			k = strings.TrimSpace(k)
+			if k == "" || !commandText(k, MaxCommandKey) {
+				return Command{}, ErrInvalidCommand
+			}
+			keys = append(keys, k)
+		}
+		out.Objects = append(out.Objects, keys)
+	}
+	for _, s := range c.Set {
+		s.Field = strings.TrimSpace(s.Field)
+		if !commandFieldPattern.MatchString(s.Field) || !commandText(s.Value, MaxCommandSearch) {
+			return Command{}, ErrInvalidCommand
+		}
+		out.Set = append(out.Set, s)
+	}
+	return out, nil
+}
+
+// commandText reports whether s is a text a command may hold: at most max
+// characters, no control characters.
+func commandText(s string, max int) bool {
+	return utf8.ValidString(s) && utf8.RuneCountInString(s) <= max && !strings.ContainsFunc(s, unicode.IsControl)
 }
 
 // commandDoc is c as stored, without the parts not given.
 func commandDoc(c Command) bson.D {
 	d := bson.D{e("fn", c.Fn)}
-	for _, p := range []struct{ k, v string }{{"search", c.Search}, {"view", c.View}, {"filter", c.Filter}} {
+	for _, p := range []struct{ k, v string }{{"search", c.Search}, {"view", c.View}, {"filter", c.Filter}, {"exec", c.Exec}} {
 		if p.v != "" {
 			d = append(d, e(p.k, p.v))
 		}
 	}
+	if len(c.Set) > 0 {
+		d = append(d, e("set", commandSetDoc(c.Set)))
+	}
+	if len(c.Objects) > 0 {
+		d = append(d, e("objects", commandObjectsDoc(c.Objects)))
+	}
 	return d
+}
+
+// commandSetDoc is set as stored: always field before value, so stored
+// entries compare equal to it ($eq in otherCommands).
+func commandSetDoc(set []CommandSet) bson.A {
+	out := bson.A{}
+	for _, s := range set {
+		out = append(out, bson.D{e("field", s.Field), e("value", s.Value)})
+	}
+	return out
+}
+
+func commandObjectsDoc(objects [][]string) bson.A {
+	out := bson.A{}
+	for _, o := range objects {
+		keys := bson.A{}
+		for _, k := range o {
+			keys = append(keys, k)
+		}
+		out = append(out, keys)
+	}
+	return out
 }
 
 // otherCommands is the expression of the stored entries without c: an
 // entry is c if all its parts are the same (a missing part counts as
 // empty). $literal: the values are data, never field paths or operators.
 func otherCommands(c Command) bson.D {
-	part := func(k, v string) bson.D {
-		return bson.D{e("$eq", bson.A{bson.D{e("$ifNull", bson.A{"$$this." + k, ""})}, bson.D{e("$literal", v)}})}
+	part := func(k string, v, none any) bson.D {
+		return bson.D{e("$eq", bson.A{bson.D{e("$ifNull", bson.A{"$$this." + k, none})}, bson.D{e("$literal", v)}})}
 	}
-	same := bson.D{e("$and", bson.A{part("fn", c.Fn), part("search", c.Search), part("view", c.View), part("filter", c.Filter)})}
+	same := bson.D{e("$and", bson.A{part("fn", c.Fn, ""), part("search", c.Search, ""), part("view", c.View, ""), part("filter", c.Filter, ""),
+		part("exec", c.Exec, ""), part("set", commandSetDoc(c.Set), bson.A{}), part("objects", commandObjectsDoc(c.Objects), bson.A{})})}
 	return bson.D{e("$filter", bson.D{
 		e("input", bson.D{e("$ifNull", bson.A{"$entries", bson.A{}})}),
 		e("cond", bson.D{e("$not", bson.A{same})}),
@@ -220,17 +339,17 @@ func upgradeCommandHistory(ctx context.Context, s *Store, from int) error {
 	}
 	for _, d := range docs {
 		entries := bson.A{}
-		seen := map[Command]bool{}
+		seen := map[string]bool{}
 		for _, old := range d.Entries {
 			cmd := old.Command
 			if old.Text != "" {
 				cmd = ParseCommandText(old.Text)
 			}
 			cmd, err := NormalizeCommand(cmd)
-			if err != nil || seen[cmd] {
+			if err != nil || seen[cmd.key()] {
 				continue
 			}
-			seen[cmd] = true
+			seen[cmd.key()] = true
 			entries = append(entries, append(commandDoc(cmd), e("at", old.At)))
 		}
 		if _, err := c.UpdateOne(ctx, bson.D{e("_id", d.ID)}, bson.D{e("$set", bson.D{e("entries", entries)})}); err != nil {

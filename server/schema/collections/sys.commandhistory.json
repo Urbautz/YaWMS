@@ -1,11 +1,12 @@
 {
   "name": "sys.commandhistory",
-  "version": 4,
+  "version": 5,
   "changelog": [
     "v1: initial: the commands a user ran in the command bar, newest first",
     "v2: a command is kept in its parts (fn, search, view, filter) instead of as the text typed; the texts are split by the upgrade",
     "v3: descriptions only: base.view is now sys.view",
-    "v4: menu point ids may contain uppercase letters (individual collections, ind.<name>)"
+    "v4: menu point ids may contain uppercase letters (individual collections, ind.<name>)",
+    "v5: commands that run a function of the list (-e): exec, the values set (set, a field of a group named with a dot) and the objects (objects)"
   ],
   "history": false,
   "jsonSchema": {
@@ -28,6 +29,34 @@
             "search": { "bsonType": "string", "description": "The search text it opens with", "minLength": 1, "maxLength": 200 },
             "view": { "bsonType": "string", "description": "The saved view it opens with (-v; sys.view name)", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$" },
             "filter": { "bsonType": "string", "description": "The saved filter it opens with (-f; sys.view name)", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$" },
+            "exec": { "bsonType": "string", "description": "The function of the list it runs (-e): an action's name, or set", "pattern": "^[A-Za-z][A-Za-z0-9_]{0,39}$" },
+            "set": {
+              "bsonType": "array",
+              "description": "With exec set: the values it sets, as typed",
+              "minItems": 1,
+              "maxItems": 10,
+              "items": {
+                "bsonType": "object",
+                "required": ["field", "value"],
+                "additionalProperties": false,
+                "properties": {
+                  "field": { "bsonType": "string", "description": "The field (of a group: outer.length)", "pattern": "^[A-Za-z_][A-Za-z0-9_.]{0,63}$" },
+                  "value": { "bsonType": "string", "description": "The value as typed; empty: no value", "maxLength": 200 }
+                }
+              }
+            },
+            "objects": {
+              "bsonType": "array",
+              "description": "With exec: the objects it runs on, each the values of the list's key fields in their order",
+              "minItems": 1,
+              "maxItems": 100,
+              "items": {
+                "bsonType": "array",
+                "minItems": 1,
+                "maxItems": 4,
+                "items": { "bsonType": "string", "minLength": 1, "maxLength": 100 }
+              }
+            },
             "at": { "bsonType": "date", "description": "When it was run (last)" }
           }
         }

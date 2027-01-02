@@ -118,8 +118,9 @@ func huStackList() *List {
 		Collection: store.CollHUStack,
 		Title:      "HU type stacking",
 		// No code of its own: an entry is the pair of upper and lower type.
-		Key:   "upper",
-		Label: "lower",
+		Key:       "upper",
+		Label:     "lower",
+		KeyFields: []string{"upper", "lower"},
 		Fields: fields(
 			[]Field{
 				ref("upper", "Upper type"),

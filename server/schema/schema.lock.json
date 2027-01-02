@@ -92,8 +92,8 @@
     "validatorSha256": "a418de73f52c20852f114a924471e83cc257bea79788714fda5f8c5275c3dc45"
   },
   "sys.commandhistory": {
-    "version": 4,
-    "validatorSha256": "83bb1a0d60e60b4076517f8cfdaf937e237602a62c015b3889f0b09b2555aec2"
+    "version": 5,
+    "validatorSha256": "bc8875f387ba46c835f2b7a1fdc221795b00ad146570bd66de320f278793ac4d"
   },
   "sys.comment": {
     "version": 3,

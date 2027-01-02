@@ -31,8 +31,10 @@
 // and the result in the message bar (multiaction.ts); copying the selected
 // rows, and the host's own functions. The command bar can run one of the
 // list's actions too (-e, ListHost.run): once the list is shown, on the
-// records it looked up by their codes (findByCodes), a single one in the
-// detail panel, those for several records on all of them. A host can also
+// records it looked up by their key fields (findObjects), a single one in
+// the detail panel, those for several records on all of them; and the
+// standard function set (setvalue.ts), which saves values in each of them
+// like Save for all. A host can also
 // show the rows in a panel of its own instead of the record form
 // (ListHost.panel): "Collections" does both (collections.ts).
 //
@@ -68,6 +70,7 @@
 // it is shown again. A record being edited is never reloaded.
 
 import { api, errorCode } from "../core/api.ts";
+import { setFunction } from "../core/command.ts";
 import { recordLink } from "../core/deeplink.ts";
 import { recordCommand } from "../core/history.ts";
 import { chosenCompany } from "../core/session.ts";
@@ -81,7 +84,7 @@ import { formatCount, formatTime, mltextShown } from "../grid/format.ts";
 import { contentLanguage, effectiveTimeZone, formatDecimal, preferences } from "../grid/prefs.ts";
 import { copyText } from "../grid/clipboard.ts";
 import { iconButton, type MenuEntry, openMenu, separator } from "../grid/popup.ts";
-import { actionRefusal, recordName, type SelectionRef, type YawmsRecord } from "../grid/record.ts";
+import { actionRefusal, recordName, saveConfirmed, type SelectionRef, type YawmsRecord } from "../grid/record.ts";
 import {
   type CompletedStep,
   DataError,
@@ -92,6 +95,7 @@ import {
   type ListMeta,
   type RecordAction,
   type Row,
+  type RuleViolation,
   type ActionResult,
   type SaveResult,
   type Scalar,
@@ -103,6 +107,7 @@ import { conditionFields, listFields } from "./conditions.ts";
 import { type MessageAction, messageBar } from "./messagebar.ts";
 import { logOpener, logTabs } from "./logs.ts";
 import { strings as multiStrings, outcomeMessage, runOnRows } from "./multiaction.ts";
+import { hasValue, type SetValue, valueFor } from "./setvalue.ts";
 import { followNotes, noteEvents, noteTabs } from "./notes.ts";
 import { diagramTabs } from "./workflowdiagramview.ts";
 import { workflowTabs } from "./workflows.ts";
@@ -171,6 +176,9 @@ const strings = {
   addToScratchpad: "Add to scratchpad",
   linkCopied: "Link copied (opens the record in its current version):",
   linkManual: "The browser does not allow copying here. Copy the link (right-click it):",
+  setTitle: (what: string) => `Set ${what}`,
+  setConfirm: (what: string, n: number, list: string) => `Set ${what} in ${formatCount(n)} records of ${list}?`,
+  fieldProblem: (field: string, why: string) => `${field}: ${why}`,
 } as const;
 
 /** The error codes after which the session has to start over. */
@@ -268,32 +276,53 @@ export function remoteSource(id: string): DataSource {
   };
 }
 
+/** The fields that name a record of meta together: meta.keyFields, else its key. */
+export function keyFieldsOf(meta: ListMeta): string[] {
+  return meta.keyFields && meta.keyFields.length > 0 ? meta.keyFields : [meta.key];
+}
+
 /**
- * The records of list meta whose key (its code) is one of codes, in the
- * company chosen in the session if the list has records of companies; at
- * most limits.maxLimit of them, total says how many there are. Throws
+ * The records of list meta that objects name, each object the values of
+ * its key fields (keyFieldsOf), in the company chosen in the session if the
+ * list has records of companies: for each object the records it names (more
+ * than one only where no company is chosen). At most limits.maxLimit records
+ * are looked at (loaded); total says how many the filter found. Throws
  * DataError.
  */
-export async function findByCodes(meta: ListMeta, codes: readonly string[], signal?: AbortSignal): Promise<{ rows: Row[]; total: number }> {
-  const key = meta.fields.find((f) => f.name === meta.key);
-  const byKey: FilterNode = key?.ops.includes("in")
-    ? { field: meta.key, op: "in", values: [...codes] }
-    : { op: "or", items: codes.map((c): FilterNode => ({ field: meta.key, op: "eq", value: c })) };
+export async function findObjects(
+  meta: ListMeta,
+  objects: readonly (readonly string[])[],
+  signal?: AbortSignal,
+): Promise<{ found: Row[][]; total: number; loaded: number }> {
+  const keys = keyFieldsOf(meta);
+  // Each key field one of the values given; which combinations, the rows say.
+  const items: FilterNode[] = keys.map((name, i): FilterNode => {
+    const values = [...new Set(objects.map((o) => o[i] ?? ""))];
+    if (values.length === 1) return { field: name, op: "eq", value: values[0]! };
+    return meta.fields.find((f) => f.name === name)?.ops.includes("in")
+      ? { field: name, op: "in", values }
+      : { op: "or", items: values.map((v): FilterNode => ({ field: name, op: "eq", value: v })) };
+  });
   const company = meta.companyField ? chosenCompany() : "";
-  const items: FilterNode[] = [byKey, ...(company ? [{ field: meta.companyField!, op: "eq" as const, value: company }] : [])];
+  if (company) items.push({ field: meta.companyField!, op: "eq", value: company });
   const res = await remoteSource(meta.id).query(
     { filter: { op: "and", items }, offset: 0, limit: meta.limits.maxLimit, aggregate: [] },
     signal ?? new AbortController().signal,
   );
-  return { rows: res.rows ?? [], total: res.total };
+  const rows = res.rows ?? [];
+  const found = objects.map((o) => rows.filter((r) => keys.every((k, i) => String(r[k] ?? "") === o[i])));
+  return { found, total: res.total, loaded: rows.length };
 }
 
 /** An action of the list to run on records once the list is shown (the command bar's -e). */
 export interface ListRun {
-  /** RecordAction.name. */
+  /** RecordAction.name, or setFunction. */
   action: string;
   /** One record, or several for an action that runs on several (RecordAction.multi). */
   rows: Row[];
+  /** With setFunction: the values to set, and what they are in words ("Max. quantity = 12"). */
+  set?: SetValue[];
+  describe?: string;
 }
 
 /** A record to open in a sub-tab: of the list, or (list) of another one, e.g. a related list. */
@@ -517,20 +546,69 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
     const act = source.action;
     if (!act || running || state.asOf || rows.length === 0) return;
     if (a.confirm && !window.confirm(a.confirm.replace("%s", strings.rows(rows.length)))) return;
+    await runEach(a.title, rows, async (r) => (await act(a.name, r.id, r.version ?? 0)).row ?? r, actionProblem);
+  }
+
+  /**
+   * The command bar's set: values saved in each of rows, one after the
+   * other, like Save for all (warnings asked once for all; declining stops
+   * it); a record that has them already is not saved.
+   */
+  async function setOnRows(rows: readonly Row[], set: readonly SetValue[], describe: string): Promise<void> {
+    if (running || state.asOf || rows.length === 0 || !meta.canWrite) return;
+    if (rows.length > 1 && !window.confirm(strings.setConfirm(describe, rows.length, listTitle))) return;
+    const confirmed: string[] = [];
+    // The rows of the list come without these fields: their values from the record.
+    const detail = set.some((v) => meta.fields.find((f) => f.name === v.field)?.detailOnly);
+    await runEach(
+      strings.setTitle(describe),
+      rows,
+      async (r) => {
+        const full = detail ? await source.row(r.id) : r;
+        const values = Object.fromEntries(set.map((v) => [v.field, valueFor(full, v)]));
+        if (Object.entries(values).every(([f, v]) => hasValue(full, f, v))) return r;
+        // At the version the command looked at, like Save for all.
+        return (await saveConfirmed(source, { id: r.id, version: r.version ?? 0, values }, confirmed)).row;
+      },
+      setProblem,
+    );
+  }
+
+  /** Why saving a value in a record failed, in a few words: the rule it breaks, or what is wrong at the field. */
+  function setProblem(err: unknown): string {
+    if (err instanceof DataError && err.code === "invalid") {
+      const rule = ((err.details.rules ?? []) as RuleViolation[])[0];
+      if (rule) return rule.message;
+      const field = Object.keys((err.details.fields ?? {}) as Record<string, string>)[0];
+      const why = actionRefusal(err);
+      if (field && why) return strings.fieldProblem(meta.fields.find((f) => f.name === field)?.title ?? field, why);
+    }
+    return actionProblem(err);
+  }
+
+  /**
+   * Runs run on each of rows, one after the other, with its progress (and
+   * Stop) in the message bar under title, then its result there (problem:
+   * why one failed); the rows it changed are shown and announced.
+   */
+  async function runEach(title: string, rows: readonly Row[], run: (r: Row) => Promise<Row>, problem: (err: unknown) => string): Promise<void> {
     running = true;
     updateToolbar();
     let stop = false;
     const stopAction: MessageAction = { label: multiStrings.stop, run: () => (stop = true) };
     const total = rows.length;
-    const o = await runOnRows(rows, async (r) => (await act(a.name, r.id, r.version ?? 0)).row ?? r, {
-      progress: (done) => messageBar.progress(multiStrings.progress(a.title, done, total), done / total, stop ? undefined : stopAction),
+    const o = await runOnRows(rows, run, {
+      progress: (done) => messageBar.progress(multiStrings.progress(title, done, total), done / total, stop ? undefined : stopAction),
       stopped: () => stop,
-      fatal: (err) => err instanceof DataError && (sessionCodes.has(err.code) || err.code === "network" || err.code === "forbidden"),
+      fatal: (err) =>
+        err instanceof DataError && (sessionCodes.has(err.code) || err.code === "network" || err.code === "forbidden" || err.code === "cancelled"),
     });
     running = false;
-    if (o.fatal) reportListError(o.fatal);
+    // Warnings not confirmed: stopped by the user.
+    const declined = o.fatal instanceof DataError && o.fatal.code === "cancelled";
+    if (o.fatal && !declined) reportListError(o.fatal);
     else {
-      const m = outcomeMessage(a.title, total, o, (r) => recordName(r, meta.key, meta.label) || label(r), actionProblem);
+      const m = outcomeMessage(title, total, declined ? { ...o, stopped: true } : o, (r) => recordName(r, meta.key, meta.label) || label(r), problem);
       if (m.kind === "ok") messageBar.ok(m.text);
       else messageBar.error(m.text);
     }
@@ -550,6 +628,10 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
    * Functions), one for several records on all of them.
    */
   function runCommand(run: ListRun): void {
+    if (run.action === setFunction && run.set) {
+      void setOnRows(run.rows, run.set, run.describe ?? "");
+      return;
+    }
     const a = (meta.actions ?? []).find((x) => x.name === run.action);
     const one = run.rows.length === 1 ? run.rows[0] : undefined;
     if (!a || state.asOf || run.rows.length === 0) return;

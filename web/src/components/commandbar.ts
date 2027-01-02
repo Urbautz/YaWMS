@@ -9,8 +9,12 @@
 //                                         the saved filter "open" (any order)
 //   base.user -e setPassword ANNA         runs the list's function "Set
 //                                         password" on the user ANNA
-//   mas.itemhut -e recalculate [A, B]     … one for several records on all
-//                                         records with these codes
+//   mas.itemhut -e recalculate [A,BOX;B,BOX]
+//                                         … one for several records on all
+//                                         of them, each named by its key
+//                                         fields (SKU, HU type)
+//   mas.itemhut -e set maxQty=12 A,BOX    the standard function set: sets
+//                                         fields (setvalue.ts)
 //
 // Ctrl+E or a click puts the focus into it. Before anything is typed, the
 // list below shows the latest commands (the history, core/history.ts), the
@@ -18,16 +22,18 @@
 // is typed, the list suggests the recent commands that start with it, then
 // the matching functions; after -v or -f, the saved views or filters of the function's
 // list; after -e, the functions of its list (its actions, those the role may
-// run). The rest of the first suggestion (a function's id, a name, a recent
-// command), then the options, are shown in light grey after the text (the
-// "ghost").
+// run, and set where the role may change records); after set, the fields it
+// may set, and the values of a choice or yes/no field. The rest of the first
+// suggestion (a function's id, a name, a recent command), then the options,
+// are shown in light grey after the text (the "ghost").
 //
 // Keys (WAI-ARIA combobox with inline and list autocomplete):
 //   ArrowDown/ArrowUp  move through the suggestions (and open the list)
 //   Tab                takes the highlighted function into the input, with
 //                      a space for the search text; a view, filter or list
-//                      function name in place of the one being typed; a
-//                      recent command as it is; otherwise moves on
+//                      function name, or a field or value to set, in place
+//                      of the one being typed; a recent command as it is;
+//                      otherwise moves on
 //   Enter              runs the input, or the suggestion picked with the
 //                      arrow keys; a command that is not clear is reported
 //                      in the message bar, and the input stays
@@ -35,26 +41,33 @@
 //   Escape             closes the list, then clears the input, then leaves
 //
 // Every command that opens a function goes into the history, as the
-// function's id with its search text, view and filter; not those that run a
-// function of the list (-e).
+// function's id with its search text, view and filter; one that runs a
+// function of the list with the function, the values it sets and the
+// objects, once it has been checked.
 //
 // Before a function of the list runs, the command bar checks the command:
-// the function must be one of the list's, the objects named must exist
-// (looked up by their codes, in the company chosen) and, for a function that
-// runs on one record only, be one record. Otherwise it is reported in the
-// message bar, and the input stays.
+// the function must be one of the list's; each object must give a value for
+// each key field of the list (where the key is one field, commas separate
+// objects too), and name one record (looked up in the company chosen); a
+// function for one record runs on one object only; set needs fields it may
+// change, with values of their type. Otherwise it is reported in the message
+// bar, and the input stays.
 //
 // What it opens shows in the shown tab if that is a new tab page, else in
 // a new tab (tabs.ts).
 
 import {
+  type Assignment,
   type CommandItem,
   type CommandRun,
   type CommandTarget,
+  formatObjects,
   idCompletion,
   parseCommand,
+  quoteValue,
   resolveAction,
   resolveCommand,
+  setFunction,
   suggest,
   suggestActions,
 } from "../core/command.ts";
@@ -68,11 +81,13 @@ import { fold } from "../core/text.ts";
 import { cachedViews, loadViews } from "../core/views.ts";
 import { type SavedView, savedOf } from "../core/viewstate.ts";
 import { formatCount } from "../grid/format.ts";
-import type { ListMeta, RecordAction, Row } from "../grid/types.ts";
-import { findByCodes, type ListRun, loadListMeta, reportListError } from "./listview.ts";
+import type { FieldDef, ListMeta, RecordAction } from "../grid/types.ts";
+import { collectionsItem } from "./collections.ts";
+import { findObjects, keyFieldsOf, type ListRun, loadListMeta, reportListError } from "./listview.ts";
 import { loadMenu } from "./menuload.ts";
 import { messageBar } from "./messagebar.ts";
 import { icon, text } from "./newtab.ts";
+import { describeSet, parseSetValue, setAction, settableFields, type SetValue, valueHint } from "./setvalue.ts";
 
 /** All user-visible strings of the command bar, ready for the i18n catalog. */
 const strings = {
@@ -91,10 +106,12 @@ const strings = {
   flagsHint: "-v view · -f filter",
   flagsHintRun: "-v view · -f filter · -e function",
   listFunctions: (list: string) => `Functions of ${list}`,
-  codeHint: "code",
-  codesHint: "code · [code, code]",
-  runOn: (codes: string[]) => `Run on ${named(codes)}`,
-  tip: "Type a function, then a space and a search text, e.g. base.device scanner; -v name and -f name open a saved view and filter; -e name code runs a function of the list on an object. Tab completes, Enter opens.",
+  fieldsOf: (list: string) => `Fields of ${list}`,
+  valuesOf: (field: string) => `Values of ${field}`,
+  objectsHint: (key: string) => `${key} · [${key}; ${key}]`,
+  assignHint: "field=value",
+  runOn: (objects: string[]) => `Run on ${named(objects, "; ")}`,
+  tip: "Type a function, then a space and a search text, e.g. base.device scanner; -v name and -f name open a saved view and filter; -e name code runs a function of the list on an object, -e set field=value code sets a field. Tab completes, Enter opens.",
   noMatches: "No function matches. Try part of its name or id, e.g. device.",
   noSaved: (kind: "v" | "f") => (kind === "v" ? "The list has no saved views yet: save one with its Views button." : "The list has no saved filters yet: save one with the arrow next to Filter."),
   loading: "Loading the menu …",
@@ -105,12 +122,19 @@ const strings = {
   nameAction: (list: string, names: string[]) => `Name the function of ${list} to run after -e: ${named(names)}.`,
   unknownAction: (name: string, list: string, names: string[]) => `${list} has no function “${name}”. Its functions: ${named(names)}.`,
   ambiguousAction: (name: string, names: string[]) => `“${name}” could be ${named(names)}. Type more, or press Tab to complete.`,
-  noCodes: (action: string) => `${action}: name the object after the function, by its code, or several in brackets: [A, B].`,
+  noObjects: (action: string, key: string) => `${action}: name the object after the function (${key}), or several in brackets: [${key}; ${key}].`,
+  keyParts: (list: string, key: string, object: string) =>
+    `“${object}”: an object of ${list} is named by ${key}, separated by commas; several objects by semicolons: [${key}; ${key}].`,
   oneOnly: (action: string) => `${action} runs on one object at a time.`,
   tooMany: (max: number) => `At most ${formatCount(max)} objects at a time.`,
-  notFound: (list: string, codes: string[], company: string) =>
-    `${list} has no ${codes.length === 1 ? "object" : "objects"} ${named(codes.map((c) => `“${c}”`))}${company ? ` in company ${company}` : ""}.`,
-  notUnique: (action: string, code: string, n: number) => `“${code}” names ${formatCount(n)} objects; ${action} runs on one object at a time.`,
+  notFound: (list: string, objects: string[], company: string) =>
+    `${list} has no ${objects.length === 1 ? "object" : "objects"} ${named(objects.map((c) => `“${c}”`), "; ")}${company ? ` in company ${company}` : ""}.`,
+  notUnique: (object: string, n: number, list: string, anyCompany: boolean) =>
+    `“${object}” names ${formatCount(n)} records of ${list}${anyCompany ? "; choose a company in the menu bar" : ""}.`,
+  nameField: (list: string, names: string[]) => `Set what? Name the fields of ${list} before the objects, e.g. ${names[0] ?? "field"}=value: ${named(names)}.`,
+  unknownField: (name: string, list: string, names: string[]) => `${list} has no field “${name}” to set. Its fields: ${named(names)}.`,
+  notSettable: (field: string) => `${field} cannot be set here.`,
+  ambiguousField: (name: string, names: string[]) => `“${name}” could be ${named(names)}. Type more, or press Tab to complete.`,
   unknown: (name: string) => `There is no function “${name}”. Try part of its name or id, e.g. device.`,
   ambiguous: (name: string, ids: string[], more: number) =>
     `“${name}” could be ${ids.join(", ")}${more > 0 ? ` and ${more} more` : ""}. Type more, or press Tab to complete.`,
@@ -120,8 +144,8 @@ const strings = {
 const maxNamed = 4;
 
 /** The first of names, and how many more there are: "A, B, C and 2 more". */
-function named(names: string[]): string {
-  const shown = names.slice(0, maxNamed).join(", ");
+function named(names: string[], sep = ", "): string {
+  const shown = names.slice(0, maxNamed).join(sep);
   return names.length > maxNamed ? `${shown} and ${names.length - maxNamed} more` : shown;
 }
 
@@ -146,16 +170,18 @@ interface Fn extends CommandItem {
 
 /**
  * A line of the list: a function, an object of the scratchpad, a recent
- * command, a saved view or filter of the function being typed, or a function
- * of its list (after -e: while its name is typed, or with the codes to run
- * it on).
+ * command, a saved view or filter of the function being typed, a function
+ * of its list (after -e: while its name is typed, or with the objects to run
+ * it on), or a field to set or a value for it (after -e set).
  */
 type Option =
   | { kind: "function"; fn: Fn; search?: string }
   | { kind: "object"; entry: ScratchpadEntry }
   | { kind: "history"; entry: HistoryCommand; command: string }
   | { kind: "saved"; fn: Fn; saved: SavedView }
-  | { kind: "action"; fn: Fn; action: RecordAction; codes?: string[] };
+  | { kind: "action"; fn: Fn; action: RecordAction; objects?: string[][] }
+  | { kind: "field"; fn: Fn; field: FieldDef }
+  | { kind: "value"; fn: Fn; field: FieldDef; value: string; title: string };
 
 /** Wires up the command bar of the current page. Call once. */
 export function initCommandBar(host: CommandHost): void {
@@ -233,13 +259,19 @@ export function initCommandBar(host: CommandHost): void {
     if (meta === null) return "";
     const fields = meta?.search.map((n) => meta.fields.find((f) => f.name === n)?.title ?? n);
     const search = fields && fields.length > 0 ? strings.searchIn(fields) : strings.searchHint;
-    return `${search} · ${meta?.actions?.length ? strings.flagsHintRun : strings.flagsHint}`;
+    return `${search} · ${meta && functionsOf(fn, meta).length > 0 ? strings.flagsHintRun : strings.flagsHint}`;
   };
+
+  /** The fields of fn's list that set may change: none for Collections, which saves its records elsewhere. */
+  const settableOf = (fn: Fn, meta: ListMeta): FieldDef[] => (fn.id === collectionsItem ? [] : settableFields(meta));
+
+  /** The functions of the list meta of fn: its actions, then set if there are fields it may set. */
+  const functionsOf = (fn: Fn, meta: ListMeta): RecordAction[] => [...(meta.actions ?? []), ...(settableOf(fn, meta).length > 0 ? [setAction] : [])];
 
   /** The functions of fn's list, undefined until its description is loaded. */
   const actionsOf = (fn: Fn): RecordAction[] | undefined => {
     const meta = cachedMeta(fn);
-    return meta === undefined ? undefined : (meta?.actions ?? []);
+    return meta === undefined ? undefined : meta ? functionsOf(fn, meta) : [];
   };
 
   /** The function of fn's list that name stands for, if it is clear and the list is loaded. */
@@ -248,8 +280,42 @@ export function initCommandBar(host: CommandHost): void {
     return r.kind === "action" ? r.action : undefined;
   };
 
-  /** The hint for the objects after the function a. */
-  const codesHint = (a: RecordAction): string => (a.multi ? strings.codesHint : strings.codeHint);
+  /** The key fields of fn's list by their titles, as an object is typed: "SKU,HU type". */
+  const keyText = (fn: Fn): string => {
+    const meta = cachedMeta(fn);
+    return meta ? keyFieldsOf(meta).map((k) => meta.fields.find((f) => f.name === k)?.title ?? k).join(",") : "";
+  };
+
+  /** The hint for what comes after the function a of fn's list: for set its fields (while none is named), else the objects. */
+  const nextHint = (fn: Fn, a: RecordAction, set: readonly Assignment[] = []): string => {
+    if (a.name === setFunction && set.length === 0) return strings.assignHint;
+    const key = keyText(fn);
+    return a.multi ? strings.objectsHint(key) : key;
+  };
+
+  /**
+   * The hint while the value of the field named is typed (prefix so far)
+   * after "-e set" of the function name: what to type, before anything is;
+   * the unit after a number typed without one ("12" → " kg").
+   */
+  const valueTypingHint = (name: string, fieldName: string, prefix: string): string => {
+    const fn = resolvedFn(name);
+    const meta = fn && cachedMeta(fn);
+    if (!fn || !meta) return "";
+    const r = resolveAction(settableOf(fn, meta), fieldName);
+    if (r.kind !== "action") return "";
+    const what = valueHint(r.action);
+    if (prefix === "") return what;
+    const numeric = (r.action.type === "number" || r.action.type === "int") && /\d$/.test(prefix);
+    return numeric && what ? ` ${what}` : "";
+  };
+
+  /** A value to offer for field f: the choices that can be set, yes and no. */
+  const valuesOf = (f: FieldDef): { value: string; title: string }[] => {
+    if (f.type === "bool") return [{ value: "yes", title: "Yes" }, { value: "no", title: "No" }];
+    if (f.type === "choice") return (f.options ?? []).filter((o) => !o.inactive).map((o) => ({ value: o.value, title: o.title }));
+    return [];
+  };
 
   /** The saved views of fn's list, undefined until loaded (asked for on first use). */
   const savedViews = (fn: Fn): SavedView[] | undefined => {
@@ -318,12 +384,34 @@ export function initCommandBar(host: CommandHost): void {
       }
       return [];
     }
+    if (p.exec !== undefined && p.assigning) {
+      // set: a field being named, or its value being typed.
+      const fn = resolvedFn(p.name);
+      const meta = fn && cachedMeta(fn);
+      const fields = fn && meta ? settableOf(fn, meta) : [];
+      const prefix = p.assigning.prefix;
+      if (fn && p.assigning.field === undefined) {
+        const used = new Set((p.set ?? []).map((a) => fold(a.field)));
+        const matching = suggestActions(
+          fields.filter((f) => !used.has(fold(f.name))),
+          prefix,
+          maxSuggestions,
+        );
+        if (matching.length > 0) return matching.map((field): Option => ({ kind: "field", fn, field }));
+      } else if (fn) {
+        const r = resolveAction(fields, p.assigning.field ?? "");
+        const field = r.kind === "action" ? r.action : undefined;
+        const values = field ? suggestActions(valuesOf(field).map((v) => ({ ...v, name: v.value })), prefix, maxSuggestions) : [];
+        if (field && values.length > 0) return values.map((v): Option => ({ kind: "value", fn, field, value: v.value, title: v.title }));
+      }
+      // Else: an object, or a value of no choice; on below.
+    }
     if (p.exec !== undefined) {
       // A function of the list with its objects: what Enter runs.
       const r = resolveCommand(fns, value);
       const a = r.kind === "function" ? actionFor(r.item, p.exec) : undefined;
       if (r.kind !== "function" || !a) return recentFor(value, maxRecentMatches);
-      return [...recentFor(value, maxRecentMatches), { kind: "action", fn: r.item, action: a, codes: p.codes ?? [] }];
+      return [...recentFor(value, maxRecentMatches), { kind: "action", fn: r.item, action: a, objects: p.objects ?? [] }];
     }
     const recent = recentFor(value, maxRecentMatches);
     if (p.hasSpace) {
@@ -352,6 +440,10 @@ export function initCommandBar(host: CommandHost): void {
         return o.saved.kind === "view" ? strings.views : strings.filters;
       case "action":
         return strings.listFunctions(o.fn.title);
+      case "field":
+        return strings.fieldsOf(o.fn.title);
+      case "value":
+        return strings.valuesOf(o.field.title);
       case "function":
         return empty ? strings.favorites : strings.functions;
     }
@@ -426,9 +518,19 @@ export function initCommandBar(host: CommandHost): void {
       case "action": {
         const a = o.action;
         li.append(icon(a.icon || "handyman", "icon-sm cmd-icon"), text("cmd-code", a.name), text("cmd-title", a.title));
-        if (o.codes && o.codes.length > 0) li.append(text("cmd-meta cmd-action", strings.runOn(o.codes)));
+        if (o.objects && o.objects.length > 0) li.append(text("cmd-meta cmd-action", strings.runOn(o.objects.map((x) => formatObjects([x])))));
         break;
       }
+      case "field": {
+        li.append(icon("edit_note", "icon-sm cmd-icon"), text("cmd-code", o.field.name), text("cmd-title", o.field.title));
+        // The unit it is typed in (from the settings), the date format …
+        const hint = valueHint(o.field);
+        if (hint) li.append(text("cmd-meta", hint));
+        break;
+      }
+      case "value":
+        li.append(icon("label", "icon-sm cmd-icon"), text("cmd-code", o.value), text("cmd-title", o.title));
+        break;
       case "function": {
         li.append(icon(o.fn.icon, "icon-sm cmd-icon"), text("cmd-code", o.fn.id), text("cmd-title", o.fn.title));
         const meta = o.search === undefined ? o.fn.area : o.search === "" ? strings.open : strings.search(o.search);
@@ -482,10 +584,17 @@ export function initCommandBar(host: CommandHost): void {
       } else if (o?.kind === "saved" && p.pending) {
         if (fold(o.saved.name).startsWith(fold(p.pending.prefix))) hint = o.saved.name.slice(p.pending.prefix.length);
       } else if (o?.kind === "action" && p.pending) {
-        if (fold(o.action.name).startsWith(fold(p.pending.prefix))) hint = `${o.action.name.slice(p.pending.prefix.length)} ${codesHint(o.action)}`;
+        if (fold(o.action.name).startsWith(fold(p.pending.prefix))) hint = `${o.action.name.slice(p.pending.prefix.length)} ${nextHint(o.fn, o.action)}`;
+      } else if (p.assigning?.field !== undefined && o?.kind !== "value") {
+        // A value being typed: its unit or format.
+        hint = valueTypingHint(p.name, p.assigning.field, p.assigning.prefix);
       } else if (o?.kind === "action") {
         // After "-e name ": what comes next.
-        if (o.codes?.length === 0) hint = codesHint(o.action);
+        if (o.objects?.length === 0) hint = nextHint(o.fn, o.action, p.set);
+      } else if (o?.kind === "field" && p.assigning) {
+        if (fold(o.field.name).startsWith(fold(p.assigning.prefix))) hint = `${o.field.name.slice(p.assigning.prefix.length)}=`;
+      } else if (o?.kind === "value" && p.assigning) {
+        if (fold(o.value).startsWith(fold(p.assigning.prefix)) && !/"$/.test(value)) hint = o.value.slice(p.assigning.prefix.length);
       } else if (!p.hasSpace && o?.kind === "function") {
         const rest = idCompletion(o.fn, p.name);
         const resolved = resolveCommand(fns, p.name);
@@ -544,9 +653,10 @@ export function initCommandBar(host: CommandHost): void {
   };
 
   /**
-   * Runs the function run.action of fn's list on the objects with the codes
-   * run.codes, after checking them (see the top): the list opens with target
-   * and runs it. What is wrong is reported, and the input stays.
+   * Runs the function run.action of fn's list on the objects run.objects
+   * (with run.set for set), after checking them (see the top): the list
+   * opens with target and runs it, and the command goes into the history.
+   * What is wrong is reported, and the input stays.
    */
   const runAction = async (fn: Fn, run: CommandRun, target: CommandTarget): Promise<void> => {
     if (checking) return;
@@ -559,7 +669,7 @@ export function initCommandBar(host: CommandHost): void {
       } catch (err) {
         return reportListError(err);
       }
-      const actions = meta?.actions ?? [];
+      const actions = meta ? functionsOf(fn, meta) : [];
       if (!meta || actions.length === 0) return messageBar.error(strings.noActions(fn.title));
       const names = actions.map((a) => a.name);
       const r = resolveAction(actions, run.action);
@@ -567,27 +677,76 @@ export function initCommandBar(host: CommandHost): void {
       if (r.kind === "unknown") return messageBar.error(strings.unknownAction(run.action, fn.title, names));
       if (r.kind === "ambiguous") return messageBar.info(strings.ambiguousAction(run.action, r.candidates.map((a) => a.name)));
       const a = r.action;
-      const codes = run.codes;
-      if (codes.length === 0) return messageBar.error(strings.noCodes(a.title));
-      if (codes.length > 1 && !a.multi) return messageBar.error(strings.oneOnly(a.title));
+
+      // What set sets: fields it may change, values of their type (the last one of a field counts).
+      let set: SetValue[] | undefined;
+      let assigned: Assignment[] | undefined;
+      let describe = "";
+      if (a.name === setFunction) {
+        const fields = settableOf(fn, meta);
+        const fieldNames = fields.map((f) => f.name);
+        if (!run.set || run.set.length === 0) return messageBar.error(strings.nameField(meta.title, fieldNames));
+        const byField = new Map<string, { value: SetValue; typed: Assignment; shown: string }>();
+        for (const typedSet of run.set) {
+          const fr = resolveAction(fields, typedSet.field);
+          if (fr.kind === "ambiguous") return messageBar.info(strings.ambiguousField(typedSet.field, fr.candidates.map((f) => f.name)));
+          if (fr.kind !== "action") {
+            const other = meta.fields.find((f) => fold(f.name) === fold(typedSet.field));
+            return messageBar.error(other ? strings.notSettable(other.title) : strings.unknownField(typedSet.field, meta.title, fieldNames));
+          }
+          const v = parseSetValue(fr.action, typedSet.value);
+          if ("error" in v) return messageBar.error(v.error);
+          // Kept as parseSetValue writes it (12kg, 2027-01-31), so the history means the same under other settings.
+          byField.set(fr.action.name, { value: v.value, typed: { field: fr.action.name, value: v.typed }, shown: v.shown });
+        }
+        set = [...byField.values()].map((x) => x.value);
+        assigned = [...byField.values()].map((x) => x.typed);
+        describe = describeSet(meta.fields, [...byField.entries()].map(([field, x]) => ({ field, shown: x.shown })));
+      }
+
+      // The objects: a value for each key field; where the key is one field, commas separate objects too.
+      const keys = keyFieldsOf(meta);
+      const key = keyText(fn);
+      let objects = run.objects;
+      if (keys.length === 1) objects = [...new Set(objects.flat())].map((k) => [k]);
+      if (objects.length === 0) return messageBar.error(strings.noObjects(a.title, key));
+      const wrong = objects.find((o) => o.length !== keys.length);
+      if (wrong) return messageBar.error(strings.keyParts(meta.title, key, formatObjects([wrong])));
+      if (objects.length > 1 && !a.multi) return messageBar.error(strings.oneOnly(a.title));
       const max = Math.min(meta.limits.maxValues, meta.limits.maxLimit);
-      if (codes.length > max) return messageBar.error(strings.tooMany(max));
-      let found: { rows: Row[]; total: number };
+      if (objects.length > max) return messageBar.error(strings.tooMany(max));
+      let result: Awaited<ReturnType<typeof findObjects>>;
       try {
-        found = await findByCodes(meta, codes);
+        result = await findObjects(meta, objects);
       } catch (err) {
         return reportListError(err);
       }
-      const key = meta.key;
-      const missing = codes.filter((c) => !found.rows.some((row) => String(row[key] ?? "") === c));
-      if (missing.length > 0) return messageBar.error(strings.notFound(meta.title, missing, meta.companyField ? chosenCompany() : ""));
-      if (!a.multi && found.total > 1) return messageBar.error(strings.notUnique(a.title, codes[0]!, found.total));
-      if (found.total > found.rows.length) return messageBar.error(strings.tooMany(found.rows.length));
+      if (result.total > result.loaded) return messageBar.error(strings.tooMany(result.loaded));
+      const company = meta.companyField ? chosenCompany() : "";
+      const missing = objects.filter((_, i) => result.found[i]!.length === 0);
+      if (missing.length > 0) return messageBar.error(strings.notFound(meta.title, missing.map((o) => formatObjects([o])), company));
+      const several = objects.findIndex((_, i) => result.found[i]!.length > 1);
+      if (several >= 0)
+        return messageBar.error(strings.notUnique(formatObjects([objects[several]!]), result.found[several]!.length, meta.title, meta.companyField !== undefined && !company));
+
       if (input.value === typed) {
         input.value = "";
         close();
       }
-      host.openFunction(fn.item, target, { action: a.name, rows: found.rows });
+      recordCommand({
+        fn: fn.id,
+        ...(target.view ? { view: target.view } : {}),
+        ...(target.filter ? { filter: target.filter } : {}),
+        exec: a.name,
+        ...(assigned ? { set: assigned } : {}),
+        objects,
+      });
+      const rows = result.found.map((f) => f[0]!);
+      host.openFunction(fn.item, target, {
+        action: a.name,
+        rows,
+        ...(set ? { set, describe } : {}),
+      });
     } finally {
       checking = false;
     }
@@ -609,12 +768,16 @@ export function initCommandBar(host: CommandHost): void {
         return runText(input.value);
       }
       case "action": {
-        if (o.codes !== undefined) return runText(input.value);
+        if (o.objects !== undefined) return runText(input.value);
         // Its name into the input: the objects come next.
         const p = parseCommand(input.value);
         input.value = withName(input.value, p.pending?.prefix ?? "", o.action.name);
         return update();
       }
+      case "field":
+      case "value":
+        input.value = withAssigned(input.value, o);
+        return update();
       case "function": {
         const p = parseCommand(input.value);
         const target: CommandTarget = useInput
@@ -641,8 +804,10 @@ export function initCommandBar(host: CommandHost): void {
     if (!isOpen() || !o) return false;
     if (o.kind === "history") {
       input.value = o.command;
-    } else if ((o.kind === "saved" || (o.kind === "action" && o.codes === undefined)) && p.pending) {
+    } else if ((o.kind === "saved" || (o.kind === "action" && o.objects === undefined)) && p.pending) {
       input.value = withName(input.value, p.pending.prefix, o.kind === "saved" ? o.saved.name : o.action.name);
+    } else if ((o.kind === "field" || o.kind === "value") && p.assigning) {
+      input.value = withAssigned(input.value, o);
     } else if (o.kind === "function" && !p.hasSpace) {
       input.value = `${o.fn.id} `;
     } else {
@@ -650,6 +815,21 @@ export function initCommandBar(host: CommandHost): void {
     }
     update();
     return true;
+  };
+
+  /**
+   * The input with the field being named replaced by o's name and "=", or
+   * the value being typed (the rest of the last word after its "=") by o's
+   * value and a space.
+   */
+  const withAssigned = (value: string, o: Option & { kind: "field" | "value" }): string => {
+    if (o.kind === "field") {
+      const prefix = /[A-Za-z0-9_.]*$/.exec(value)?.[0] ?? "";
+      return `${value.slice(0, value.length - prefix.length)}${o.field.name}=`;
+    }
+    const m = /=("(?:[^"\\]|\\[\s\S]?)*"?|[^\s"]*)$/.exec(value);
+    const at = m ? m.index + 1 : value.length;
+    return `${value.slice(0, at)}${quoteValue(o.value)} `;
   };
 
   const move = (by: number): void => {

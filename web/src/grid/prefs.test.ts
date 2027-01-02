@@ -12,6 +12,9 @@ import {
   formatMeasure,
   fromZonedInput,
   measureInput,
+  parseClock,
+  parseDate,
+  parseDateTime,
   parseDecimal,
   parseMeasure,
   type Preferences,
@@ -144,4 +147,32 @@ test("defaultPreferences follow the locale", () => {
   assert.equal(a.weightUnit, "lb");
   assert.equal(a.lengthUnit, "in");
   assert.equal(defaultPreferences("sv-SE").dateFormat, "YYYY-MM-DD");
+});
+
+test("parseDate: the preferred format, or YYYY-MM-DD", () => {
+  assert.equal(parseDate("31.01.2027", de), "2027-01-31");
+  assert.equal(parseDate("1.2.27", de), "2027-02-01", "short day, month and year");
+  assert.equal(parseDate("01/31/2027", us), "2027-01-31");
+  assert.equal(parseDate("2027-01-31", us), "2027-01-31", "ISO in any format");
+  assert.equal(parseDate("2027/01/31", { ...de, dateFormat: "YYYY/MM/DD" }), "2027-01-31");
+  assert.equal(parseDate("31.02.2027", de), undefined, "no such day");
+  assert.equal(parseDate("01/31/2027", de), undefined, "month 31");
+  assert.equal(parseDate("31.01.", de), undefined);
+});
+
+test("parseClock: either clock", () => {
+  assert.deepEqual(parseClock("14:30"), { h: 14, mi: 30, s: 0 });
+  assert.deepEqual(parseClock("2:30:15 PM"), { h: 14, mi: 30, s: 15 });
+  assert.deepEqual(parseClock("12 am"), { h: 0, mi: 0, s: 0 });
+  assert.deepEqual(parseClock("12:05 p.m."), { h: 12, mi: 5, s: 0 });
+  assert.equal(parseClock("14"), undefined, "an hour alone only with AM/PM");
+  assert.equal(parseClock("13 pm"), undefined);
+  assert.equal(parseClock("24:00"), undefined);
+});
+
+test("parseDateTime: day and time as wall time in the preferred time zone", () => {
+  assert.equal(parseDateTime("31.01.2027 14:30", de), "2027-01-31T13:30:00.000Z");
+  assert.equal(parseDateTime("07/01/2027 2:30 PM", us), "2027-07-01T18:30:00.000Z");
+  assert.equal(parseDateTime("2027-01-31T14:30", de), "2027-01-31T13:30:00.000Z");
+  assert.equal(parseDateTime("31.01.2027", de), undefined, "the time is needed");
 });

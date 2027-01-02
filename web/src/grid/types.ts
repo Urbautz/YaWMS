@@ -171,6 +171,8 @@ export interface ListMeta {
   companyField?: string;
   /** Fields no two records may share: a new record made from another one starts without them. */
   unique?: string[];
+  /** The fields that name a record together (the key alone, or e.g. SKU and HU type), without the company. */
+  keyFields?: string[];
   canDelete: boolean;
   /** May see the history of records and the list as of a past time. */
   canHistory: boolean;
