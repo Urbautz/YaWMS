@@ -1,0 +1,109 @@
+{
+  "name": "base.locationdefinition",
+  "version": 2,
+  "changelog": ["v1: initial", "v2: derivedDimensions, e.g. the walkways of the rows; groupBy and the display format can name them"],
+  "history": true,
+  "jsonSchema": {
+    "bsonType": "object",
+    "description": "Location definition: a block of locations of a warehouse by its dimensions (aisle, column, level …), from which the locations and their groups are created",
+    "required": ["_id", "code", "warehouse", "type", "dimensions", "format", "displayFormat", "checkCode", "active", "createdAt", "updatedAt", "version"],
+    "additionalProperties": false,
+    "properties": {
+      "_id": { "bsonType": "objectId", "description": "Primary key" },
+      "code": { "bsonType": "string", "description": "Unique code of the definition, e.g. WH1-HR", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
+      "description": { "bsonType": "string", "description": "Optional description", "maxLength": 1000 },
+      "warehouse": { "bsonType": "string", "description": "Code of the warehouse of the locations (base.warehouse)", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
+      "type": {
+        "enum": ["device", "buffer", "yard", "dock", "inbound", "transferManual", "transferAutomation", "palletRack", "pickingRack", "automaticStorage", "packing", "loading"],
+        "description": "Type of the locations"
+      },
+      "dimensions": {
+        "bsonType": "array",
+        "description": "The dimensions of the locations, e.g. aisle, column and level, each a range of values",
+        "minItems": 1,
+        "maxItems": 8,
+        "items": {
+          "bsonType": "object",
+          "description": "One dimension",
+          "required": ["name", "charset", "from", "to"],
+          "additionalProperties": false,
+          "properties": {
+            "name": { "bsonType": "string", "description": "Name of the dimension: one letter", "pattern": "^[A-Z]$" },
+            "charset": { "enum": ["numeric", "alpha"], "description": "Characters of the values: numeric 0-9, alpha A-Z" },
+            "from": { "bsonType": "string", "description": "First value, e.g. 001", "pattern": "^[A-Z0-9]{1,32}$" },
+            "to": { "bsonType": "string", "description": "Last value, as long as the first, e.g. 027", "pattern": "^[A-Z0-9]{1,32}$" }
+          }
+        }
+      },
+      "format": { "bsonType": "string", "description": "The dimensions in the order of the location code, each letter once, e.g. ABC", "pattern": "^[A-Z]{1,8}$" },
+      "displayFormat": { "bsonType": "string", "description": "How the code is shown: a (derived) dimension letter is replaced by its value, other characters stay, e.g. A-B-C", "minLength": 1, "maxLength": 64 },
+      "storeInSelector": {
+        "bsonType": "array",
+        "description": "Optional codes of the Store-In selectors (base.selector) that can be used on base.locationdefinition",
+        "uniqueItems": true,
+        "items": { "bsonType": "string", "description": "Selector code", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" }
+      },
+      "checkCode": { "enum": ["num3", "alnum6"], "description": "Check code of the locations: 3 digits, or 6 letters and digits" },
+      "exceptions": {
+        "bsonType": "array",
+        "description": "Optional patterns of locations that are not created: as long as the code, * stands for any one character",
+        "maxItems": 100,
+        "items": {
+          "bsonType": "object",
+          "description": "One exception",
+          "required": ["pattern"],
+          "additionalProperties": false,
+          "properties": {
+            "pattern": { "bsonType": "string", "description": "The pattern, e.g. L0**07*", "pattern": "^[A-Z0-9*]{1,32}$" }
+          }
+        }
+      },
+      "derivedDimensions": {
+        "bsonType": "array",
+        "description": "Optional derived dimensions, e.g. the walkway W of the rows A: ranges of the values of a dimension, each with the value of the derived one; not part of the code",
+        "maxItems": 100,
+        "items": {
+          "bsonType": "object",
+          "description": "One range",
+          "required": ["name", "of", "from", "to", "value"],
+          "additionalProperties": false,
+          "properties": {
+            "name": { "bsonType": "string", "description": "Name of the derived dimension: one letter that is not a dimension", "pattern": "^[A-Z]$" },
+            "of": { "bsonType": "string", "description": "Name of the dimension it is derived from", "pattern": "^[A-Z]$" },
+            "from": { "bsonType": "string", "description": "First value of the dimension in the range", "pattern": "^[A-Z0-9]{1,32}$" },
+            "to": { "bsonType": "string", "description": "Last value of the dimension in the range", "pattern": "^[A-Z0-9]{1,32}$" },
+            "value": { "bsonType": "string", "description": "The value of the derived dimension, e.g. 01", "pattern": "^[A-Z0-9]{1,32}$" }
+          }
+        }
+      },
+      "groupPatterns": {
+        "bsonType": "array",
+        "description": "Optional patterns of the location groups (mas.locationgroup): of a type, by the values of some dimensions",
+        "maxItems": 20,
+        "items": {
+          "bsonType": "object",
+          "description": "One group pattern",
+          "required": ["groupType"],
+          "additionalProperties": false,
+          "properties": {
+            "groupType": {
+              "enum": ["measurements", "dynamicWidth", "weightLimit", "deviceExclusive", "organisational", "costing"],
+              "description": "Type of the groups"
+            },
+            "groupBy": { "bsonType": "string", "description": "The (derived) dimensions whose values make a group, e.g. AC; none: one group of all locations", "pattern": "^[A-Z]{1,8}$" }
+          }
+        }
+      },
+      "active": { "bsonType": "bool", "description": "The locations of an inactive definition are inactive" },
+      "workflowRuns": { "yawmsType": "workflowRuns" },
+      "createdAt": { "bsonType": "date", "description": "When the document was created" },
+      "updatedAt": { "bsonType": "date", "description": "When the document was last changed" },
+      "version": { "bsonType": ["int", "long"], "description": "Document version: 1 on creation, +1 on every change", "minimum": 1, "maximum": 9223372036854775807 }
+    }
+  },
+  "indexes": [
+    { "name": "code_unique", "keys": { "code": 1 }, "unique": true },
+    { "name": "warehouse", "keys": { "warehouse": 1 } },
+    { "name": "storeInSelector", "keys": { "storeInSelector": 1 } }
+  ]
+}

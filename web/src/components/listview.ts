@@ -488,7 +488,12 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
     let stop = false;
     const stopAction: MessageAction = { label: multiStrings.stop, run: () => (stop = true) };
     const total = rows.length;
-    const o = await runOnRows(rows, async (r) => (await act(a.name, r.id, r.version ?? 0)).row ?? r, {
+    const reports: string[] = [];
+    const o = await runOnRows(rows, async (r) => {
+      const res = await act(a.name, r.id, r.version ?? 0);
+      if (res.report) reports.push(multiStrings.report(recordName(r, meta.key, meta.label) || label(r), res.report));
+      return res.row ?? r;
+    }, {
       progress: (done) => messageBar.progress(multiStrings.progress(a.title, done, total), done / total, stop ? undefined : stopAction),
       stopped: () => stop,
       fatal: (err) => err instanceof DataError && (sessionCodes.has(err.code) || err.code === "network" || err.code === "forbidden"),
@@ -497,8 +502,10 @@ function buildList(content: HTMLElement, meta: ListMeta, host: ListHost, scope: 
     if (o.fatal) reportListError(o.fatal);
     else {
       const m = outcomeMessage(a.title, total, o, (r) => recordName(r, meta.key, meta.label) || label(r), actionProblem);
-      if (m.kind === "ok") messageBar.ok(m.text);
-      else messageBar.error(m.text);
+      // A function that reports says what it did, not which records changed.
+      const text = !a.reports || reports.length === 0 ? m.text : m.kind === "ok" ? `${a.title}: ${reports.join(" ")}` : `${m.text} ${reports.join(" ")}`;
+      if (m.kind === "ok") messageBar.ok(text);
+      else messageBar.error(text);
     }
     if (o.updated.length > 0) {
       for (const r of o.updated) grid.updateRow(r);

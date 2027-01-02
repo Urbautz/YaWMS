@@ -86,6 +86,7 @@ func NewCatalog(defs []store.Collection, custom []store.CustomCollection) *Catal
 	c.addLanguageReferences()
 	for _, l := range c.lists {
 		l.findCompanyField()
+		l.findWarehouseField()
 	}
 	c.collections = collectionsList()
 	if f, ok := c.lists[store.CollRole].Field("permissions"); ok {
@@ -169,6 +170,24 @@ func (l *List) findCompanyField() {
 	}
 	if len(found) == 1 {
 		l.CompanyField = found[0]
+	}
+}
+
+// findWarehouseField makes the one reference to base.warehouse of a list
+// (its own field or an own property) its WarehouseField: the warehouse its
+// records belong to. With two or more it is not clear which.
+func (l *List) findWarehouseField() {
+	if l.WarehouseField != "" || l.Collection == store.CollWarehouse {
+		return
+	}
+	var found []string
+	for _, f := range l.Fields {
+		if f.RefersTo == store.CollWarehouse && f.Type == TypeCode {
+			found = append(found, f.Name)
+		}
+	}
+	if len(found) == 1 {
+		l.WarehouseField = found[0]
 	}
 }
 

@@ -15,6 +15,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 
 	"github.com/Urbautz/YaWMS/server/internal/auth"
+	"github.com/Urbautz/YaWMS/server/internal/list"
 	"github.com/Urbautz/YaWMS/server/internal/proc"
 	"github.com/Urbautz/YaWMS/server/internal/store"
 )
@@ -547,17 +548,30 @@ func (h *handler) rolePermissions(w http.ResponseWriter, r *http.Request) (sessi
 	return st, db, perms, ok
 }
 
-// roleAccess is rolePermissions, also with the companies the user may work
-// for (base.user companies, read anew for every request; list.WithCompanies).
-func (h *handler) roleAccess(w http.ResponseWriter, r *http.Request) (sessionState, backend, auth.Permissions, []string, bool) {
+// recordScope is what records a request may see: of the companies the user
+// may work for (base.user companies) and of the warehouses the session works
+// in (the chosen one, or the user's with "All").
+type recordScope struct {
+	companies, warehouses []string
+}
+
+// limit returns ctx limited to the records of the scope (list.WithCompanies,
+// list.WithWarehouses).
+func (s recordScope) limit(ctx context.Context) context.Context {
+	return list.WithWarehouses(list.WithCompanies(ctx, s.companies), s.warehouses)
+}
+
+// roleAccess is rolePermissions, also with the records the request may see
+// (base.user companies and warehouses, read anew for every request).
+func (h *handler) roleAccess(w http.ResponseWriter, r *http.Request) (sessionState, backend, auth.Permissions, recordScope, bool) {
 	st, db := h.snapshot()
 	switch {
 	case st.mustChangePassword:
 		writeJSONError(w, http.StatusConflict, "passwordChangeRequired")
-		return st, db, auth.Permissions{}, nil, false
+		return st, db, auth.Permissions{}, recordScope{}, false
 	case st.selection == nil:
 		writeJSONError(w, http.StatusConflict, "selectionRequired")
-		return st, db, auth.Permissions{}, nil, false
+		return st, db, auth.Permissions{}, recordScope{}, false
 	}
 	role := st.selection.Role.Code
 	ctx, cancel := context.WithTimeout(r.Context(), apiTimeout)
@@ -565,7 +579,7 @@ func (h *handler) roleAccess(w http.ResponseWriter, r *http.Request) (sessionSta
 	u, err := db.User(ctx, st.userID)
 	if err == nil && !u.Active {
 		writeJSONError(w, http.StatusForbidden, "userInactive")
-		return st, db, auth.Permissions{}, nil, false
+		return st, db, auth.Permissions{}, recordScope{}, false
 	}
 	var perms []string
 	if err == nil && slices.Contains(u.Roles, role) {
@@ -577,9 +591,10 @@ func (h *handler) roleAccess(w http.ResponseWriter, r *http.Request) (sessionSta
 	if err != nil {
 		h.log.ErrorContext(r.Context(), "cannot read the permissions", "user", st.username, "role", role, "err", err)
 		writeJSONError(w, http.StatusServiceUnavailable, "unavailable")
-		return st, db, auth.Permissions{}, nil, false
+		return st, db, auth.Permissions{}, recordScope{}, false
 	}
-	return st, db, auth.NewPermissions(perms), append([]string{}, u.Companies...), true
+	scope := recordScope{companies: append([]string{}, u.Companies...), warehouses: st.selection.Warehouses(u.Warehouses)}
+	return st, db, auth.NewPermissions(perms), scope, true
 }
 
 type userOptions struct {

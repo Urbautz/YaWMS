@@ -16,8 +16,9 @@ import (
 )
 
 // What a logged-in user works with: after login the user chooses a
-// warehouse, a role and a company (or any of the user's companies), and a
-// device if the role operates devices. The
+// warehouse (or, with more than one, all of the user's warehouses), a role
+// and a company (or any of the user's companies), and a device if the role
+// operates devices. The
 // choice is recorded in the session (sys.session) and, as the next login's
 // preselection, in the user (base.user lastSelection).
 
@@ -42,6 +43,7 @@ type User struct {
 
 // LastSelection is base.user lastSelection.
 type LastSelection struct {
+	// Warehouse is a warehouse code, or AllWarehouses.
 	Warehouse string `bson:"warehouse"`
 	Role      string `bson:"role"`
 	Device    string `bson:"device,omitempty"`
@@ -54,6 +56,10 @@ type LastSelection struct {
 // AnyCompany as the chosen company: the user works for all of the companies
 // the user may work for, not for one of them.
 const AnyCompany = AccessAll
+
+// AllWarehouses as the chosen warehouse: the user works in all of the
+// user's warehouses. Only with more than one.
+const AllWarehouses = AccessAll
 
 // FindUserByID reads a user, or returns ErrNotFound.
 func FindUserByID(ctx context.Context, db *mongo.Database, id bson.ObjectID) (User, error) {
@@ -87,7 +93,7 @@ type DeviceOption struct {
 
 // SelectionOptions are the choices a user has after login.
 type SelectionOptions struct {
-	Warehouses []CodeName     `json:"warehouses"` // active warehouses the user may work in
+	Warehouses []CodeName     `json:"warehouses"` // active warehouses the user may work in (with two or more AllWarehouses is possible too)
 	Companies  []CodeName     `json:"companies"`  // active companies the user may work for (AnyCompany is always possible too)
 	Roles      []RoleOption   `json:"roles"`      // the user's roles
 	Devices    []DeviceOption `json:"devices"`    // parked devices and those in use, of active types that any of the roles may operate
@@ -240,10 +246,14 @@ func (e *SelectionError) Error() string { return e.Field + ": " + e.Reason }
 func (o SelectionOptions) Resolve(warehouse, role, device string) (Selection, error) {
 	var sel Selection
 	i := slices.IndexFunc(o.Warehouses, func(w CodeName) bool { return w.Code == warehouse })
-	if i < 0 {
+	switch {
+	case warehouse == AllWarehouses && len(o.Warehouses) > 1:
+		sel.Warehouse = CodeName{Code: AllWarehouses}
+	case i < 0:
 		return sel, &SelectionError{Field: "warehouse", Reason: reason(warehouse)}
+	default:
+		sel.Warehouse = o.Warehouses[i]
 	}
-	sel.Warehouse = o.Warehouses[i]
 	j := slices.IndexFunc(o.Roles, func(r RoleOption) bool { return r.Code == role })
 	if j < 0 {
 		return sel, &SelectionError{Field: "role", Reason: reason(role)}

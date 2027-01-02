@@ -13,6 +13,7 @@ import (
 func init() {
 	register("store.nextNumber", tbAction(storeNextNumber))
 	register("store.upgradeNumberRange", tbAction(storeUpgradeNumberRange))
+	register("store.upgradeWorkflowRunRange", tbAction(storeUpgradeWorkflowRunRange))
 }
 
 // Moved from internal/store/numberranges_integration_test.go.
@@ -165,5 +166,65 @@ func storeUpgradeNumberRange(t *TB) {
 	}
 	if n, err := s.NextNumber(ctx, "OLD", "test"); err != nil || n != "18" {
 		t.Errorf("next: %q %v, want 18", n, err)
+	}
+}
+
+// storeUpgradeWorkflowRunRange: v6 gives WORKFLOW_RUN as YaWMS created it
+// (numeric, 1, 2, …) the numbers YYYY-MM-xxxxxx, starting again at 000001;
+// one an admin changed stays as it is. A second run changes nothing.
+func storeUpgradeWorkflowRunRange(t *TB) {
+	ctx, db := testDB(t)
+	defs := loadDefs(t)
+	ensure(t, ctx, db, defs)
+	s := store.New(db, defs)
+	coll := db.Collection(store.CollNumberRange)
+	at := time.Date(2026, 12, 27, 8, 0, 0, 0, time.UTC)
+	old := func(code string, more ...bson.E) bson.D {
+		return append(bson.D{e("code", code), e("type", store.RangeFlexible), e("counter", store.CounterNumeric), e("last", "245"),
+			e("createdAt", at), e("updatedAt", at), e("version", int64(7))}, more...)
+	}
+	if _, err := coll.DeleteMany(ctx, bson.D{e("code", store.WorkflowRunRange)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := coll.InsertOne(ctx, old(store.WorkflowRunRange)); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := runUpgrade(ctx, s, store.CollNumberRange, 5); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var got bson.M
+	if err := coll.FindOne(ctx, bson.D{e("code", store.WorkflowRunRange)}).Decode(&got); err != nil {
+		t.Fatal(err)
+	}
+	for k, v := range map[string]any{"separator": "-", "datePart": store.DateMonthDash, "counter": store.CounterAlphanumeric,
+		"fixedLength": true, "length": int32(6), "version": int64(8)} {
+		if got[k] != v {
+			t.Errorf("%s = %v (%T), want %v", k, got[k], got[k], v)
+		}
+	}
+	if _, has := got["last"]; has {
+		t.Errorf("last %v: the counter must start again", got["last"])
+	}
+	month := time.Now().Format("2006-01")
+	for _, want := range []string{month + "-000001", month + "-000002"} {
+		if n, err := s.NextNumber(ctx, store.WorkflowRunRange, "test"); err != nil || n != want {
+			t.Errorf("next: %q %v, want %s", n, err, want)
+		}
+	}
+
+	// Changed by an admin: as it is.
+	if _, err := coll.DeleteMany(ctx, bson.D{e("code", store.WorkflowRunRange)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := coll.InsertOne(ctx, old(store.WorkflowRunRange, e("prefix", "WF"))); err != nil {
+		t.Fatal(err)
+	}
+	if err := runUpgrade(ctx, s, store.CollNumberRange, 5); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.NextNumber(ctx, store.WorkflowRunRange, "test"); err != nil || n != "WF246" {
+		t.Errorf("changed range: next %q %v, want WF246", n, err)
 	}
 }

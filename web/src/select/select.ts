@@ -13,6 +13,7 @@ import { byId } from "../core/dom.ts";
 import {
   anyCompany,
   companyOptions,
+  warehouseOptions,
   type DeviceOption,
   type Field,
   type Options,
@@ -103,7 +104,7 @@ async function load(): Promise<void> {
   if (!res.ok || !res.body) return fail(res.status, errorCode(res));
   options = res.body;
 
-  boxes.warehouse.options = toOptions(options.warehouses);
+  boxes.warehouse.options = warehouseOptions(options);
   boxes.role.options = toOptions(options.roles);
   boxes.company.options = companyOptions(options);
   // Preselect: this session's choice, the last one, or the only one.

@@ -68,6 +68,7 @@ type Completed struct {
 type Reply struct {
 	Row       Row         `json:"row"`
 	Secret    string      `json:"secret"`
+	Report    string      `json:"report"` // of an action that reports what it did
 	Completed []Completed `json:"completed"`
 }
 

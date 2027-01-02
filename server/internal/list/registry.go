@@ -84,6 +84,11 @@ var systemLists = map[string]*List{
 	store.CollCountry:  countryList(),
 	store.CollStrategy: strategyList(),
 	store.CollSelector: selectorList(),
+	// location.go
+	store.CollLocationDefinition: locationDefinitionList(),
+	store.CollLocationRanking:    locationRankingList(),
+	store.CollLocationGroup:      locationGroupList(),
+	store.CollLocation:           locationList(),
 	// workflow.go
 	store.CollWorkflow:        workflowList(),
 	store.CollWorkflowTrigger: workflowTriggerList(),
@@ -201,6 +206,10 @@ var systemLists = map[string]*List{
 		Omitted:     addressOmitted,
 		References: []Reference{
 			{Collection: "base.user", Field: "warehouses", Title: "Users", List: "base.user"},
+			{Collection: store.CollLocationDefinition, Field: "warehouse", Title: "Location definitions", List: store.CollLocationDefinition},
+			{Collection: store.CollLocationRanking, Field: "warehouse", Title: "Location rankings", List: store.CollLocationRanking},
+			{Collection: store.CollLocationGroup, Field: "warehouse", Title: "Location groups", List: store.CollLocationGroup},
+			{Collection: store.CollLocation, Field: "warehouse", Title: "Locations", List: store.CollLocation},
 		},
 	},
 	"base.user": {
@@ -228,6 +237,9 @@ var systemLists = map[string]*List{
 		Unique:      []string{"username"},
 		// The password is set only through the action; the rest is the user's own.
 		Omitted: []string{"passwordHash", "lastSelection", "preferences", "favorites", "scratchpad", "listDefaults"},
+		References: []Reference{
+			{Collection: store.CollLocationGroup, Field: "responsibleUser", Title: "Location groups", List: store.CollLocationGroup},
+		},
 		// A deleted admin would come back at the next start with the initial password.
 		Locks: []Lock{{Field: "username", Values: []any{store.AdminUsername}, DeleteOnly: true}},
 		Actions: []Action{{Name: "setPassword", Title: "Set password", Icon: "password", Right: "write.password",

@@ -192,6 +192,7 @@ The Child contains all domain logic: GraphQL resolvers, domain rules, MongoDB ac
 - **Catch-up after downtime**: missed runs are made up by one run at Dad's start.
 - **Limit**: after 5 minutes Dad kills the Child. When Dad stops, it stops running jobs (5 s, then kill).
 - **Log**: each run has an entry in `sys.logs`, written by its Child, or by Dad if the Child could not be started, died or was killed.
+- **Jobs of runs with an object**: a workflow of a list can also have a system job (e.g. `MAINTAIN_LOCATIONS`, DATA_MODEL.md *Workflows*). The engine leaves the step `active`; Dad's poll (every 5 s, and again as soon as one of these jobs ends) finds it, makes it `wip` (versioned, so only one Dad gets it) and sends `run{trigger, run}` to a new job Child. The Child does the job and records it: done, and the run goes on; failed, `active` again with the error as `message`, until *Retry workflow* or the next change. One job per object at a time, within `maxChildren.dad`; runs of a queue wait for the older ones. If the Child could not be started, died or was killed, Dad gives the step back with the reason; if Dad stops, without one, and the step is done again, as are steps left `wip` at Dad's next start.
 - **Without the binary** (`cmd/testreset`) Dad runs no triggers.
 
 Later: cron expressions with time zones, and jobs that go through the queue (§7.1).
@@ -314,7 +315,8 @@ server/
   internal/dad/       Mum supervision, scheduler of the cyclic triggers, queue manager, Job Child pools
   internal/child/     Child runtime: bind, serve GraphQL on the socket, run jobs
   internal/auth/      access rights: permissions, the main menu and the menu filtered by a role
-  internal/jobs/      system jobs, and running the steps of a cyclic workflow
+  internal/jobs/      system jobs, running the steps of a cyclic workflow and the job step of a run with an object
+  internal/location/  location definitions: generating locations, groups, check codes and ranks; Create and update locations
   internal/translog/  transaction log (sys.logs): recorder, redaction, background writer
 ```
 

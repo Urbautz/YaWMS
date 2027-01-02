@@ -91,6 +91,11 @@
       "action": "list.companyScope"
     },
     {
+      "name": "warehouseScope",
+      "title": "a session that works in one warehouse sees only its records, and those of no warehouse; with All those of the user's",
+      "action": "list.warehouseScope"
+    },
+    {
       "name": "lastAdmin",
       "title": "someone must still be able to sign in as administrator",
       "action": "list.lastAdmin"

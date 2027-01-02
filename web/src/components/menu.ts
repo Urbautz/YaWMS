@@ -24,8 +24,10 @@
 import { errorCode, wireSignOut } from "../core/api.ts";
 import { byId } from "../core/dom.ts";
 import {
+  allWarehouses,
   anyCompany,
   companyOptions,
+  warehouseOptions,
   type Field,
   type Options,
   type Selection,
@@ -55,6 +57,7 @@ const messages = {
     company: "Your company is no longer available to you. Please choose another one.",
   },
   any: "Any",
+  allWarehouses: "all warehouses",
   loadFailed: "The workplace choices could not be loaded. Reload the page to try again.",
   saveFailed: "The change could not be saved. Please try again.",
   sessionEnded: "Your session has ended. Please sign in again.",
@@ -201,7 +204,8 @@ function initWorkplace(): void {
       setCurrentSelection(sel);
       for (const f of fields) boxes[f].input.removeAttribute("aria-invalid");
       const company = sel.company === anyCompany ? messages.any : sel.company;
-      const where = [sel.warehouse, sel.role, company, sel.device].filter(Boolean).join(" · ");
+      const warehouse = sel.warehouse === allWarehouses ? messages.allWarehouses : sel.warehouse;
+      const where = [warehouse, sel.role, company, sel.device].filter(Boolean).join(" · ");
       messageBar.ok(messages.saved(where));
       document.dispatchEvent(new CustomEvent<Selection>("yawms:selection", { detail: sel }));
       return;
@@ -279,7 +283,7 @@ function initWorkplace(): void {
     options = res.body;
     saved = { ...options.selected, company: options.selected.company || anyCompany };
     setCurrentSelection(saved);
-    boxes.warehouse.options = toComboOptions(options.warehouses);
+    boxes.warehouse.options = warehouseOptions(options);
     boxes.role.options = toComboOptions(options.roles);
     boxes.company.options = companyOptions(options);
     revert();

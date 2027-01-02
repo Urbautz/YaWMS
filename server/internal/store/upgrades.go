@@ -43,13 +43,96 @@ var upgrades = map[string]UpgradeFunc{
 	CollItem:      upgradeItem,
 	CollRule:      upgradeRule, // rules.go
 	// numberranges.go, workflows.go
-	CollNumberRange:  upgradeNumberRange,
-	CollWorkflow:     upgradeWorkflow,
-	CollWorkflowStep: upgradeWorkflowStep,
+	CollNumberRange:     upgradeNumberRange,
+	CollWorkflow:        upgradeWorkflow,
+	CollWorkflowStep:    upgradeWorkflowStep,
 	CollWorkflowTrigger: upgradeWorkflowTrigger,
-	CollWorkflowRun:  upgradeWorkflowRun,
+	CollWorkflowRun:     upgradeWorkflowRun,
 	// commandhistory.go
-	CollCommandHistory: upgradeCommandHistory,
+	CollCommandHistory:     upgradeCommandHistory,
+	CollLocationDefinition: upgradeLocationDefinition,
+	CollLocationRanking:    upgradeLocationRanking,
+}
+
+// upgradeLocationDefinition
+//
+//	v1: the collection is new: the selectors of the rack and the shelf of
+//	    the initial data can also be used on its storeInSelector.
+//	v2: derivedDimensions: a change of them starts MAINTAIN_LOCATIONS too
+//	    (its trigger LOCDEF_CHANGED watches them).
+func upgradeLocationDefinition(ctx context.Context, s *Store, from int) error {
+	if from == 1 {
+		return watchDerivedDimensions(ctx, s)
+	}
+	if from > 0 {
+		return nil
+	}
+	use := SelectorUse(CollLocationDefinition, "storeInSelector")
+	var docs []struct {
+		ID       bson.ObjectID `bson:"_id"`
+		Version  int64         `bson:"version"`
+		UsableOn []string      `bson:"usableOn"`
+	}
+	if err := findAll(ctx, s.db, CollSelector, bson.D{e("code", bson.D{e("$in", bson.A{PalletRackSelector, PickShelfSelector})}),
+		e("usableOn", bson.D{e("$ne", use)})}, options.Find().SetProjection(bson.D{e("version", 1), e("usableOn", 1)}), &docs); err != nil {
+		return err
+	}
+	for _, d := range docs {
+		if _, err := s.UpdateVersioned(ctx, CollSelector, d.ID, d.Version, bson.D{e("usableOn", toA(append(d.UsableOn, use)))}, ActorDad); err != nil {
+			return fmt.Errorf("selector %v: %w", d.ID, err)
+		}
+	}
+	return nil
+}
+
+// upgradeLocationRanking
+//
+//	v3: warehouse: each ranking gets the warehouse of its definition.
+func upgradeLocationRanking(ctx context.Context, s *Store, from int) error {
+	if from == 0 || from >= 3 {
+		return nil
+	}
+	var docs []struct {
+		ID         bson.ObjectID `bson:"_id"`
+		Version    int64         `bson:"version"`
+		Definition string        `bson:"definition"`
+	}
+	if err := findAll(ctx, s.db, CollLocationRanking, bson.D{e("warehouse", bson.D{e("$exists", false)})},
+		options.Find().SetProjection(bson.D{e("version", 1), e("definition", 1)}), &docs); err != nil {
+		return err
+	}
+	for _, d := range docs {
+		var def struct {
+			Warehouse string `bson:"warehouse"`
+		}
+		if err := s.db.Collection(CollLocationDefinition).FindOne(ctx, bson.D{e("code", d.Definition)}).Decode(&def); err != nil {
+			return fmt.Errorf("location ranking %v: definition %s: %w", d.ID, d.Definition, err)
+		}
+		if _, err := s.UpdateVersioned(ctx, CollLocationRanking, d.ID, d.Version, bson.D{e("warehouse", def.Warehouse)}, ActorDad); err != nil {
+			return fmt.Errorf("location ranking %v: %w", d.ID, err)
+		}
+	}
+	return nil
+}
+
+// watchDerivedDimensions adds derivedDimensions to the fields of the trigger
+// LOCDEF_CHANGED of MAINTAIN_LOCATIONS, if it is there and does not have it.
+func watchDerivedDimensions(ctx context.Context, s *Store) error {
+	var docs []struct {
+		ID      bson.ObjectID `bson:"_id"`
+		Version int64         `bson:"version"`
+		Fields  []string      `bson:"fields"`
+	}
+	if err := findAll(ctx, s.db, CollWorkflowTrigger, bson.D{e("code", "LOCDEF_CHANGED"), e("list", CollLocationDefinition),
+		e("fields", bson.D{e("$ne", "derivedDimensions")})}, options.Find().SetProjection(bson.D{e("version", 1), e("fields", 1)}), &docs); err != nil {
+		return err
+	}
+	for _, d := range docs {
+		if _, err := s.UpdateVersioned(ctx, CollWorkflowTrigger, d.ID, d.Version, bson.D{e("fields", toA(append(d.Fields, "derivedDimensions")))}, ActorDad); err != nil {
+			return fmt.Errorf("workflow trigger %v: %w", d.ID, err)
+		}
+	}
+	return nil
 }
 
 // FormerNames returns the collections that had another name before, with

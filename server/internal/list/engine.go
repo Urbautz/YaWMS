@@ -251,6 +251,9 @@ func (en *Engine) Save(ctx context.Context, l *List, req SaveRequest, actor stri
 // workflow run whose step creates it, if one does (its history names it),
 // with call; confirmed: warnings count as confirmed.
 func (en *Engine) create(ctx context.Context, l *List, req SaveRequest, actor, run string, call *wfCall, confirmed bool) (Row, string, error) {
+	if l.NoCreate {
+		return nil, "", store.ErrNotFound
+	}
 	ch, err := l.Validate(req.Values, true)
 	if err != nil {
 		return nil, "", err
@@ -258,6 +261,11 @@ func (en *Engine) create(ctx context.Context, l *List, req SaveRequest, actor, r
 	l.applyShownIf(Row{}, &ch, true)
 	if err := en.checkReferences(ctx, l, ch.Set); err != nil {
 		return nil, "", err
+	}
+	if l.inherit != nil {
+		if ch.Set, err = l.inherit(ctx, en.s.DB(), ch.Set); err != nil {
+			return nil, "", fmt.Errorf("list %s: %w", l.ID, err)
+		}
 	}
 	var we *WarningError
 	if err := en.verify(ctx, l, bson.ObjectID{}, Row{}, ch, req); err != nil && !(confirmed && errors.As(err, &we)) {
@@ -594,11 +602,20 @@ func (en *Engine) checkReferences(ctx context.Context, l *List, set bson.D) erro
 // referenceReason checks that every one of codes names a document that the
 // reference field f (of l, or a sub-field of one of its tables) may name:
 // "" if so, else ReasonNoReference, or ReasonFiltered where the document
-// exists but the field's filter or the session's companies exclude it.
+// exists but the field's filter or the session's companies exclude it, or,
+// for the warehouse of a record (WarehouseField), the session does not work
+// in it.
 func (en *Engine) referenceReason(ctx context.Context, l *List, f *Field, codes bson.A) (string, error) {
 	target, ok := en.cat.Get(f.RefersTo)
 	if !ok { // a disabled individual collection
 		return ReasonNoReference, nil
+	}
+	if f.Name == l.WarehouseField {
+		for _, c := range codes {
+			if code, _ := c.(string); !inWarehouses(ctx, code) {
+				return ReasonFiltered, nil
+			}
+		}
 	}
 	// exists: every code names a document (codes are unique).
 	exists := func(filter bson.D) (bool, error) {
@@ -686,7 +703,11 @@ func (en *Engine) TargetsN(ctx context.Context, l *List, name, search string, li
 	if a, ok := target.Field("active"); ok && a.Type == TypeBool {
 		active = bson.D{{Key: "active", Value: bson.D{{Key: "$ne", Value: false}}}}
 	}
-	cur, err := en.s.DB().Collection(target.Collection).Find(ctx, and(f.targetFilter, target.scopeFilter(ctx), match, active),
+	var here bson.D // the warehouse of a record: one the session works in
+	if ws, limited := warehousesOf(ctx); limited && name == l.WarehouseField {
+		here = bson.D{{Key: target.Key, Value: bson.D{{Key: "$in", Value: ws}}}}
+	}
+	cur, err := en.s.DB().Collection(target.Collection).Find(ctx, and(f.targetFilter, target.scopeFilter(ctx), match, active, here),
 		options.Find().SetSort(bson.D{{Key: target.Key, Value: 1}}).SetLimit(int64(limit)).
 			SetProjection(bson.D{{Key: target.Key, Value: 1}, {Key: target.Label, Value: 1}}))
 	if err != nil {

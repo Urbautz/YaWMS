@@ -37,6 +37,7 @@ func TestAllows(t *testing.T) {
 		"base.role:history",
 		"base.*:read",
 		"inbound.*:write",
+		"topology.*:write",
 		"broken", // ignored
 	})
 	for _, c := range []struct {
@@ -61,6 +62,10 @@ func TestAllows(t *testing.T) {
 		{"inbound.goodsReceipt", History, false},
 		{"outbound.order", Read, false},
 		{"baseline.x", Read, false}, // "base.*" is not a string prefix match
+		// A menu point belongs to its area, not to the one its name starts with.
+		{"base.locationdefinition", Write, true},
+		{"mas.location", Write, true},
+		{"mas.item", Read, false},
 	} {
 		if got := p.Allows(c.resource, c.right); got != c.want {
 			t.Errorf("Allows(%s, %s) = %v, want %v", c.resource, c.right, got, c.want)
@@ -92,14 +97,20 @@ func TestAllows(t *testing.T) {
 func TestMenu(t *testing.T) {
 	seen := map[string]bool{}
 	areaRE := regexp.MustCompile(`^[a-z][a-zA-Z0-9]{0,39}$`)
+	areas := map[string]bool{}
+	for _, a := range Menu {
+		areas[a.ID] = true
+	}
 	for _, a := range Menu {
 		if !areaRE.MatchString(a.ID) || seen[a.ID] || a.Title == "" || a.Icon == "" {
 			t.Errorf("area %+v: bad or duplicate id, or missing title/icon", a)
 		}
 		seen[a.ID] = true
 		for _, it := range a.Items {
-			if !strings.HasPrefix(it.ID, a.ID+".") || seen[it.ID] || it.Title == "" || it.Icon == "" {
-				t.Errorf("item %s: id must start with %s., be unique, and have title, icon and description", it.ID, a.ID)
+			// Its own area's name, or another's: Topology has lists of Base and Masterdata.
+			prefix, _, _ := strings.Cut(it.ID, ".")
+			if !areas[prefix] || seen[it.ID] || it.Title == "" || it.Icon == "" {
+				t.Errorf("item %s: id must start with an area, be unique, and have title, icon and description", it.ID)
 			}
 			seen[it.ID] = true
 			names := map[string]bool{}
@@ -128,7 +139,7 @@ func TestMenuFor(t *testing.T) {
 	got := string(b)
 	for _, want := range []string{
 		`"id":"base.user"`, `"rights":[{"name":"read","title":"Read"},{"name":"write.password","title":"Set passwords of other users"}]`,
-		`"id":"base.config"`, `{"id":"topology","title":"Topology","icon":"account_tree","items":[],"planned":true}`,
+		`"id":"base.config"`, `{"id":"yard","title":"Yard","icon":"local_shipping","items":[],"planned":true}`,
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("menu lacks %s:\n%s", want, got)
@@ -139,12 +150,16 @@ func TestMenuFor(t *testing.T) {
 			t.Errorf("menu contains %s:\n%s", unwanted, got)
 		}
 	}
-	// Nothing granted: Base, Masterdata and System are left out, the planned areas
-	// stay, and Workflow has only My tasks, with read.
-	if m := MenuFor(NewPermissions(nil)); len(m) != len(Menu)-3 || m[0].ID != "topology" ||
+	// Nothing granted: Base, Masterdata, Topology and System are left out, the
+	// planned areas stay, and Workflow has only My tasks, with read.
+	if m := MenuFor(NewPermissions(nil)); len(m) != len(Menu)-4 || m[0].ID != "yard" ||
 		m[len(m)-1].ID != "workflow" || len(m[len(m)-1].Items) != 1 || m[len(m)-1].Items[0].ID != "workflow.mytask" ||
 		fmt.Sprint(m[len(m)-1].Items[0].Rights) != "[{read Read}]" {
 		t.Errorf("empty permissions: %+v", m)
+	}
+	// Base does not reach the lists of Base in Topology.
+	if p := NewPermissions([]string{"base.*:read"}); p.Allows("base.locationdefinition", Read) || !p.Allows("base.user", Read) {
+		t.Error("base.*:read and the menu points of Topology")
 	}
 	if m := MenuFor(NewPermissions([]string{"*"})); len(m[0].Items) != len(Menu[0].Items) {
 		t.Errorf("*: %d items, want %d", len(m[0].Items), len(Menu[0].Items))
