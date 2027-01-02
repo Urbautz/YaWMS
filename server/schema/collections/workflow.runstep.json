@@ -1,12 +1,13 @@
 {
   "name": "workflow.runstep",
-  "version": 5,
+  "version": 6,
   "changelog": [
     "v1: initial",
     "v2: status cancelled (with the run), cancelledAt",
     "v3: status skipped (onlyIf); parent, the loop the step is in; decision, decidedBy, decidedAt and params of an approval; loopDone and loopTotal of a loop",
     "v4: steps of runs of cyclic triggers: type job, without a list (optional), job, result; status failed, failedAt",
-    "v5: job upsertLocations; a job of a run with an object is wip while a job Child does it, and active again if it has to be done again"
+    "v5: job upsertLocations; a job of a run with an object is wip while a job Child does it, and active again if it has to be done again",
+    "v6: list can be top.*; the lists of the locations are top.* (formerly base.locationdefinition, base.locationranking, mas.locationgroup, mas.location): the upgrade renames them in list"
   ],
   "history": true,
   "statuses": {
@@ -40,7 +41,7 @@
       "job": { "enum": ["cleanupLogs", "upsertLocations"], "description": "Job: what it does (base.workflowstep job)" },
       "result": { "bsonType": "string", "description": "Job: what it did", "minLength": 1, "maxLength": 1000 },
       "parent": { "bsonType": "string", "description": "Code of the loop step the step is in, when the run started", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
-      "list": { "bsonType": "string", "description": "List of the step when the run started; missing for a job", "pattern": "^(ind\\.[a-zA-Z][a-zA-Z0-9_-]{0,39}|(base|mas|sys)\\.[a-z][a-z0-9]*)$" },
+      "list": { "bsonType": "string", "description": "List of the step when the run started; missing for a job", "pattern": "^(ind\\.[a-zA-Z][a-zA-Z0-9_-]{0,39}|(base|mas|sys|top)\\.[a-z][a-z0-9]*)$" },
       "status": { "enum": ["waiting", "active", "wip", "done", "cancelled", "skipped", "failed"], "description": "waiting: an earlier step is not done; active: it is checked at every change of the object; wip: work in progress (a job Child does the job of a run with an object); done; cancelled: the run was cancelled before it was done; skipped: its onlyIf was no; failed: a job that failed, the steps after it are cancelled" },
       "decision": { "enum": ["approved", "rejected"], "description": "Approval: what the user decided" },
       "decidedBy": { "bsonType": "string", "description": "Approval: who decided, e.g. user:anna", "minLength": 1, "maxLength": 200 },

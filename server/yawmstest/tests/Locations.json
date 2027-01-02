@@ -32,7 +32,7 @@
       }
     }
   ],
-  "roles": [{"code": "TOPOLOGY", "name": "Topology", "permissions": ["topology.*:*"], "allowedDeviceTypes": ["WEB"]}],
+  "roles": [{"code": "TOPOLOGY", "name": "Topology", "permissions": ["top.*:*"], "allowedDeviceTypes": ["WEB"]}],
   "users": [{"username": "admin", "password": "Test-admin-1"}, {"username": "topoclerk", "password": "Test-topo-1", "roles": ["TOPOLOGY"]}],
   "steps": [
     {"name": "step1", "title": "Purge the database: all objects except the base.* configuration", "action": "purge", "user": "admin", "role": "ADMIN"},
@@ -45,7 +45,7 @@
       "params": {
         "records": [
           {
-            "list": "base.locationdefinition",
+            "list": "top.locationdefinition",
             "values": {
               "code": "WH1-HR",
               "warehouse": "WH1",
@@ -78,7 +78,7 @@
             }
           },
           {
-            "list": "base.locationdefinition",
+            "list": "top.locationdefinition",
             "values": {
               "code": "WH1-PS",
               "warehouse": "WH1",
@@ -104,7 +104,7 @@
             }
           },
           {
-            "list": "base.locationdefinition",
+            "list": "top.locationdefinition",
             "values": {
               "code": "WH2-HR",
               "warehouse": "WH2",
@@ -137,7 +137,7 @@
             }
           },
           {
-            "list": "base.locationdefinition",
+            "list": "top.locationdefinition",
             "values": {
               "code": "WH2-PS",
               "warehouse": "WH2",
@@ -163,7 +163,7 @@
             }
           },
           {
-            "list": "base.locationdefinition",
+            "list": "top.locationdefinition",
             "values": {
               "code": "WH3-HR",
               "warehouse": "WH3",
@@ -196,7 +196,7 @@
             }
           },
           {
-            "list": "base.locationdefinition",
+            "list": "top.locationdefinition",
             "values": {
               "code": "WH3-PS",
               "warehouse": "WH3",
@@ -222,7 +222,7 @@
             }
           },
           {
-            "list": "base.locationranking",
+            "list": "top.locationranking",
             "values": {
               "definition": "WH1-HR",
               "rankingType": "pick",
@@ -237,7 +237,7 @@
             }
           },
           {
-            "list": "base.locationranking",
+            "list": "top.locationranking",
             "values": {
               "definition": "WH1-HR",
               "rankingType": "abcA",
@@ -247,7 +247,7 @@
             }
           },
           {
-            "list": "base.locationranking",
+            "list": "top.locationranking",
             "values": {
               "definition": "WH1-HR",
               "rankingType": "abcB",
@@ -257,7 +257,7 @@
             }
           },
           {
-            "list": "base.locationranking",
+            "list": "top.locationranking",
             "values": {
               "definition": "WH1-HR",
               "rankingType": "abcC",
@@ -267,7 +267,7 @@
             }
           },
           {
-            "list": "base.locationranking",
+            "list": "top.locationranking",
             "values": {
               "definition": "WH1-HR",
               "rankingType": "inventory",
@@ -277,7 +277,7 @@
             }
           },
           {
-            "list": "base.locationranking",
+            "list": "top.locationranking",
             "values": {
               "definition": "WH1-PS",
               "rankingType": "pick",
@@ -287,7 +287,7 @@
             }
           },
           {
-            "list": "base.locationranking",
+            "list": "top.locationranking",
             "values": {
               "definition": "WH1-PS",
               "rankingType": "abcA",
@@ -297,7 +297,7 @@
             }
           },
           {
-            "list": "base.locationranking",
+            "list": "top.locationranking",
             "values": {
               "definition": "WH1-PS",
               "rankingType": "abcB",
@@ -307,7 +307,7 @@
             }
           },
           {
-            "list": "base.locationranking",
+            "list": "top.locationranking",
             "values": {
               "definition": "WH1-PS",
               "rankingType": "abcC",
@@ -317,7 +317,7 @@
             }
           },
           {
-            "list": "base.locationranking",
+            "list": "top.locationranking",
             "values": {
               "definition": "WH1-PS",
               "rankingType": "inventory",
@@ -327,7 +327,7 @@
             }
           },
           {
-            "list": "base.locationranking",
+            "list": "top.locationranking",
             "values": {
               "definition": "WH2-HR",
               "rankingType": "pick",
@@ -342,7 +342,7 @@
             }
           },
           {
-            "list": "base.locationranking",
+            "list": "top.locationranking",
             "values": {
               "definition": "WH2-HR",
               "rankingType": "abcA",
@@ -352,7 +352,7 @@
             }
           },
           {
-            "list": "base.locationranking",
+            "list": "top.locationranking",
             "values": {
               "definition": "WH2-HR",
               "rankingType": "abcB",
@@ -362,7 +362,7 @@
             }
           },
           {
-            "list": "base.locationranking",
+            "list": "top.locationranking",
             "values": {
               "definition": "WH2-HR",
               "rankingType": "abcC",
@@ -372,7 +372,7 @@
             }
           },
           {
-            "list": "base.locationranking",
+            "list": "top.locationranking",
             "values": {
               "definition": "WH2-HR",
               "rankingType": "inventory",
@@ -382,7 +382,7 @@
             }
           },
           {
-            "list": "base.locationranking",
+            "list": "top.locationranking",
             "values": {
               "definition": "WH2-PS",
               "rankingType": "pick",
@@ -392,7 +392,7 @@
             }
           },
           {
-            "list": "base.locationranking",
+            "list": "top.locationranking",
             "values": {
               "definition": "WH2-PS",
               "rankingType": "abcA",
@@ -402,7 +402,7 @@
             }
           },
           {
-            "list": "base.locationranking",
+            "list": "top.locationranking",
             "values": {
               "definition": "WH2-PS",
               "rankingType": "abcB",
@@ -412,7 +412,7 @@
             }
           },
           {
-            "list": "base.locationranking",
+            "list": "top.locationranking",
             "values": {
               "definition": "WH2-PS",
               "rankingType": "abcC",
@@ -422,7 +422,7 @@
             }
           },
           {
-            "list": "base.locationranking",
+            "list": "top.locationranking",
             "values": {
               "definition": "WH2-PS",
               "rankingType": "inventory",
@@ -432,7 +432,7 @@
             }
           },
           {
-            "list": "base.locationranking",
+            "list": "top.locationranking",
             "values": {
               "definition": "WH3-HR",
               "rankingType": "pick",
@@ -447,7 +447,7 @@
             }
           },
           {
-            "list": "base.locationranking",
+            "list": "top.locationranking",
             "values": {
               "definition": "WH3-HR",
               "rankingType": "abcA",
@@ -457,7 +457,7 @@
             }
           },
           {
-            "list": "base.locationranking",
+            "list": "top.locationranking",
             "values": {
               "definition": "WH3-HR",
               "rankingType": "abcB",
@@ -467,7 +467,7 @@
             }
           },
           {
-            "list": "base.locationranking",
+            "list": "top.locationranking",
             "values": {
               "definition": "WH3-HR",
               "rankingType": "abcC",
@@ -477,7 +477,7 @@
             }
           },
           {
-            "list": "base.locationranking",
+            "list": "top.locationranking",
             "values": {
               "definition": "WH3-HR",
               "rankingType": "inventory",
@@ -487,7 +487,7 @@
             }
           },
           {
-            "list": "base.locationranking",
+            "list": "top.locationranking",
             "values": {
               "definition": "WH3-PS",
               "rankingType": "pick",
@@ -497,7 +497,7 @@
             }
           },
           {
-            "list": "base.locationranking",
+            "list": "top.locationranking",
             "values": {
               "definition": "WH3-PS",
               "rankingType": "abcA",
@@ -507,7 +507,7 @@
             }
           },
           {
-            "list": "base.locationranking",
+            "list": "top.locationranking",
             "values": {
               "definition": "WH3-PS",
               "rankingType": "abcB",
@@ -517,7 +517,7 @@
             }
           },
           {
-            "list": "base.locationranking",
+            "list": "top.locationranking",
             "values": {
               "definition": "WH3-PS",
               "rankingType": "abcC",
@@ -527,7 +527,7 @@
             }
           },
           {
-            "list": "base.locationranking",
+            "list": "top.locationranking",
             "values": {
               "definition": "WH3-PS",
               "rankingType": "inventory",
@@ -741,7 +741,7 @@
       "user": "topoclerk",
       "role": "TOPOLOGY",
       "params": {
-        "list": "base.locationdefinition",
+        "list": "top.locationdefinition",
         "find": {"code": "WH1-HR"},
         "values": {
           "dimensions": [
@@ -816,7 +816,7 @@
       "action": "locations.change",
       "user": "topoclerk",
       "role": "TOPOLOGY",
-      "params": {"list": "mas.locationgroup", "find": {"code": "WH1-HR-M-01"}, "values": {"heightMm": 2100}}
+      "params": {"list": "top.locationgroup", "find": {"code": "WH1-HR-M-01"}, "values": {"heightMm": 2100}}
     },
     {
       "name": "step13",
@@ -862,7 +862,7 @@
       "user": "topoclerk",
       "role": "TOPOLOGY",
       "params": {
-        "list": "base.locationranking",
+        "list": "top.locationranking",
         "find": {"definition": "WH1-HR", "rankingType": "pick"},
         "values": {"sorting": [{"dimension": "A", "desc": true}, {"dimension": "B", "desc": true}, {"dimension": "C", "desc": true}]}
       }
@@ -907,7 +907,7 @@
       "user": "topoclerk",
       "role": "TOPOLOGY",
       "params": {
-        "list": "base.locationdefinition",
+        "list": "top.locationdefinition",
         "find": {"code": "WH1-HR"},
         "values": {
           "derivedDimensions": [

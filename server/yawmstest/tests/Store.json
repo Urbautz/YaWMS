@@ -206,6 +206,11 @@
       "action": "store.renamedCollections"
     },
     {
+      "name": "renamedLists",
+      "title": "the lists of the locations become top.*: the collections, and their names in permissions, favorites, views, rules, workflows …",
+      "action": "store.renamedLists"
+    },
+    {
       "name": "bootstrapUpdates",
       "title": "an empty database has no initial data; Bootstrap (yawms dad -init) creates it, and on a second run gives ch…",
       "action": "store.bootstrapUpdates"

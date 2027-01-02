@@ -1,6 +1,6 @@
 {
   "name": "base.collection",
-  "version": 8,
+  "version": 9,
   "changelog": [
     "v1: initial",
     "v2: the name of an individual collection is a property (name), required in those from before",
@@ -9,7 +9,8 @@
     "v5: property type selector",
     "v6: property type mltext (Multi Language Text)",
     "v7: property type rows (a small table) with its columns and maxRows",
-    "v8: optional workflowRuns, the workflow runs the document started (shared type workflowRuns)"
+    "v8: optional workflowRuns, the workflow runs the document started (shared type workflowRuns)",
+    "v9: collection can be top.*; the lists of the locations are top.* (formerly base.locationdefinition, base.locationranking, mas.locationgroup, mas.location): the upgrade renames them in collection, refersTo and filter"
   ],
   "history": true,
   "jsonSchema": {
@@ -19,7 +20,7 @@
     "additionalProperties": false,
     "properties": {
       "_id": { "bsonType": "objectId", "description": "Primary key" },
-      "collection": { "bsonType": "string", "description": "The collection, e.g. ind.pallet, base.device or mas.hut; new individual ones in lower case", "pattern": "^(ind\\.[a-zA-Z][a-zA-Z0-9_-]{0,39}|(base|mas)\\.[a-z][a-z0-9]*)$" },
+      "collection": { "bsonType": "string", "description": "The collection, e.g. ind.pallet, base.device or mas.hut; new individual ones in lower case", "pattern": "^(ind\\.[a-zA-Z][a-zA-Z0-9_-]{0,39}|(base|mas|top)\\.[a-z][a-z0-9]*)$" },
       "title": { "bsonType": "string", "description": "Display name, also in the menu; empty for a collection of YaWMS", "maxLength": 60 },
       "description": { "bsonType": "string", "description": "What the collection is for", "maxLength": 500 },
       "icon": { "bsonType": "string", "description": "Material icon in the menu; empty for a collection of YaWMS", "pattern": "^[a-z0-9_]{0,50}$" },

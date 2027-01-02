@@ -12,7 +12,7 @@ import (
 // they are and how they are checked is in rules.go.
 
 // listPattern is the ID of a list: a collection of YaWMS or an individual one.
-const listPattern = `^(ind\.[a-zA-Z][a-zA-Z0-9_-]{0,39}|(base|mas|sys)\.[a-z][a-z0-9]*)$`
+const listPattern = `^(ind\.[a-zA-Z][a-zA-Z0-9_-]{0,39}|(base|mas|sys|top)\.[a-z][a-z0-9]*)$`
 
 // fieldPattern is the name of a field, embedded ones with dots.
 const fieldPattern = `^[a-zA-Z_][a-zA-Z0-9_]*(\.[a-zA-Z_][a-zA-Z0-9_]*)*$`

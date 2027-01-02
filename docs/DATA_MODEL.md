@@ -1,7 +1,9 @@
 # YaWMS – Data Model
 
-> Status: **Draft v0.23** · Last updated: 2026-12-31
+> Status: **Draft v0.24** · Last updated: 2027-01-02
 
+> v0.24: **area top**. The collections of the locations are the area `top` (menu Topology, formerly `topology`): `top.locationdefinition` and `top.locationranking` (configuration: a purge of the objects keeps them), `top.locationgroup` and `top.location` (formerly `base.locationdefinition`, `base.locationranking`, `mas.locationgroup`, `mas.location`). Dad renames them with their history; the upgrades rename them wherever lists are named: permissions (`topology.*` becomes `top.*`, `base.role` v6), favorites, scratchpad and personal defaults (`base.user` v18), saved views, comments, documents (`sys.view`, `sys.comment`, `sys.document` v4), the command history (`sys.commandhistory` v6), rules and their counts (`base.rule` v3), selector uses (`base.selector` v5), own properties and their references (`base.collection` v9) and workflows (`base.workflowstep` v7, `base.workflowtrigger` v4, `workflow.run` and `workflow.runstep` v6). The collections of `top` can have own properties, like those of `base` and `mas`.
+>
 > v0.23: **warehouse of the session**. A user with more than one warehouse can choose **All** (`sys.session` v3 and `base.user` v17 `lastSelection.warehouse` `*`). The chosen warehouse limits every list with a **warehouse field** (`list.List.WarehouseField`): only its records are there, with *All* those of the user's warehouses (§`base.user`, *Access to warehouses*). Location definitions get **derived dimensions** (`base.locationdefinition` v2), e.g. the walkway of the rows, for group patterns (one device-exclusive group per walkway) and rankings; a sort key can **alternate** the next one (`base.locationranking` v2: a serpentine path through the walkways); a ranking has the warehouse of its definition (v3), so it is limited by the warehouse too; a location keeps their values with its dimensions (`mas.location` v2). Number ranges have dates with dashes (`base.numberrange` v6 `YYYY-MM`, `YYYY-MM-DD`); `WORKFLOW_RUN` gives `YYYY-MM-xxxxxx` (alphanumeric counter), also by the upgrade if it was never changed.
 >
 > v0.22: **locations**. A location definition (`base.locationdefinition`, menu Topology) describes a block of locations by up to 8 dimensions, a code and a display format, exceptions, a check code and group patterns; *Create and update locations* makes its location groups (`mas.locationgroup`) and locations (`mas.location`), copies the values of the groups to the locations, ranks them by the location rankings (`base.locationranking`: sorting or weighted) and sets locations it no longer makes inactive, never deleting them. The workflow `MAINTAIN_LOCATIONS` does it in the background after every change: a system job can now be a step of a workflow of a list (`base.workflowstep` v6, `workflow.runstep` v5 `wip → active`), which a job Child of Dad does.
@@ -196,43 +198,43 @@ History indexes: `docId_version_unique`, `changedAt`, `changedBy_changedAt`, and
 | Collection | Versioned | Schema version |
 |------------|-----------|----------------|
 | `base.schema` | no (managed by Dad) | 2 |
-| `base.collection` | yes | 8 |
+| `base.collection` | yes | 9 |
 | `base.company` | yes | 4 |
 | `base.config` | yes | 6 |
 | `base.devicetype` | yes | 4 |
 | `base.language` | yes | 2 |
 | `base.country` | yes | 2 |
 | `base.device` | yes | 4 |
-| `base.role` | yes | 5 |
-| `base.rule` | yes | 2 |
+| `base.role` | yes | 6 |
+| `base.rule` | yes | 3 |
 | `base.numberrange` | yes | 6 |
-| `base.locationdefinition` | yes | 2 |
-| `base.locationranking` | yes | 3 |
 | `base.workflowdefinition` | yes | 1 |
-| `base.workflowtrigger` | yes | 3 |
-| `base.workflowstep` | yes | 6 |
-| `base.selector` | yes | 4 |
+| `base.workflowtrigger` | yes | 4 |
+| `base.workflowstep` | yes | 7 |
+| `base.selector` | yes | 5 |
 | `base.strategy` | yes | 3 |
-| `base.user` | yes, `passwordHash` excluded | 17 |
+| `base.user` | yes, `passwordHash` excluded | 18 |
 | `base.warehouse` | yes | 3 |
 | `mas.hut` | yes | 5 |
 | `mas.hutstack` | yes | 2 |
 | `mas.item` | yes | 5 |
 | `mas.itemhut` | yes | 2 |
 | `mas.itemtype` | yes | 2 |
-| `mas.location` | yes | 2 |
-| `mas.locationgroup` | yes | 1 |
-| `workflow.run` | yes | 5 |
-| `workflow.runstep` | yes | 5 |
-| `sys.commandhistory` | no (runtime state) | 4 |
-| `sys.comment` | yes | 3 |
-| `sys.document` | yes | 3 |
+| `top.locationdefinition` | yes | 3 |
+| `top.locationranking` | yes | 4 |
+| `top.locationgroup` | yes | 2 |
+| `top.location` | yes | 3 |
+| `workflow.run` | yes | 6 |
+| `workflow.runstep` | yes | 6 |
+| `sys.commandhistory` | no (runtime state) | 6 |
+| `sys.comment` | yes | 4 |
+| `sys.document` | yes | 4 |
 | `sys.file.files`, `sys.file.chunks` | no (file content, written once) | 1 |
 | `sys.logs` | no (deleted after a time, `base.config`) | 2 |
 | `sys.process` | no (runtime state) | 1 |
 | `sys.schedule` | no (runtime state) | 1 |
 | `sys.session` | no (runtime state) | 3 |
-| `sys.view` | yes | 3 |
+| `sys.view` | yes | 4 |
 | `ind.<name>` | yes; history as chosen (§8) | 3 |
 | `<each versioned>.history` | (template `history.json`, no validator) | 5 |
 
@@ -367,7 +369,7 @@ The database enforces the shape of `warehouses` and `companies`: either exactly 
 
 **Access to companies** (`list` `scope.go`): for a user who may not work for all companies, records of the other companies are not there. Not in a list, its values, totals or history, not as a row (404), not among the records a reference may name, and they cannot be changed, deleted or chosen (reason `filtered`). This applies to `base.company` itself (by its code) and to every list with a **company field** (`list.List.CompanyField`): the company a record belongs to. Records without a company are there for everyone. A collection gets a company field from its only own reference property to `base.company`; with two or more it has none, since it is not clear which one is meant. Such a user can also not give anyone `companies: ["*"]`. The access is read anew for every request, so a change applies at once.
 
-**Access to warehouses** (`list` `scope.go`): the **warehouse chosen for the session** limits every list with a **warehouse field** (`list.List.WarehouseField`): the warehouse a record belongs to, e.g. `mas.location`, `base.locationdefinition`, `base.locationranking`. Only the records of that warehouse are there; with **All** (offered to a user with more than one warehouse) those of all of the user's warehouses. The other records are not there, as with the companies: not in a list, its values, totals or history, not as a row (404), not among the records a reference may name, and a record cannot be saved with another warehouse (reason `filtered`). Records without a warehouse are there for everyone. A collection gets a warehouse field from its only own reference to `base.warehouse`; `base.warehouse` itself is not limited. A new record gets the chosen warehouse, unless it is *All*. Workflows and system jobs are not limited.
+**Access to warehouses** (`list` `scope.go`): the **warehouse chosen for the session** limits every list with a **warehouse field** (`list.List.WarehouseField`): the warehouse a record belongs to, e.g. `top.location`, `top.locationdefinition`, `top.locationranking`. Only the records of that warehouse are there; with **All** (offered to a user with more than one warehouse) those of all of the user's warehouses. The other records are not there, as with the companies: not in a list, its values, totals or history, not as a row (404), not among the records a reference may name, and a record cannot be saved with another warehouse (reason `filtered`). Records without a warehouse are there for everyone. A collection gets a warehouse field from its only own reference to `base.warehouse`; `base.warehouse` itself is not limited. A new record gets the chosen warehouse, unless it is *All*. Workflows and system jobs are not limited.
 
 The **company chosen for the session** (or **Any**: all of the user's companies) does not limit anything by itself. When a list with a company field opens, its filter starts with *company = the chosen one*, and so do new records. A change of the company in the main menu changes that condition in the open lists, unless the user has removed it.
 
@@ -402,7 +404,7 @@ The rights are `read` (see the list and the details), `history` (see the change 
 - **Any** right on a menu point includes `read`: nobody can work with what they cannot see. So `base.user:write.password` alone shows the user list and allows setting passwords, nothing more.
 - The menu shows only the menu points the role may read, with the rights it holds.
 - **Workflow › My tasks** is every role's, with `read` only, whatever its permissions; it has no rights to grant.
-- A menu point belongs to its area, whatever its name: the points of Topology are `base.locationdefinition`, `base.locationranking`, `mas.locationgroup` and `mas.location`, so `topology.*:write` grants them, and `base.*` or `mas.*` do not.
+- A menu point belongs to its area, as its name says: the points of Topology (`top`) are `top.locationdefinition`, `top.locationranking`, `top.locationgroup` and `top.location`, so `top.*:write` grants them, and `base.*` or `mas.*` do not. `base.role` v6 renamed `topology.*` and the former names of these lists in the permissions.
 
 Detailed rights so far: `base.user` has `write.password` (set passwords of other users) and `write.access` (assign roles, warehouses and companies); `base.role` has `write.permissions` (change access rights). A list field can name the detailed right that is enough to change it (`list.Field.Right`): with `base.user:write.access` alone, a role may change `roles`, `warehouses` and `companies` of users and nothing else (the other fields come read-only, and it cannot create users); with `write.password` alone it may only run Set password. Creating a record always needs `write`.
 
@@ -451,7 +453,7 @@ Decides for a process. A placeholder for now: its logic comes later. Menu point 
 
 Indexes: `code_unique`, `usableOn`.
 
-A **selector field** names any number of selectors by their codes, and only those that can be used on that field: others are refused (`filtered`) and not offered. So a selector for `mas.itemtype storeInSelector` cannot be chosen as an Outbound selector of the same item type. Selector fields are `mas.hut storeInSelector`, `mas.itemtype storeInSelector`, `replenishmentSelector` and `outboundSelector`, `base.locationdefinition storeInSelector` (`store.SelectorFields`), and the own properties of the type `selector` (§8). A selector cannot be deleted while a selector field names it.
+A **selector field** names any number of selectors by their codes, and only those that can be used on that field: others are refused (`filtered`) and not offered. So a selector for `mas.itemtype storeInSelector` cannot be chosen as an Outbound selector of the same item type. Selector fields are `mas.hut storeInSelector`, `mas.itemtype storeInSelector`, `replenishmentSelector` and `outboundSelector`, `top.locationdefinition storeInSelector` (`store.SelectorFields`), and the own properties of the type `selector` (§8). A selector cannot be deleted while a selector field names it.
 
 Upgrades: v2 removed `sorting` and `strategy`. v3 replaced `collections` by `usableOn`: each collection became all its selector fields at the time of the upgrade, those of YaWMS and the own properties of the type `selector`; a collection without any was left out. The index `collections` was dropped.
 
@@ -588,7 +590,7 @@ Indexes: `company_sku_hut_unique` (the item has a type once; `duplicate` at `hut
 
 **Recalculate max. quantity** (a function of the entries, right `write` on `mas.itemhut`) runs on each selected entry, one after the other (`list.Action.Multi`): a calculated entry gets the quantity and the pattern the calculation gives now, and is written only if they change; an entry typed in stays as it is. The message bar shows the progress, with *Stop*, and then the result, e.g. *12 updated, 30 unchanged*, with the entries that failed and why: `noMeasures` or `doesNotFit` at `maxQty`, `noReference` at `sku` or `hut`, or `versionConflict` if it changed since the list loaded it.
 
-### `base.locationdefinition`
+### `top.locationdefinition`
 A **location definition** describes a block of storage locations of a warehouse by its dimensions (aisle, column, level …), e.g. a high rack. Menu point Topology › Location definitions. Its groups and locations are made from it (*Create and update locations*, below); a create or a change starts the workflow `MAINTAIN_LOCATIONS`, which does that in the background.
 
 | Field | Type | Notes |
@@ -600,11 +602,11 @@ A **location definition** describes a block of storage locations of a warehouse 
 | `dimensions` | `[{name, charset, from, to}]` | 1–8. `name`: one letter `A`–`Z`, unique. `charset`: `numeric` (*0-9*) or `alpha` (*A-Z*). `from`, `to`: the range, of the charset's characters only, both of the same length (1–32), `from` ≤ `to`, e.g. `001`–`027` |
 | `format` | string | The dimension letters in the order of the code, each dimension once, e.g. `ABC`: the code is their values, joined (at most 32 characters) |
 | `displayFormat` | string 1–64 | How the code is shown: a letter of a dimension or a derived dimension is replaced by its value, any other character is kept, e.g. `A-B-C` gives `01-003-02` |
-| `storeInSelector` | string[] | optional; **Store-In selection**: codes of selectors that can be used on `base.locationdefinition.storeInSelector` |
+| `storeInSelector` | string[] | optional; **Store-In selection**: codes of selectors that can be used on `top.locationdefinition.storeInSelector` |
 | `checkCode` | `num3` \| `alnum6` | The **check code** of each location: 3 digits, or 6 characters of the safe alphabet of the number ranges (no I, L, O, Q). Both from SHA-256 of `<warehouse>/<code>`, so they never change |
 | `exceptions` | `[{pattern}]` | optional, at most 100: codes **not** to create, of the code's length, `*` for any one character, e.g. `L0**07*` |
 | `derivedDimensions` | `[{name, of, from, to, value}]` | optional, at most 100 ranges (v2): **derived dimensions**, e.g. the walkways `W` of the rows `A`: `W A 01 02 01`, `W A 03 04 02` … give the rows 01–02 the walkway 01. `name`: a letter that is no dimension, at most 4 such letters; `of`: the dimension, the same for all ranges of a letter; `from`, `to`: a range of its values; `value`: the value of the derived dimension, equally long for all ranges of a letter. The ranges of a letter cover every value of the dimension (`required` otherwise), without overlaps (`duplicate`); they may reach beyond it. Not part of the code: `displayFormat`, `groupBy` and the rankings use the letter like a dimension |
-| `groupPatterns` | `[{groupType, groupBy}]` | optional, at most 20, one per group type: the **logical groups** (`mas.locationgroup`). `groupType`: `measurements`, `dynamicWidth`, `weightLimit`, `deviceExclusive`, `organisational`, `costing`. `groupBy`: letters of dimensions or derived dimensions, e.g. `AC` or `W` (a device-exclusive group per walkway): a group per combination of their values; none: one group for the definition |
+| `groupPatterns` | `[{groupType, groupBy}]` | optional, at most 20, one per group type: the **logical groups** (`top.locationgroup`). `groupType`: `measurements`, `dynamicWidth`, `weightLimit`, `deviceExclusive`, `organisational`, `costing`. `groupBy`: letters of dimensions or derived dimensions, e.g. `AC` or `W` (a device-exclusive group per walkway): a group per combination of their values; none: one group for the definition |
 | `active` | bool | An inactive definition has no active locations |
 
 Indexes: `code_unique`, `warehouse`, `storeInSelector`.
@@ -616,11 +618,11 @@ Indexes: `code_unique`, `warehouse`, `storeInSelector`.
 1. The locations the definition makes now: every combination of the values of its dimensions, the last letter of `format` counting fastest, without the exceptions; none if it is inactive.
 2. **Groups**: a missing group is created (code, warehouse, definition, type, active); a group without active locations becomes inactive, and active again when it has some. What users typed into a group is never changed.
 3. **Locations**: a new one is created; an existing one is updated only where it differs (display code, check code, type, selectors, groups, the values copied from the groups, the ranks). A location the definition no longer makes is **never deleted**: it becomes inactive and loses its ranks. A location of another definition of the warehouse with the same code fails the run while it is active, and is taken over while it is inactive.
-4. The **ranks** of the active rankings of the definition (`base.locationranking`).
+4. The **ranks** of the active rankings of the definition (`top.locationranking`).
 
 The writes go in transactions of 1,000 documents (`store.InsertVersionedMany`, `UpdateVersionedMany`), versioned as the user or `workflow:MAINTAIN_LOCATIONS`; a run that stopped halfway is made good by the next. The message bar reports what it did, e.g. *WH1-HR: locations: 4980 created, 0 updated, 0 unchanged, 0 deactivated; groups: 610 created.* (`list.Action.Reports`).
 
-### `mas.locationgroup`
+### `top.locationgroup`
 A **location group**, made by a group pattern of a definition: e.g. the measurements of all locations of an aisle and level. Menu point Topology › Location groups; groups are never created by hand (`list.List.NoCreate`).
 
 | Field | Type | Notes |
@@ -637,7 +639,7 @@ A **location group**, made by a group pattern of a definition: e.g. the measurem
 
 Indexes: `code_unique`, `definition`, `responsibleUser` (sparse). Its values are copied to its locations (`MAINTAIN_LOCATIONS`, trigger `LOCGROUP_CHANGED`).
 
-### `mas.location`
+### `top.location`
 A **storage location**. Menu point Topology › Locations; read-only, only *Create and update locations* writes it.
 
 | Field | Type | Notes |
@@ -647,14 +649,14 @@ A **storage location**. Menu point Topology › Locations; read-only, only *Crea
 | `checksum` | string | The check code (`checkCode` of the definition) |
 | `definition`, `type`, `storeInSelector` | | Of the definition |
 | `dimensions` | `[{name, value}]` | The values of the dimensions, then of the derived dimensions (v2: up to 12) |
-| `groups` | `[{groupType, group}]` | Its groups (`mas.locationgroup`) |
+| `groups` | `[{groupType, group}]` | Its groups (`top.locationgroup`) |
 | `lengthMm` … `costValue` | | Copied from its groups, as they have them |
 | `ranks` | `{abcA, abcB, abcC, inventory, pick}` | optional, each ≥ 1: its rank in each active ranking of the definition |
 | `active` | bool | Inactive: the definition no longer makes it |
 
 Indexes: `warehouse_code_unique`, `definition`, `groups_group`, `storeInSelector`, `responsibleUser` (sparse).
 
-### `base.locationranking`
+### `top.locationranking`
 The **order** of the locations of a definition for a purpose. Menu point Topology › Location rankings.
 
 | Field | Type | Notes |
@@ -1034,8 +1036,8 @@ All writes are versioned (actor `system:dad`), so each gets a `create` or `updat
 | `base.language` | the 183 languages of ISO 639-1 (`store/languages.go`) | missing, each by code | code and English name, `active: true`; a language the admin made inactive stays inactive |
 | `base.country` | the 249 countries of ISO 3166-1 (`store/countries.go`) | missing, each by code | codes, English name, default languages, customs union, `active: true`; a country the admin made inactive stays inactive; one outside the customs unions loses a union it was given |
 | `base.warehouse` | `WH1` "Warehouse 1" | no warehouse exists; never updated | placeholder address, no time zone yet |
-| `base.selector` | `PALLETRACK` "Pallet rack" | missing | Store-In, can be used on `mas.hut.storeInSelector` and `base.locationdefinition.storeInSelector` (the latter also by the upgrade that creates `base.locationdefinition`) |
-| `base.selector` | `PICKSHELF` "Picking shelf" | missing | Store-In, can be used on `mas.hut.storeInSelector` and `base.locationdefinition.storeInSelector` (as `PALLETRACK`) |
+| `base.selector` | `PALLETRACK` "Pallet rack" | missing | Store-In, can be used on `mas.hut.storeInSelector` and `top.locationdefinition.storeInSelector` (the latter also by the upgrade that creates `top.locationdefinition`) |
+| `base.selector` | `PICKSHELF` "Picking shelf" | missing | Store-In, can be used on `mas.hut.storeInSelector` and `top.locationdefinition.storeInSelector` (as `PALLETRACK`) |
 | `base.selector` | `COOLED` "Cooled" | missing | Store-In of goods kept cooled (e.g. 2–8 °C), can be used on `mas.itemtype.storeInSelector` |
 | `base.selector` | `FROZEN` "Frozen" | missing | Store-In of goods kept frozen (e.g. −18 °C or below), can be used on `mas.itemtype.storeInSelector` |
 | `base.selector` | `HIGHVALUE` "High value" | missing | Store-In of goods of high value, kept in a secured area, can be used on `mas.itemtype.storeInSelector` |
@@ -1055,7 +1057,7 @@ All writes are versioned (actor `system:dad`), so each gets a `create` or `updat
 | `base.workflowtrigger` | `LOG_CLEANUP_CYCLE` | missing | `cycle`, every 10 minutes. Set another interval or `active: false` in Base › Workflow triggers; the next `-init` sets the interval back to 10 |
 | `base.workflowstep` | `LOG_CLEANUP_DELETE` (10) "Delete old log entries" | missing | system job `cleanupLogs` |
 | `base.workflowdefinition` | `MAINTAIN_LOCATIONS` "Maintain locations" (`store/workflows.go`) | missing; also by the upgrade to `base.workflowstep` v6 | its triggers and step below |
-| `base.workflowtrigger` | `LOCDEF_CREATED`, `LOCDEF_CHANGED`, `LOCGROUP_CHANGED`, `LOCRANK_CREATED`, `LOCRANK_CHANGED`, `LOCRANK_DELETED` | missing | `base.locationdefinition` `create`, and `change` of `type`, `dimensions`, `format`, `displayFormat`, `storeInSelector`, `checkCode`, `exceptions`, `derivedDimensions` (also by the upgrade to v2 of `base.locationdefinition`), `groupPatterns`, `active`, queue by `code`; `mas.locationgroup` `change` of its values; `base.locationranking` `create`, `change` of `method`, `sorting`, `weighted`, `active`, and `delete`; these queue by `definition` |
+| `base.workflowtrigger` | `LOCDEF_CREATED`, `LOCDEF_CHANGED`, `LOCGROUP_CHANGED`, `LOCRANK_CREATED`, `LOCRANK_CHANGED`, `LOCRANK_DELETED` | missing | `top.locationdefinition` `create`, and `change` of `type`, `dimensions`, `format`, `displayFormat`, `storeInSelector`, `checkCode`, `exceptions`, `derivedDimensions` (also by the upgrade to v2 of `top.locationdefinition`), `groupPatterns`, `active`, queue by `code`; `top.locationgroup` `change` of its values; `top.locationranking` `create`, `change` of `method`, `sorting`, `weighted`, `active`, and `delete`; these queue by `definition` |
 | `base.workflowstep` | `LOCATIONS_UPSERT` (10) "Create and update locations" | missing | system job `upsertLocations` |
 | `base.user` | `admin` | missing | role `ADMIN`, warehouses and companies `["*"]`, password **`wms`** (or `YAWMS_ADMIN_INITIAL_PASSWORD`), `mustChangePassword: true`; the password and `mustChangePassword` only when created |
 

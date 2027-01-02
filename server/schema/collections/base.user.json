@@ -1,6 +1,6 @@
 {
   "name": "base.user",
-  "version": 17,
+  "version": 18,
   "changelog": [
     "v1: initial",
     "v2: optional mustChangePassword (set for the bootstrapped admin user)",
@@ -18,7 +18,8 @@
     "v14: optional lastSelection.company: the company chosen at the last login, or \"*\" for any",
     "v15: optional preferences.contentLanguage: the language Multi Language Texts are shown in",
     "v16: optional workflowRuns, the workflow runs the document started (shared type workflowRuns)",
-    "v17: lastSelection.warehouse can be \"*\": all of the user's warehouses"
+    "v17: lastSelection.warehouse can be \"*\": all of the user's warehouses",
+    "v18: the lists of the locations are top.* (formerly base.locationdefinition, base.locationranking, mas.locationgroup, mas.location): the upgrade renames them in favorites, scratchpad and listDefaults"
   ],
   "history": true,
   "historyExclude": ["passwordHash"],

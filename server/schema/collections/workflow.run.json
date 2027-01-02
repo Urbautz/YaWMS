@@ -1,12 +1,13 @@
 {
   "name": "workflow.run",
-  "version": 5,
+  "version": 6,
   "changelog": [
     "v1: initial",
     "v2: status cancelled, cancelledAt; restartOf, the run a restart cancelled",
     "v3: a cancelled run is taken out of its object's workflowRuns; the upgrade does so for those cancelled before",
     "v4: optional changes, the fields of the trigger that the change changed, before and after; optional queue and queuedAt, the queue of the run (base.workflowtrigger queueBy) and its place in it",
-    "v5: runs of cyclic triggers: event cycle, without an object (list and record are optional); status failed, failedAt, message; index event_status"
+    "v5: runs of cyclic triggers: event cycle, without an object (list and record are optional); status failed, failedAt, message; index event_status",
+    "v6: list can be top.*; the lists of the locations are top.* (formerly base.locationdefinition, base.locationranking, mas.locationgroup, mas.location): the upgrade renames them in list"
   ],
   "history": true,
   "statuses": {
@@ -32,7 +33,7 @@
       "workflow": { "bsonType": "string", "description": "Code of the workflow (base.workflowdefinition)", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
       "trigger": { "bsonType": "string", "description": "Code of the trigger that started it (base.workflowtrigger)", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
       "event": { "enum": ["create", "change", "delete", "cycle"], "description": "What happened to the object; cycle: started by time, there is no object" },
-      "list": { "bsonType": "string", "description": "The list of the object, e.g. mas.item; missing: there is no object (event cycle)", "pattern": "^(ind\\.[a-zA-Z][a-zA-Z0-9_-]{0,39}|(base|mas|sys)\\.[a-z][a-z0-9]*)$" },
+      "list": { "bsonType": "string", "description": "The list of the object, e.g. mas.item; missing: there is no object (event cycle)", "pattern": "^(ind\\.[a-zA-Z][a-zA-Z0-9_-]{0,39}|(base|mas|sys|top)\\.[a-z][a-z0-9]*)$" },
       "record": { "bsonType": "objectId", "description": "_id of the object; missing: there is none (event cycle)" },
       "key": { "bsonType": "string", "description": "The key of the object when the run started, e.g. its SKU", "maxLength": 200 },
       "status": { "enum": ["active", "done", "cancelled", "failed"], "description": "active: steps are left; done: all steps are done; cancelled: by a user, the steps left were not done; failed: event cycle only, a step failed or YaWMS stopped" },

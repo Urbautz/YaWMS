@@ -1,12 +1,13 @@
 {
   "name": "base.role",
-  "version": 5,
+  "version": 6,
   "changelog": [
     "v1: initial",
     "v2: JSON schema file; history enabled",
     "v3: permissions in the format <menu point>:<right> or * (docs/DATA_MODEL.md); entries in another format are removed",
     "v4: permissions may name individual collections, e.g. ind.Pallet:read",
-    "v5: optional workflowRuns, the workflow runs the document started (shared type workflowRuns)"
+    "v5: optional workflowRuns, the workflow runs the document started (shared type workflowRuns)",
+    "v6: the lists of the locations are top.* (formerly base.locationdefinition, base.locationranking, mas.locationgroup, mas.location), the area Topology is top (formerly topology): the upgrade renames them in permissions"
   ],
   "history": true,
   "jsonSchema": {

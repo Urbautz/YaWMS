@@ -1,9 +1,10 @@
 {
   "name": "base.rule",
-  "version": 2,
+  "version": 3,
   "changelog": [
     "v1: initial; the plausibility checks of YaWMS are part of the initial data",
-    "v2: optional workflowRuns, the workflow runs the document started (shared type workflowRuns)"
+    "v2: optional workflowRuns, the workflow runs the document started (shared type workflowRuns)",
+    "v3: collection can be a list of top.*; the lists of the locations are top.* (formerly base.locationdefinition, base.locationranking, mas.locationgroup, mas.location): the upgrade renames them in collection and in the counts of when and require"
   ],
   "history": true,
   "jsonSchema": {
@@ -16,7 +17,7 @@
       "code": { "bsonType": "string", "description": "Unique rule code, e.g. ITEM_GROSS_NET", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
       "title": { "bsonType": "string", "description": "Display name", "minLength": 1, "maxLength": 100 },
       "description": { "bsonType": "string", "description": "Optional description", "minLength": 0, "maxLength": 1000 },
-      "collection": { "bsonType": "string", "description": "The list whose records the rule checks, e.g. mas.item", "pattern": "^(ind\\.[a-zA-Z][a-zA-Z0-9_-]{0,39}|(base|mas|sys)\\.[a-z][a-z0-9]*)$" },
+      "collection": { "bsonType": "string", "description": "The list whose records the rule checks, e.g. mas.item", "pattern": "^(ind\\.[a-zA-Z][a-zA-Z0-9_-]{0,39}|(base|mas|sys|top)\\.[a-z][a-z0-9]*)$" },
       "severity": { "enum": ["error", "warning"], "description": "error: the save is refused; warning: the user confirms the save" },
       "when": { "bsonType": "string", "description": "Optional condition (a filter tree as JSON) under which the rule applies; none: always", "minLength": 1, "maxLength": 20000 },
       "require": { "bsonType": "string", "description": "The condition (a filter tree as JSON) that a record must meet where the rule applies", "minLength": 1, "maxLength": 20000 },

@@ -49,7 +49,7 @@ var seedSelectors = []struct {
 	code, name, description string
 	usableOn                []string
 }{
-	// The rack and the shelf, also of the locations (base.locationdefinition).
+	// The rack and the shelf, also of the locations (top.locationdefinition).
 	{PalletRackSelector, "Pallet rack", "Store-In of handling unit types that go to the pallet rack (created by YaWMS at first start)",
 		[]string{SelectorUse(CollHUType, "storeInSelector"), SelectorUse(CollLocationDefinition, "storeInSelector")}},
 	{PickShelfSelector, "Picking shelf", "Store-In of handling unit types that go to the picking shelf (created by YaWMS at first start)",

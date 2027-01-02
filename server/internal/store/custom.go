@@ -497,10 +497,10 @@ func (p Property) index(field string) (mongo.IndexModel, bool) {
 }
 
 // Customizable reports whether admins can add to the collection of YaWMS:
-// configuration and master data, but not the collections that describe the
-// system itself.
+// configuration, master data and the locations, but not the collections
+// that describe the system itself.
 func Customizable(d Collection) bool {
-	return (strings.HasPrefix(d.Name, "base.") || strings.HasPrefix(d.Name, "mas.")) && d.History && d.HistoryOf == "" &&
+	return (strings.HasPrefix(d.Name, "base.") || strings.HasPrefix(d.Name, "mas.") || strings.HasPrefix(d.Name, "top.")) && d.History && d.HistoryOf == "" &&
 		!slices.Contains([]string{CollSchema, CollConfig, CollCustom}, d.Name)
 }
 
@@ -1074,6 +1074,11 @@ func LoadCustom(ctx context.Context, db *mongo.Database) ([]CustomCollection, er
 	var docs []CustomCollection
 	if err := findAll(ctx, db, CollCustom, bson.D{}, options.Find().SetSort(bson.D{e("collection", 1)}), &docs); err != nil {
 		return nil, err
+	}
+	// A collection that was renamed keeps its additions (until the upgrade
+	// of base.collection renames them there too).
+	for i := range docs {
+		docs[i].Collection = CurrentList(docs[i].Collection)
 	}
 	versions, err := schemaVersions(ctx, db)
 	if err != nil {

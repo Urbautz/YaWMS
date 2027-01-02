@@ -26,12 +26,13 @@ const (
 	CollItemType   = "mas.itemtype"  // the tree of item types (goods, handling unit types …)
 	CollItem       = "mas.item"      // the items: master data of the goods of a company (SKU)
 	CollItemHUT    = "mas.itemhut"   // the handling unit types of an item, with how many pieces fit
-	// The locations (internal/location): their definitions and rankings,
-	// and the groups and locations created from them.
-	CollLocationDefinition = "base.locationdefinition"
-	CollLocationRanking    = "base.locationranking"
-	CollLocationGroup      = "mas.locationgroup"
-	CollLocation           = "mas.location"
+	// The locations (internal/location), the area top (menu Topology):
+	// their definitions and rankings (configuration), and the groups and
+	// locations created from them.
+	CollLocationDefinition = "top.locationdefinition"
+	CollLocationRanking    = "top.locationranking"
+	CollLocationGroup      = "top.locationgroup"
+	CollLocation           = "top.location"
 	CollView               = "sys.view"     // saved views and filters of the lists (views.go)
 	CollComment            = "sys.comment"  // comments on records (notes.go)
 	CollDocument           = "sys.document" // files attached to records (notes.go)

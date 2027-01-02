@@ -1,5 +1,5 @@
 // Package location creates and updates the locations of a warehouse from
-// their definitions (docs/DATA_MODEL.md, base.locationdefinition): it expands
+// their definitions (docs/DATA_MODEL.md, top.locationdefinition): it expands
 // the dimensions of a definition into its locations, puts them into the
 // groups of its group patterns, ranks them by the rankings of the definition,
 // and writes what changed (upsert.go). Locations that a definition no longer
@@ -29,7 +29,7 @@ const (
 	CheckAlnum6 = "alnum6" // 6 letters and digits
 )
 
-// Group types of a group pattern (mas.locationgroup groupType).
+// Group types of a group pattern (top.locationgroup groupType).
 const (
 	GroupMeasurements    = "measurements"
 	GroupDynamicWidth    = "dynamicWidth"
@@ -63,7 +63,7 @@ var GroupProperties = map[string][]string{
 // weighted ranking can use.
 var NumericProperties = []string{"lengthMm", "widthMm", "heightMm", "groupWidthMm", "maxWeightMg", "maxDevices"}
 
-// Ranking types and methods (base.locationranking).
+// Ranking types and methods (top.locationranking).
 const (
 	RankABCA      = "abcA"
 	RankABCB      = "abcB"
@@ -138,7 +138,7 @@ type Exception struct {
 	Pattern string `bson:"pattern"`
 }
 
-// Definition is a location definition (base.locationdefinition).
+// Definition is a location definition (top.locationdefinition).
 type Definition struct {
 	Code            string         `bson:"code"`
 	Warehouse       string         `bson:"warehouse"`
@@ -171,7 +171,7 @@ type Weight struct {
 	Weight   int64  `bson:"weight"`
 }
 
-// Ranking is a location ranking (base.locationranking).
+// Ranking is a location ranking (top.locationranking).
 type Ranking struct {
 	Definition  string    `bson:"definition"`
 	RankingType string    `bson:"rankingType"`

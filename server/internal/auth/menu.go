@@ -22,7 +22,7 @@ type Right struct {
 
 // Item is a menu point.
 type Item struct {
-	ID    string `json:"id"` // resource name, "<area>.<name>", e.g. "base.user"; in Topology the collection, e.g. "mas.location"
+	ID    string `json:"id"` // resource name, "<area>.<name>", e.g. "base.user" or "top.location"
 	Title string `json:"title"`
 	Icon  string `json:"icon"` // Material Symbols name
 	// Details are the item's detailed rights, beyond the standard ones.
@@ -86,12 +86,12 @@ var Menu = []Area{
 		{ID: "mas.itemhut", Title: "Item HU types", Icon: "package_2"},
 		{ID: "mas.itemtype", Title: "Item types", Icon: "lan"},
 	}},
-	// The locations: their menu points are lists of base.* and mas.*.
-	{ID: "topology", Title: "Topology", Icon: "account_tree", Items: []Item{
-		{ID: "base.locationdefinition", Title: "Location definitions", Icon: "grid_view"},
-		{ID: "base.locationranking", Title: "Location rankings", Icon: "sort"},
-		{ID: "mas.locationgroup", Title: "Location groups", Icon: "workspaces"},
-		{ID: "mas.location", Title: "Locations", Icon: "shelves"},
+	// The locations (top.*).
+	{ID: "top", Title: "Topology", Icon: "account_tree", Items: []Item{
+		{ID: "top.locationdefinition", Title: "Location definitions", Icon: "grid_view"},
+		{ID: "top.locationranking", Title: "Location rankings", Icon: "sort"},
+		{ID: "top.locationgroup", Title: "Location groups", Icon: "workspaces"},
+		{ID: "top.location", Title: "Locations", Icon: "shelves"},
 	}},
 	{ID: "yard", Title: "Yard", Icon: "local_shipping"},
 	{ID: "inbound", Title: "Inbound", Icon: "move_to_inbox"},

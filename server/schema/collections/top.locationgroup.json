@@ -1,7 +1,7 @@
 {
-  "name": "mas.locationgroup",
-  "version": 1,
-  "changelog": ["v1: initial"],
+  "name": "top.locationgroup",
+  "version": 2,
+  "changelog": ["v1: initial", "v2: renamed from mas.locationgroup: the locations are the area top (menu Topology)"],
   "history": true,
   "jsonSchema": {
     "bsonType": "object",
@@ -12,7 +12,7 @@
       "_id": { "bsonType": "objectId", "description": "Primary key" },
       "code": { "bsonType": "string", "description": "Unique code: the definition, the type and the values of the group, e.g. WH1-HR-M-01-03", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
       "warehouse": { "bsonType": "string", "description": "Code of the warehouse (base.warehouse)", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
-      "definition": { "bsonType": "string", "description": "Code of the location definition (base.locationdefinition)", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
+      "definition": { "bsonType": "string", "description": "Code of the location definition (top.locationdefinition)", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
       "groupType": {
         "enum": ["measurements", "dynamicWidth", "weightLimit", "deviceExclusive", "organisational", "costing"],
         "description": "Type of the group"

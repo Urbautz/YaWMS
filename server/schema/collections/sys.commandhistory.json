@@ -1,12 +1,13 @@
 {
   "name": "sys.commandhistory",
-  "version": 5,
+  "version": 6,
   "changelog": [
     "v1: initial: the commands a user ran in the command bar, newest first",
     "v2: a command is kept in its parts (fn, search, view, filter) instead of as the text typed; the texts are split by the upgrade",
     "v3: descriptions only: base.view is now sys.view",
     "v4: menu point ids may contain uppercase letters (individual collections, ind.<name>)",
-    "v5: commands that run a function of the list (-e): exec, the values set (set, a field of a group named with a dot) and the objects (objects)"
+    "v5: commands that run a function of the list (-e): exec, the values set (set, a field of a group named with a dot) and the objects (objects)",
+    "v6: the lists of the locations are top.* (formerly base.locationdefinition, base.locationranking, mas.locationgroup, mas.location): the upgrade renames them in fn"
   ],
   "history": false,
   "jsonSchema": {

@@ -156,7 +156,7 @@ func TestSchedulerObjectJobs(t *testing.T) {
 		job := func(run, record string) store.ObjectJob {
 			var id bson.ObjectID
 			copy(id[:], record)
-			return store.ObjectJob{Run: run, List: "base.locationdefinition", Record: id}
+			return store.ObjectJob{Run: run, List: "top.locationdefinition", Record: id}
 		}
 		var mu sync.Mutex
 		pending := []store.ObjectJob{job("1", "a"), job("2", "a"), job("3", "b"), job("4", "c")}

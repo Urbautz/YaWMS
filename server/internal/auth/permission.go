@@ -7,8 +7,7 @@
 //	<resource>:<right>    one right on a resource
 //
 // where <resource> is a menu point ("base.user"), all menu points of an area
-// ("base.*", also those of the area whose names start otherwise, such as
-// mas.location in topology.*) or all menu points ("*"), and <right> is
+// ("base.*", "top.*") or all menu points ("*"), and <right> is
 //
 //	read        see the list and the details
 //	history     see the change history
@@ -119,8 +118,7 @@ func (g grant) coversResource(resource string) bool {
 	if !ok {
 		return false
 	}
-	// A menu point belongs to its area, whatever its name (the lists of
-	// Topology are base.* and mas.* collections); others, e.g. individual
+	// A menu point belongs to its area; others, e.g. individual
 	// collections, by the name.
 	if a, inMenu := menuArea[resource]; inMenu {
 		return a == area

@@ -1,7 +1,7 @@
 {
-  "name": "base.locationdefinition",
-  "version": 2,
-  "changelog": ["v1: initial", "v2: derivedDimensions, e.g. the walkways of the rows; groupBy and the display format can name them"],
+  "name": "top.locationdefinition",
+  "version": 3,
+  "changelog": ["v1: initial", "v2: derivedDimensions, e.g. the walkways of the rows; groupBy and the display format can name them", "v3: renamed from base.locationdefinition: the locations are the area top (menu Topology)"],
   "history": true,
   "jsonSchema": {
     "bsonType": "object",
@@ -39,7 +39,7 @@
       "displayFormat": { "bsonType": "string", "description": "How the code is shown: a (derived) dimension letter is replaced by its value, other characters stay, e.g. A-B-C", "minLength": 1, "maxLength": 64 },
       "storeInSelector": {
         "bsonType": "array",
-        "description": "Optional codes of the Store-In selectors (base.selector) that can be used on base.locationdefinition",
+        "description": "Optional codes of the Store-In selectors (base.selector) that can be used on top.locationdefinition",
         "uniqueItems": true,
         "items": { "bsonType": "string", "description": "Selector code", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" }
       },
@@ -78,7 +78,7 @@
       },
       "groupPatterns": {
         "bsonType": "array",
-        "description": "Optional patterns of the location groups (mas.locationgroup): of a type, by the values of some dimensions",
+        "description": "Optional patterns of the location groups (top.locationgroup): of a type, by the values of some dimensions",
         "maxItems": 20,
         "items": {
           "bsonType": "object",

@@ -77,7 +77,7 @@ func listStrategiesAndSelectors(t *TB) {
 	if !offered("mas.hut.storeInSelector", "Handling unit types › Store-In selector") ||
 		!offered("mas.itemtype.outboundSelector", "Item types › Outbound selector") ||
 		!offered("base.device.ind_chargeSelector", "Devices › Charge selector") ||
-		!offered("base.locationdefinition.storeInSelector", "Location definitions › Store-In selection") || len(f.Options) != 6 {
+		!offered("top.locationdefinition.storeInSelector", "Location definitions › Store-In selection") || len(f.Options) != 6 {
 		t.Errorf("selector fields offered: %v", f.Options)
 	}
 	if _, err := save(selectors, list.SaveRequest{Values: vals(`{"code":"HU","name":"HU","type":"huType","usableOn":["mas.hut.storeInSelector","base.device.ind_chargeSelector"]}`)}); err != nil {
@@ -99,7 +99,7 @@ func listStrategiesAndSelectors(t *TB) {
 	// The seeded selectors, on the seeded types.
 	for hut, sel := range map[string]string{store.EURPalletCode: store.PalletRackSelector, store.PlasticBoxCode: store.PickShelfSelector} {
 		r := findRow(t, en, selectors, sel)
-		if r["type"] != "storeIn" || !slices.Equal(rowCodes(r["usableOn"]), []string{"mas.hut.storeInSelector", "base.locationdefinition.storeInSelector"}) {
+		if r["type"] != "storeIn" || !slices.Equal(rowCodes(r["usableOn"]), []string{"mas.hut.storeInSelector", "top.locationdefinition.storeInSelector"}) {
 			t.Errorf("selector %s = %v", sel, r)
 		}
 		if got := rowCodes(findRow(t, en, huts, hut)["storeInSelector"]); !slices.Equal(got, []string{sel}) {

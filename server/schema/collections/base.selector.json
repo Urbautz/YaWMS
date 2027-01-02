@@ -1,11 +1,12 @@
 {
   "name": "base.selector",
-  "version": 4,
+  "version": 5,
   "changelog": [
     "v1: initial",
     "v2: collections (where the selector can be used) replaces sorting and strategy",
     "v3: usableOn (the selector fields the selector can be used on) replaces collections",
-    "v4: optional workflowRuns, the workflow runs the document started (shared type workflowRuns)"
+    "v4: optional workflowRuns, the workflow runs the document started (shared type workflowRuns)",
+    "v5: usableOn can name fields of top.*; the lists of the locations are top.* (formerly base.locationdefinition, base.locationranking, mas.locationgroup, mas.location): the upgrade renames them in usableOn"
   ],
   "history": true,
   "jsonSchema": {
@@ -23,7 +24,7 @@
         "bsonType": "array",
         "description": "The selector fields that may name the selector, as <collection>.<field>, e.g. mas.itemtype.storeInSelector",
         "uniqueItems": true,
-        "items": { "bsonType": "string", "description": "Collection and field", "pattern": "^(ind\\.[a-zA-Z][a-zA-Z0-9_-]{0,39}|(base|mas)\\.[a-z][a-z0-9]*)\\.[a-zA-Z][a-zA-Z0-9_]{0,43}$", "maxLength": 100 }
+        "items": { "bsonType": "string", "description": "Collection and field", "pattern": "^(ind\\.[a-zA-Z][a-zA-Z0-9_-]{0,39}|(base|mas|top)\\.[a-z][a-z0-9]*)\\.[a-zA-Z][a-zA-Z0-9_]{0,43}$", "maxLength": 100 }
       },
       "workflowRuns": { "yawmsType": "workflowRuns" },
       "createdAt": { "bsonType": "date", "description": "When the document was created" },

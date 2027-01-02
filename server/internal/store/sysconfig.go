@@ -101,7 +101,8 @@ func PurgeDatabase(ctx context.Context, db *mongo.Database) (purged bool, err er
 }
 
 // PurgeObjects deletes every document of the collections outside the
-// configuration (base.*), with their history: the master data, the workflow
+// configuration (base.*, the definitions and rankings of the locations),
+// with their history: the master data, the locations, the workflow
 // runs, the individual collections, comments, documents, files, views and the
 // command history. The configuration, its history and the runtime state of
 // the processes and sessions (sys.process, sys.session, sys.schedule) and the
@@ -137,10 +138,13 @@ func PurgeObjects(ctx context.Context, db *mongo.Database) (map[string]int64, er
 }
 
 // PurgedByObjects reports whether PurgeObjects empties the collection name.
+// The definitions and rankings of the locations are configuration too.
 func PurgedByObjects(name string) bool {
+	base, _ := strings.CutSuffix(name, historySuffix)
 	switch {
 	case strings.HasPrefix(name, "base."), strings.HasPrefix(name, "system."),
-		name == CollProcess, name == CollSession, name == CollLogs, name == CollSchedule:
+		name == CollProcess, name == CollSession, name == CollLogs, name == CollSchedule,
+		base == CollLocationDefinition, base == CollLocationRanking:
 		return false
 	}
 	return true

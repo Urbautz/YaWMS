@@ -1,10 +1,11 @@
 {
   "name": "base.workflowtrigger",
-  "version": 3,
+  "version": 4,
   "changelog": [
     "v1: initial; the creation of an item starts Maintain item masterdata",
     "v2: fields, the properties of which any change fires a change trigger, replaces field (the upgrade moves it); queueBy, the fields whose values put the runs in one queue",
-    "v3: event cycle with everyMinutes: the trigger fires by time, started by Dad; it has no list, which is therefore optional, as onePerObject is; the upgrade creates the workflow LOG_CLEANUP"
+    "v3: event cycle with everyMinutes: the trigger fires by time, started by Dad; it has no list, which is therefore optional, as onePerObject is; the upgrade creates the workflow LOG_CLEANUP",
+    "v4: list can be top.*; the lists of the locations are top.* (formerly base.locationdefinition, base.locationranking, mas.locationgroup, mas.location): the upgrade renames them in list and in the counts of when"
   ],
   "history": true,
   "jsonSchema": {
@@ -17,7 +18,7 @@
       "code": { "bsonType": "string", "description": "Unique trigger code, e.g. ITEM_CREATED", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
       "description": { "bsonType": "string", "description": "Optional description", "minLength": 0, "maxLength": 1000 },
       "workflow": { "bsonType": "string", "description": "Code of the workflow it starts (base.workflowdefinition)", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
-      "list": { "bsonType": "string", "description": "The list whose records it watches, e.g. mas.item; missing for a cycle", "pattern": "^(ind\\.[a-zA-Z][a-zA-Z0-9_-]{0,39}|(base|mas|sys)\\.[a-z][a-z0-9]*)$" },
+      "list": { "bsonType": "string", "description": "The list whose records it watches, e.g. mas.item; missing for a cycle", "pattern": "^(ind\\.[a-zA-Z][a-zA-Z0-9_-]{0,39}|(base|mas|sys|top)\\.[a-z][a-z0-9]*)$" },
       "event": { "enum": ["create", "change", "delete", "cycle"], "description": "create: a record is created; change: one of its properties in fields changes; delete: it is deleted; cycle: every everyMinutes minutes" },
       "everyMinutes": { "bsonType": ["int", "long"], "description": "For cycle: the minutes from one start to the next", "minimum": 1, "maximum": 525600 },
       "fields": {

@@ -137,7 +137,7 @@ type copiedValue struct {
 	Locations int64  `json:"locations"`
 }
 
-// storedLocation is a document of mas.location, as the test checks it.
+// storedLocation is a document of top.location, as the test checks it.
 type storedLocation struct {
 	Warehouse       string           `bson:"warehouse"`
 	Code            string           `bson:"code"`

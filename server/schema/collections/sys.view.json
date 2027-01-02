@@ -1,10 +1,11 @@
 {
   "name": "sys.view",
-  "version": 3,
+  "version": 4,
   "changelog": [
     "v1: initial: saved views (layouts) and filters of the object lists, personal or shared with all users; named base.view at first",
     "v2: menu point ids may contain uppercase letters (individual collections, ind.<name>)",
-    "v3: optional workflowRuns, the workflow runs the document started (shared type workflowRuns)"
+    "v3: optional workflowRuns, the workflow runs the document started (shared type workflowRuns)",
+    "v4: the lists of the locations are top.* (formerly base.locationdefinition, base.locationranking, mas.locationgroup, mas.location): the upgrade renames them in list"
   ],
   "history": true,
   "jsonSchema": {

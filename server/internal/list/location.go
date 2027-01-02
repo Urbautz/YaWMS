@@ -16,8 +16,8 @@ import (
 	"github.com/Urbautz/YaWMS/server/internal/store"
 )
 
-// The lists of the locations (docs/DATA_MODEL.md, base.locationdefinition,
-// base.locationranking, mas.locationgroup, mas.location; menu Topology): the
+// The lists of the locations (docs/DATA_MODEL.md, top.locationdefinition,
+// top.locationranking, top.locationgroup, top.location; menu Topology): the
 // definitions and rankings are typed in, the groups and locations created
 // from them by the function "Create and update locations"
 // (internal/location), which the workflow MAINTAIN_LOCATIONS also runs

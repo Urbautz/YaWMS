@@ -1,7 +1,7 @@
 {
-  "name": "base.locationranking",
-  "version": 3,
-  "changelog": ["v1: initial", "v2: sorting.alternate: the next key changes its direction with each value (a serpentine path); dimension can be a derived one", "v3: warehouse, of the definition, so that a session sees only the rankings of its warehouses; the upgrade sets it", "v3: index warehouse"],
+  "name": "top.locationranking",
+  "version": 4,
+  "changelog": ["v1: initial", "v2: sorting.alternate: the next key changes its direction with each value (a serpentine path); dimension can be a derived one", "v3: warehouse, of the definition, so that a session sees only the rankings of its warehouses; the upgrade sets it", "v3: index warehouse", "v4: renamed from base.locationranking: the locations are the area top (menu Topology)"],
   "history": true,
   "jsonSchema": {
     "bsonType": "object",
@@ -10,7 +10,7 @@
     "additionalProperties": false,
     "properties": {
       "_id": { "bsonType": "objectId", "description": "Primary key" },
-      "definition": { "bsonType": "string", "description": "Code of the location definition (base.locationdefinition)", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
+      "definition": { "bsonType": "string", "description": "Code of the location definition (top.locationdefinition)", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
       "warehouse": { "bsonType": "string", "description": "Code of the warehouse of the definition (base.warehouse), set from it", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
       "rankingType": { "enum": ["abcA", "abcB", "abcC", "inventory", "pick"], "description": "What the order is for: ABC class A, B or C, physical inventory count, pick" },
       "description": { "bsonType": "string", "description": "Optional description", "maxLength": 1000 },

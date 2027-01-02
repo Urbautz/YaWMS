@@ -54,6 +54,39 @@ var upgrades = map[string]UpgradeFunc{
 	CollLocationRanking:    upgradeLocationRanking,
 }
 
+// listRenames: the version from which each collection has the list names of
+// formerNames renamed (renames.go), and where it keeps them. Each runs after
+// the upgrade above of its collection (init).
+var listRenames = []struct {
+	v int
+	r listRename
+}{
+	{6, listRename{coll: CollRole, fields: []string{"permissions"}, set: renamedStrings("permissions", currentPermission)}},
+	{18, listRename{coll: CollUser, fields: []string{"favorites", "scratchpad", "listDefaults"}, set: renamedAll(
+		renamedStrings("favorites", CurrentList), renamedInItems("scratchpad", "list", CurrentList), renamedInItems("listDefaults", "list", CurrentList))}},
+	{4, listRename{coll: CollView, fields: []string{"list"}, set: renamedValue("list", CurrentList), filter: namedFormerly("list")}},
+	{4, listRename{coll: CollComment, fields: []string{"list"}, set: renamedValue("list", CurrentList), filter: namedFormerly("list")}},
+	{4, listRename{coll: CollDocument, fields: []string{"list"}, set: renamedValue("list", CurrentList), filter: namedFormerly("list")}},
+	{6, listRename{coll: CollCommandHistory, fields: []string{"entries"}, set: renamedInItems("entries", "fn", CurrentList), plain: true}},
+	{3, listRename{coll: CollRule, fields: []string{"collection", "when", "require"}, set: renamedAll(
+		renamedValue("collection", CurrentList), renamedValue("when", currentConditionRefs), renamedValue("require", currentConditionRefs))}},
+	{5, listRename{coll: CollSelector, fields: []string{"usableOn"}, set: renamedStrings("usableOn", currentListField)}},
+	{9, listRename{coll: CollCustom, fields: []string{"collection", "properties"}, set: renamedAll(
+		renamedValue("collection", CurrentList), renamedInItems("properties", "refersTo", CurrentList), renamedInItems("properties", "filter", currentConditionRefs))}},
+	{7, listRename{coll: CollWorkflowStep, fields: []string{"list", "condition"}, set: renamedAll(
+		renamedValue("list", CurrentList), renamedValue("condition", currentConditionRefs))}},
+	{4, listRename{coll: CollWorkflowTrigger, fields: []string{"list", "when"}, set: renamedAll(
+		renamedValue("list", CurrentList), renamedValue("when", currentConditionRefs))}},
+	{6, listRename{coll: CollWorkflowRun, fields: []string{"list"}, set: renamedValue("list", CurrentList), filter: namedFormerly("list")}},
+	{6, listRename{coll: CollWorkflowRunStep, fields: []string{"list"}, set: renamedValue("list", CurrentList), filter: namedFormerly("list")}},
+}
+
+func init() {
+	for _, x := range listRenames {
+		upgrades[x.r.coll] = renamingLists(upgrades[x.r.coll], x.v, x.r)
+	}
+}
+
 // upgradeLocationDefinition
 //
 //	v1: the collection is new: the selectors of the rack and the shelf of
@@ -148,6 +181,11 @@ var formerNames = map[string]string{
 	CollDocument:           "base.document",
 	fileBucket + ".files":  "base.file.files",
 	fileBucket + ".chunks": "base.file.chunks",
+	// The locations, into the area top (menu Topology).
+	CollLocationDefinition: "base.locationdefinition",
+	CollLocationRanking:    "base.locationranking",
+	CollLocationGroup:      "mas.locationgroup",
+	CollLocation:           "mas.location",
 }
 
 // upgradeSelector

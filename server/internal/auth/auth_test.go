@@ -37,7 +37,7 @@ func TestAllows(t *testing.T) {
 		"base.role:history",
 		"base.*:read",
 		"inbound.*:write",
-		"topology.*:write",
+		"top.*:write",
 		"broken", // ignored
 	})
 	for _, c := range []struct {
@@ -62,9 +62,8 @@ func TestAllows(t *testing.T) {
 		{"inbound.goodsReceipt", History, false},
 		{"outbound.order", Read, false},
 		{"baseline.x", Read, false}, // "base.*" is not a string prefix match
-		// A menu point belongs to its area, not to the one its name starts with.
-		{"base.locationdefinition", Write, true},
-		{"mas.location", Write, true},
+		{"top.locationdefinition", Write, true},
+		{"top.location", Write, true},
 		{"mas.item", Read, false},
 	} {
 		if got := p.Allows(c.resource, c.right); got != c.want {
@@ -157,9 +156,13 @@ func TestMenuFor(t *testing.T) {
 		fmt.Sprint(m[len(m)-1].Items[0].Rights) != "[{read Read}]" {
 		t.Errorf("empty permissions: %+v", m)
 	}
-	// Base does not reach the lists of Base in Topology.
-	if p := NewPermissions([]string{"base.*:read"}); p.Allows("base.locationdefinition", Read) || !p.Allows("base.user", Read) {
+	// Base does not reach the lists of Topology.
+	if p := NewPermissions([]string{"base.*:read"}); p.Allows("top.locationdefinition", Read) || !p.Allows("base.user", Read) {
 		t.Error("base.*:read and the menu points of Topology")
+	}
+	// The former area and list names grant nothing any more (the upgrade of base.role renames them).
+	if p := NewPermissions([]string{"topology.*:read", "mas.location:read"}); p.Allows("top.location", Read) {
+		t.Error("topology.* and mas.location still grant top.location")
 	}
 	if m := MenuFor(NewPermissions([]string{"*"})); len(m[0].Items) != len(Menu[0].Items) {
 		t.Errorf("*: %d items, want %d", len(m[0].Items), len(Menu[0].Items))

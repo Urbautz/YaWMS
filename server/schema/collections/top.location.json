@@ -1,7 +1,7 @@
 {
-  "name": "mas.location",
-  "version": 2,
-  "changelog": ["v1: initial", "v2: dimensions also has the values of the derived dimensions (base.locationdefinition v2): up to 12"],
+  "name": "top.location",
+  "version": 3,
+  "changelog": ["v1: initial", "v2: dimensions also has the values of the derived dimensions (base.locationdefinition v2): up to 12", "v3: renamed from mas.location: the locations are the area top (menu Topology)"],
   "history": true,
   "jsonSchema": {
     "bsonType": "object",
@@ -14,7 +14,7 @@
       "code": { "bsonType": "string", "description": "Location ID, unique per warehouse: the values of the dimensions", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
       "displayCode": { "bsonType": "string", "description": "The code as it is shown, e.g. 01-005-03", "minLength": 1, "maxLength": 100 },
       "checksum": { "bsonType": "string", "description": "Check code, typed or scanned to confirm the location", "pattern": "^[A-Z0-9]{3,6}$" },
-      "definition": { "bsonType": "string", "description": "Code of the location definition (base.locationdefinition)", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
+      "definition": { "bsonType": "string", "description": "Code of the location definition (top.locationdefinition)", "pattern": "^[A-Z0-9][A-Z0-9_.-]{0,31}$" },
       "type": {
         "enum": ["device", "buffer", "yard", "dock", "inbound", "transferManual", "transferAutomation", "palletRack", "pickingRack", "automaticStorage", "packing", "loading"],
         "description": "Type of the location, of its definition"
@@ -42,7 +42,7 @@
       },
       "groups": {
         "bsonType": "array",
-        "description": "The groups of the location (mas.locationgroup), one per group pattern",
+        "description": "The groups of the location (top.locationgroup), one per group pattern",
         "maxItems": 20,
         "items": {
           "bsonType": "object",
@@ -69,7 +69,7 @@
       "costValue": { "bsonType": ["int", "long", "decimal"], "description": "Cost value, of its costing group", "minimum": 0 },
       "ranks": {
         "bsonType": "object",
-        "description": "The rank of the location in each ranking of its definition (base.locationranking), 1 first",
+        "description": "The rank of the location in each ranking of its definition (top.locationranking), 1 first",
         "additionalProperties": false,
         "properties": {
           "abcA": { "bsonType": ["int", "long"], "description": "Rank for ABC class A", "minimum": 1 },

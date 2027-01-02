@@ -20,7 +20,7 @@ import (
 
 // usePattern is a selector field: a collection of YaWMS or an individual
 // one, and the field.
-const usePattern = `^(ind\.[a-zA-Z][a-zA-Z0-9_-]{0,39}|(base|mas)\.[a-z][a-z0-9]*)\.[a-zA-Z][a-zA-Z0-9_]{0,43}$`
+const usePattern = `^(ind\.[a-zA-Z][a-zA-Z0-9_-]{0,39}|(base|mas|top)\.[a-z][a-z0-9]*)\.[a-zA-Z][a-zA-Z0-9_]{0,43}$`
 
 // strategyTypes are the processes a strategy or selector is for.
 var strategyTypes = []store.StatusValue{
